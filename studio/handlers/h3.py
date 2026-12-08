@@ -9,6 +9,7 @@ import asyncio
 import logging
 import mimetypes
 import re
+from typing import Optional
 from pathlib import Path
 
 import httpx
@@ -28,6 +29,36 @@ MIN_SECONDS, MAX_SECONDS = 5, 15    # エンジンの既定の下限は 5 秒(H3
 MAX_IMAGES, MAX_VIDEOS, MAX_AUDIOS = 9, 3, 3
 MIN_SIZE, MAX_SIZE, SNAP = 256, 2048, 32
 DEFAULT_RESOLUTION = "768x768"
+
+# 動画の「画素 × 秒」の上限(総 VRAM MiB の上限, 画素×秒)。実測: 8GB で 768×768・5 秒(2.95M)は峰 4.1GB で成功、10 秒(5.9M)は OOM
+# (2026-12-08、ラップトップ)。それ以上の級は余裕を持って伸ばす。超えたら受け付けず、同じ画角での秒数か寸法を案内する(勝手に縮めない)
+VRAM_BUDGET = ((10000, 3.0e6), (14000, 5.0e6), (20000, 8.0e6), (30000, 12.0e6))
+
+
+def video_budget(total_mib) -> Optional[float]:
+    """この GPU の「画素 × 秒」の上限。総 VRAM が分からない・大きい PC は None(制限なし)。"""
+    if not total_mib:
+        return None
+    return next((budget for limit, budget in VRAM_BUDGET if total_mib < limit), None)
+
+
+def check_vram_budget(kind: str, params: dict, total_mib) -> None:
+    """動画 1 本が、この GPU で生成の途中に CUDA out of memory になる大きさなら ValueError(日本語)。静止画と寸法未指定(参照に従う)は見ない。"""
+    budget = video_budget(total_mib)
+    mode = kind.split(".", 1)[1] if "." in kind else kind
+    if budget is None or mode in STILL_MODES:
+        return
+    w, h, seconds = params.get("width"), params.get("height"), float(params.get("seconds") or 0)
+    if not w or not h or seconds <= 0:
+        return
+    if w * h * seconds <= budget:
+        return
+    max_s = max(MIN_SECONDS, int(budget // (w * h))) if budget >= w * h * MIN_SECONDS else None
+    side = int((budget / seconds) ** 0.5 // SNAP * SNAP)
+    gb = round(total_mib / 1024)
+    hint = (f"{w}×{h} なら {max_s} 秒まで" if max_s else f"{w}×{h} は {MIN_SECONDS} 秒でも大きすぎます") + (f"、{seconds:g} 秒なら {side}×{side} 程度まで" if side >= MIN_SIZE else "")
+    raise ValueError(f"この GPU({gb}GB)では {w}×{h}・{seconds:g} 秒の動画は生成の途中でメモリ不足になります({hint})")
+
 
 ENDPOINTS = {"t2va": "/api/t2va", "fl2va": "/api/fl2va", "ref2va": "/api/ref2va", "t2i": "/api/t2i", "ref2i": "/api/ref2va"}
 STILL_MODES = ("t2i", "ref2i")
@@ -64,10 +95,12 @@ def _parse_resolution(text) -> tuple[int, int]:
 
 
 def _check_image(ledger, oid, label: str) -> str:
+    """画像の ID を確かめて返す。ジョブの ID なら、そのジョブの画像が 1 つだけのときに読み替える(ledger.resolve_output)。"""
     if ledger is not None:
-        rec = ledger.get_output(str(oid))
+        rec = ledger.resolve_output(str(oid), "image")
         if rec is None or rec["kind"] != "image":
             raise ValueError(f"{label}の画像が見つかりません(削除されたかもしれません)")
+        return rec["id"]
     return str(oid)
 
 
@@ -116,11 +149,14 @@ def normalize(kind: str, params: dict, ledger=None) -> dict:
             raise ValueError("参照を 1 つ以上入れてください(画像・動画・音声)")
         counts = {"image": 0, "video": 0, "audio": 0}
         if ledger is not None:
+            resolved = []
             for r in refs:
-                rec = ledger.get_output(r)
+                rec = ledger.resolve_output(r)            # ジョブ ID なら、そのジョブの生成物が 1 つだけのときに読み替える
                 if rec is None:
                     raise ValueError(f"参照が見つかりません(削除されたかもしれません): {r}")
                 counts[rec["kind"]] += 1
+                resolved.append(rec["id"])
+            refs = resolved
         for n, limit, label in ((counts["image"], MAX_IMAGES, "画像"), (counts["video"], MAX_VIDEOS, "動画"), (counts["audio"], MAX_AUDIOS, "音声")):
             if n > limit:
                 raise ValueError(f"参照の{label}は最大 {limit} 個です({n} 個入っています)")
@@ -312,5 +348,5 @@ def needs(job: Job, ctx: Ctx) -> str:
     return "ref" if job.kind.split(".", 1)[1] in REF_MODES else "base"
 
 
-HANDLER = Handler(component=COMPONENT, normalize=normalize, run=run, cancel=cancel, needs=needs)
+HANDLER = Handler(component=COMPONENT, normalize=normalize, run=run, cancel=cancel, needs=needs, budget=check_vram_budget)
 HANDLERS = {f"h3.{m}": HANDLER for m in ENDPOINTS}

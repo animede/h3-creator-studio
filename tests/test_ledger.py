@@ -247,3 +247,17 @@ class LedgerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_resolve_output_falls_back_to_a_job_with_a_single_output(self):
+        p = self.root / "a.png"
+        p.write_bytes(b"x")
+        with mock.patch.object(media, "probe", return_value={"duration_s": None, "width": None, "height": None}), mock.patch.object(media, "video_thumb", return_value=False):
+            one = self.ledger.add_output("image", p, "image", "job-1", filename="a.png")
+            self.ledger.add_output("image", p, "image", "job-2", filename="b.png")
+            self.ledger.add_output("video", p, "video", "job-2", filename="b.mp4")
+        self.assertEqual(self.ledger.resolve_output(one["id"])["id"], one["id"])
+        self.assertEqual(self.ledger.resolve_output("job-1")["id"], one["id"])
+        self.assertIsNone(self.ledger.resolve_output("job-2"))                        # 2 つあれば決められない
+        self.assertEqual(self.ledger.resolve_output("job-2", "video")["kind"], "video")
+        self.assertIsNone(self.ledger.resolve_output("nope"))
+        self.assertIsNone(self.ledger.resolve_output(""))

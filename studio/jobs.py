@@ -8,6 +8,7 @@
 """
 import asyncio
 import logging
+import re
 import time
 import uuid
 from collections import Counter, OrderedDict
@@ -27,6 +28,7 @@ log = logging.getLogger("studio.jobs")
 
 KEEP_JOBS = 200
 TERMINAL = ("completed", "failed", "cancelled")
+OOM_PATTERN = re.compile(r"out of memory|CUDA error|cudaErrorMemoryAllocation|OutOfMemoryError", re.IGNORECASE)
 CPU_LANE = "cpu"
 CPU_SLOTS = 2                         # CPU のレーンで同時に走らせる数
 WAIT_ORDER = "順番を待っています"
@@ -145,6 +147,7 @@ class Handler:
     # この仕事に要る重みの組 (job, ctx) -> 値(外付けの作業場に写すもの。studio/storage.py)。H3 は "base" / "ref"、H3-Image はステップ数。
     # 無ければ None(エンジンの既定の組)。ensure の Operation の needs に入れて scheduler に伝える
     needs: Optional[Callable] = None
+    budget: Optional[Callable] = None                                   # (kind, params, total_mib) -> None。この GPU で無理な大きさなら ValueError
 
 
 COMPONENT_NAMES = {"h3": "動画(MiniMax-H3)", "h3image": "画像(MiniMax-H3-Image)", "ace": "音楽(ACE-Step)", "sdcpp": "画像(FLUX 3 Klein)", "acecpp": "音楽(ACE-Step、acestep.cpp)"}
@@ -254,8 +257,10 @@ class JobRunner:
             # studio.toml で無効にしたエンジンのジョブは受け付けない(受け付けると、載せる段で KeyError になる)
             label = COMPONENT_NAMES.get(handler.component, handler.component)
             raise ValueError(f"{label}のエンジンは無効になっているため使えません(studio.toml の [components.{handler.component}] の enabled)")
-        job = Job(id=uuid.uuid4().hex[:12], tab=tab, kind=kind, params=handler.normalize(kind, params, self.ctx.ledger),
-                  lane=handler.component or CPU_LANE)
+        normalized = handler.normalize(kind, params, self.ctx.ledger)
+        if handler.budget:
+            handler.budget(kind, normalized, getattr(self.ctx.sched, "total_mib", None))
+        job = Job(id=uuid.uuid4().hex[:12], tab=tab, kind=kind, params=normalized, lane=handler.component or CPU_LANE)
         self.jobs[job.id] = job
         self._trim()
         self.wake()
@@ -417,7 +422,17 @@ class JobRunner:
             self._finish(job, "failed", "失敗しました", e.message)
         except JobFailed as e:
             job.log_tail = e.log_tail
-            self._finish(job, "failed", "失敗しました", e.message)
+            message = e.message
+            if handler.component and OOM_PATTERN.search(message or ""):
+                # エンジンは OOM の後に VRAM を返さないことがあり、以後の生成が全部失敗する(2026-12-08、8GB のラップトップ: 待機中に 6.4GB を
+                # 持ったまま)。止めて、次の生成で起こし直す
+                log.warning("ジョブ %s: メモリ不足。%s を止めて、次の生成で起こし直します", job.id, handler.component)
+                try:
+                    await self.ctx.sched.stop(handler.component)
+                    message += "。エンジンを止めました(次の生成で起こし直します)"
+                except Exception:  # noqa: BLE001
+                    log.exception("OOM の後のエンジンの停止に失敗")
+            self._finish(job, "failed", "失敗しました", message)
         except asyncio.CancelledError:
             self._finish(job, "cancelled", "中止しました(管理役を停止)")
             raise

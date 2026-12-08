@@ -273,6 +273,33 @@ class H3Test(unittest.IsolatedAsyncioTestCase):
             await h3.run(self.job("h3.t2va", {"prompt": "p"}), self.ctx(FakeH3(post_status=500, post_detail="generation failed: CUDA out of memory")))
         self.assertEqual(cm.exception.message, "H3 が生成に失敗しました: generation failed: CUDA out of memory")
 
+    def test_vram_budget_refuses_sizes_that_run_out_of_memory(self):
+        """8GB: 768×768・5 秒は通り、10 秒は断る(案内つき)。総 VRAM が不明・大きい PC と静止画は見ない(2026-12-08、ラップトップの OOM)。"""
+        ok = h3.normalize("h3.t2va", {"prompt": "p", "seconds": 5}, self.ledger)
+        h3.check_vram_budget("h3.t2va", ok, 8000)
+        with self.assertRaises(ValueError) as cm:
+            h3.check_vram_budget("h3.t2va", h3.normalize("h3.t2va", {"prompt": "p", "seconds": 10}, self.ledger), 8000)
+        self.assertIn("768×768 なら 5 秒まで", str(cm.exception))
+        self.assertIn("10 秒なら 544×544 程度まで", str(cm.exception))
+        h3.check_vram_budget("h3.t2va", h3.normalize("h3.t2va", {"prompt": "p", "seconds": 10}, self.ledger), None)        # 不明なら見ない
+        h3.check_vram_budget("h3.t2va", h3.normalize("h3.t2va", {"prompt": "p", "seconds": 15, "resolution": "1344x768"}, self.ledger), 48000)
+        h3.check_vram_budget("h3.t2i", h3.normalize("h3.t2i", {"prompt": "p", "resolution": "2048x2048"}, self.ledger), 8000)   # 静止画は見ない
+        with self.assertRaises(ValueError):
+            h3.check_vram_budget("h3.t2va", h3.normalize("h3.t2va", {"prompt": "p", "seconds": 5, "resolution": "1344x768"}, self.ledger), 8000)
+
+    def test_job_ids_are_resolved_to_their_single_image_for_frames_and_references(self):
+        """ジョブ ID を先頭フレームや参照に渡しても、そのジョブの生成物が 1 つなら読み替える(MV の曲・画像と同じ。2026-12-08)。"""
+        p = self.root / "uploads" / "made.png"
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(png_bytes())
+        made = self.ledger.add_output("image", p, "image", "job-img", filename="made.png")
+        out = h3.normalize("h3.fl2va", {"prompt": "p", "first_image": "job-img"}, self.ledger)
+        self.assertEqual(out["first_image"], made["id"])
+        out = h3.normalize("h3.ref2va", {"prompt": "<Picture 1>", "references": ["job-img"], "seconds": 5}, self.ledger)
+        self.assertEqual(out["references"], [made["id"]])
+        with self.assertRaises(ValueError):
+            h3.normalize("h3.fl2va", {"prompt": "p", "first_image": "job-none"}, self.ledger)
+
     def test_reference_modes_are_refused_up_front_without_the_cache(self):
         """この PC で参照モードに要るキャッシュが無ければ、Ref2VA / Ref2I は normalize で断る(画面の /api/jobs は 400)。ほかの作り方は通す。"""
         img = self.media("image", "a.png")

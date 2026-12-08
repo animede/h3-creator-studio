@@ -228,3 +228,23 @@ async def test_video_link_note_names_the_tools_without_acting(config):
     joined = '\n'.join(m['content'] for m in llm.requests[0] if isinstance(m.get('content'), str))
     assert 'extract_frame(media_id=v1)' in joined and 'first_image_id' in joined
     store.db.close()
+
+
+async def test_pasted_asset_id_inside_tool_args_is_translated(config):
+    """LLM が画面のリンクの ID(/media/<id>)をそのままツールの引数に書いても、Studio の素材 ID に置き換えて渡す(2026-12-08)。"""
+    aid = 'c'*32
+    path = str(config.studio_root/'outputs'/'image'/'town.png')
+    agent,store,mcp,llm,chat = setup(config, call('generate_video', {'prompt':'walk on','mode':'fl2va','first_image_id':aid}))
+    mcp.tools['generate_video'] = __import__('test_agent').tool('generate_video', {'prompt':{'type':'string'},'mode':{'type':'string'},'first_image_id':{'type':'string'}}, ['prompt'])
+    store.execute("INSERT INTO assets VALUES (?,?,?)", (aid, path, 'image/png'))
+    async def call_(name,args):
+        mcp.calls.append((name,args))
+        if name == 'list_media':
+            return {'content':[{'type':'text','text':json.dumps({'id':'img9','kind':'image','file':path})}]}
+        return {'content':[{'type':'text','text':json.dumps({'job_id':'j1','status':'queued'})}]}
+    mcp.call = call_
+    store.set_auto(chat, True)
+    agent.submit(chat, 'http://127.0.0.1:8710/media/' + aid + ' この画像から動画を')
+    await agent.tasks[chat]
+    assert any(n == 'generate_video' and a['first_image_id'] == 'img9' for n, a in mcp.calls)
+    store.db.close()

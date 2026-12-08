@@ -216,6 +216,7 @@ class Agent:
         self.drafts = {}                  # 会話 → 返事の下書き(stream で届いた分)。画面が短い間隔で読む(GET /api/chats/{id}/draft)
         self.latest_images_only = set()
         self.hinted = set()                 # 縮退の案内(degraded_hint)を出した会話
+        self.asset_map = {}                 # 画面のリンクの ID(/media/<id>) → Studio の素材 ID(resolve_media_links が埋める。ツールの引数で読み替える)
         self.trim_told = set()            # 「古いやりとりは渡していません」を知らせた会話   # 単発の生成の確認中: LLM に渡す画像を、その生成の結果だけにする(前の完成品を「参照画像」と取り違えた)
 
     def schemas(self):
@@ -432,6 +433,8 @@ class Agent:
                 except Exception:
                     recs = []
             rec = next((r for r in recs if isinstance(r, dict) and r.get("file") == row["path"]), None)
+            if rec:
+                self.asset_map[aid] = rec["id"]
             name = Path(row["path"]).name
             line = (f"/media/{aid} → 素材 ID {rec['id']}({name}、{rec.get('kind')})" if rec
                     else f"/media/{aid} → ファイル {name}(Studio の素材 ID は list_media で確認)")
@@ -576,7 +579,7 @@ class Agent:
                     approval_id = None
                     automatic = False
                     try:
-                        args = self.validated(name, call["function"]["arguments"])
+                        args = self.translate_asset_ids(self.validated(name, call["function"]["arguments"]))
                         invalid_streak = 0
                         if name in ("generate_image", "generate_video") and needs_english(args.get("prompt")):
                             args["prompt"] = await self.english_prompt(chat, name, args["prompt"])     # 承認カードには直した後の prompt が出る
@@ -855,6 +858,20 @@ class Agent:
             return
         self.hinted.add(chat)
         self.store.event(chat, 'notice', {'text': self.DEGRADED_HINT})
+
+    def translate_asset_ids(self, value):
+        """ツールの引数の中の、画面のリンクの ID(/media/<id> の 32 桁)を Studio の素材 ID に置き換える(2026-12-08: ラップトップの E4B が
+        first_image_id に /media/ の ID を渡して「先頭フレームの画像が見つかりません」)。リンクの読み替えで知った対応だけ。"""
+        if isinstance(value, dict):
+            return {k: self.translate_asset_ids(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.translate_asset_ids(v) for v in value]
+        if isinstance(value, str):
+            m = MEDIA_URL.fullmatch(value.strip()) or (re.fullmatch(r"[0-9a-f]{32}", value.strip()) and value.strip())
+            key = m.group(1) if hasattr(m, "group") else m
+            if key and key in self.asset_map:
+                return self.asset_map[key]
+        return value
 
     def pending_revisions(self, chat, project=None, kind=None):
         """「要修正」と記録したまま、やり直し(retry_scene)がまだ始まっていないシーン番号。やり直しが始まると invalidate_scene で unchecked に戻るので、

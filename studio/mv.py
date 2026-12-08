@@ -124,13 +124,7 @@ def song_has_info(params: dict) -> bool:
 def _output(ledger, oid, kind: str, label: str, what: str) -> dict:
     if not str(oid or "").strip():
         raise ValueError(f"{label}を選んでください")
-    rec = ledger.get_output(str(oid).strip())
-    if rec is None:
-        # ジョブの ID が渡されたら、そのジョブの生成物(同じ種類が 1 つだけのとき)に読み替える。エージェントの LLM は
-        # 「画像の生成を始めました(ID: ジョブ)」の ID と出力の ID を混同する(2026-12-04 に実例: ショート動画の参照画像が 400)。
-        outs = [o for o in ledger.list_outputs(job_id=str(oid).strip()) if o["kind"] == kind]
-        if len(outs) == 1:
-            rec = outs[0]
+    rec = ledger.resolve_output(oid, kind)        # ジョブ ID なら、そのジョブの同じ種類の生成物が 1 つだけのときに読み替える(ledger.resolve_output)
     if rec is None:
         raise ValueError(f"{label}が見つかりません(ギャラリーから削除されたかもしれません)")
     if rec["kind"] != kind:

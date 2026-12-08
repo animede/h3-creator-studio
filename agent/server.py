@@ -498,7 +498,9 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
                          reference_ids: Optional[list[str]] = None, first_image_id: Optional[str] = None,
                          last_image_id: Optional[str] = None, vocal_lock: bool = False, seed: Optional[int] = None,
                          style: str = "none", wait: bool = True, timeout_s: int = 1800) -> list[Union[str, Image]]:
-    """Make one 5-15 second clip with sound with MiniMax-H3 (for a whole song use create_music_video). To continue an existing
+    """Make one 5-15 second clip with sound with MiniMax-H3 (for a whole song use create_music_video). On 8-12GB GPUs keep
+    seconds=5 unless the user asks for more: the studio refuses a size x length that would run out of memory and says what
+    fits (e.g. 768x768 up to 5 s, or 544x544 for 10 s). To continue an existing
     video, first extract_frame(its id) and use that image as first_image_id (mode becomes "fl2va" automatically). mode:
     "t2va" from text; "fl2va" from a first and/or last frame (first_image_id / last_image_id, gallery image ids);
     "ref2va" from references (reference_ids: gallery images, videos and audio, up to 9 / 3 / 3; in the prompt write

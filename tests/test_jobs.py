@@ -16,6 +16,10 @@ class FakeSched:
 
     def __init__(self, fail: str = None, hold: asyncio.Event = None):
         self.fail, self.hold, self.ensured, self.ops = fail, hold, [], []
+        self.stopped = []
+
+    async def stop(self, name, op=None):
+        self.stopped.append(name)
 
     def new_operation(self, kind, name):
         op = Operation(kind, name)
@@ -133,6 +137,25 @@ class JobsTest(JobsBase):
         runner.handlers["h3image.t2i"] = make_handler([], cancelled)
         job = runner.submit("image", "h3image.t2i", {})
         await self.wait_for(job, "cancelled")
+
+    async def test_out_of_memory_stops_the_engine_and_says_so(self):
+        """CUDA out of memory で失敗したら、エンジンを止めて(VRAM を返さないことがある)、失敗の文言に添える(2026-12-08)。"""
+        async def oom(job, ctx):
+            raise JobFailed("H3 が生成に失敗しました: CUDA out of memory. Tried to allocate 1.2 GiB")
+        sched = FakeSched()
+        runner, _ = self.make(sched, make_handler([], oom))
+        job = runner.submit("image", "h3image.t2i", {})
+        await self.wait_for(job, "failed")
+        self.assertEqual(sched.stopped, ["h3image"])
+        self.assertTrue(job.error.endswith("。エンジンを止めました(次の生成で起こし直します)"), job.error)
+
+    async def test_budget_refuses_the_job_before_it_is_queued(self):
+        def budget(kind, params, total_mib):
+            raise ValueError("この GPU では大きすぎます")
+        runner, _ = self.make(FakeSched(), make_handler([], budget=budget))
+        with self.assertRaises(ValueError):
+            runner.submit("image", "h3image.t2i", {})
+        self.assertEqual(runner.jobs, {})
 
     async def test_cancel_queued(self):
         hold = asyncio.Event()

@@ -225,6 +225,19 @@ class Ledger:
                 "message": "", "log_tail": "", "steps": [], "result": {}, "lane": None, "wait_reason": None,
                 "outputs": [o["id"] for o in self.list_outputs(job_id=r["id"])]}
 
+    def resolve_output(self, oid: str, kind: str = None) -> Optional[dict]:
+        """生成物の行。ID がジョブの ID なら、そのジョブの生成物(kind を渡せばその種類)が 1 つだけのときにそれへ読み替える
+        (2026-12-04: 小さい LLM は「生成を始めました(ID: ジョブ)」のジョブ ID を素材 ID として渡す。MV の曲・画像で入れた読み替えを、
+        動画の先頭・最後のコマと参照にも広げる。2026-12-08)。"""
+        oid = str(oid or "").strip()
+        if not oid:
+            return None
+        rec = self.get_output(oid)
+        if rec is not None:
+            return rec
+        outs = [o for o in self.list_outputs(job_id=oid) if kind is None or o["kind"] == kind]
+        return outs[0] if len(outs) == 1 else None
+
     def get_job(self, job_id: str) -> Optional[dict]:
         with self._lock:
             row = self._db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
