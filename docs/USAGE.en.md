@@ -496,6 +496,16 @@ through an approval card.
 - To point at a gallery item, use words ("the latest image", "the cherry tree from before"), the media id, or paste the link copied from a media card's file name on the page (`/media/…`) into your message (v2.5.8): the agent resolves it to the studio media id for the LLM (a "link resolved" notice appears).
 - Conversations and previews live in `outputs/agent/`. Port: `[components.agent] port` (default 8710).
 
+### Using it from Claude Code and other AI agents (MCP)
+
+Apart from the creator agent above, AI agents such as Claude Code and Claude Desktop can drive the studio through the same MCP tools. `setup --agent` is not needed. One-time setup:
+
+1. Run `.venv/bin/python agent/mcp_server.py --setup` in the studio folder (Windows: `.venv\Scripts\python.exe agent\mcp_server.py --setup`). It prints the steps with this PC's paths filled in.
+2. If it says the MCP package (`mcp`) is "not installed", install it with the printed command (PCs with the creator agent already have it).
+3. For Claude Code, run the printed `claude mcp add -s user yuzu-studio -- …` line once; it works in conversations started after that. For Claude Desktop, put the printed config into the settings file and restart the app.
+
+Start the studio before using it. Checking the person (`check_character`) needs the face-check tool below. More in "Using it from an AI agent (optional)" in the [README](../README.en.md) and in [agent/README.en.md](../agent/README.en.md).
+
 ### Face check (optional tool)
 
 Checks whether each scene of a music video / short video shows the same person as the reference image, using **face-embedding distance

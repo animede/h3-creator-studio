@@ -495,6 +495,16 @@ Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用の�
 - ギャラリーの素材を指すには、言葉(「最新の画像」「さっきの桜の木」)か素材 ID のほか、画面の素材カードのファイル名を右クリックしてコピーしたリンク(`/media/…`)を本文に貼ってもよい(v2.5.8)。エージェントが Studio の素材 ID に読み替えて LLM に渡す(「リンクを素材に読み替えました」の札が出る)。
 - 会話とプレビューは `outputs/agent/` に残る。ポートは `[components.agent] port`(既定 8710)。
 
+### Claude Code などの AI から使う(MCP)
+
+上の制作エージェントとは別に、Claude Code・Claude Desktop などの AI エージェントから、同じ MCP のツールでスタジオを操作できる。`setup --agent` は要らない。用意は一度だけ:
+
+1. スタジオのフォルダで `.venv/bin/python agent/mcp_server.py --setup`(Windows は `.venv\Scripts\python.exe agent\mcp_server.py --setup`)を実行する。この PC のパスを入れた手順が出る。
+2. MCP の部品(`mcp`)が「入っていません」なら、出てきたコマンドで入れる(制作エージェントを入れた PC には入っている)。
+3. Claude Code なら、出てきた `claude mcp add -s user yuzu-studio -- …` を一度だけ実行する。登録した後に始めた会話から使える。Claude Desktop なら、出てきた設定を設定ファイルに書いてアプリを再起動する。
+
+使うときはスタジオを起動しておく。人物の照合(`check_character`)には、下の顔照合の道具が要る。詳しくは [README](../README.md) の「AI エージェントから使う(任意)」と [agent/README.md](../agent/README.md)。
+
 ### 顔照合(任意の道具)
 
 MV・ショート動画の各シーンに、参照した人物画像と同じ人物が映っているかを、見た目でなく **顔の埋め込み(insightface の ArcFace)の距離** で確かめる。

@@ -529,7 +529,28 @@ git pull
 
 ## Using it from an AI agent (optional)
 
-AI agents such as Claude can also drive the studio with plain-language instructions (MCP server, prototype). See [agent/README.en.md](agent/README.en.md). **If you do not use it, there is nothing to do** (setup does not install the MCP package, and the studio works the same).
+AI agents such as Claude Code and Claude Desktop can also drive the studio with plain-language instructions (MCP server, prototype). This is separate from the "Agent" button at the top right (the bundled creator agent) and does not need `setup --agent`. **If you do not use it, there is nothing to do** (the studio works the same).
+
+One-time setup:
+
+1. Run this in the studio folder. It prints the steps with this PC's paths filled in (whether the MCP package is installed, the one line that registers the server with Claude Code, and an example Claude Desktop config).
+
+   Linux:
+
+   ```bash
+   .venv/bin/python agent/mcp_server.py --setup
+   ```
+
+   Windows (PowerShell):
+
+   ```powershell
+   .venv\Scripts\python.exe agent\mcp_server.py --setup
+   ```
+
+2. If `[1]` says "not installed", install the MCP package (`mcp`) with the printed command. PCs where setup's creator-agent question was answered "yes" already have it.
+3. For Claude Code, run the `claude mcp add -s user yuzu-studio -- …` line from `[2]` once. **It works in conversations started after that** (a conversation already in progress does not gain the tools). For Claude Desktop, put the `[3]` config into the settings file and restart the app.
+
+Start the studio before using it (`run.sh` / `run.bat`), then ask something like "With YUZU Creator Studio, make a music video of the person in this image singing." To use `check_character` (checks by numbers that the person matches the reference image), also install the face-check tool (`./setup.sh --only facecheck`, on Windows `.\setup.bat --only facecheck`; see "Face check" in the [usage guide](docs/USAGE.en.md)). For the tool list, environment variables and more, see [agent/README.en.md](agent/README.en.md).
 
 ## Configuration
 

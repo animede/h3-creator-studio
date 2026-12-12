@@ -528,7 +528,28 @@ git pull
 
 ## AI エージェントから使う(任意)
 
-Claude などの AI エージェントから、言葉の指示でスタジオを操作することもできる(MCP サーバ、試作)。使う人向けの説明は [agent/README.md](agent/README.md)。**使わない人は何もしなくてよい**(setup は MCP の部品を入れず、スタジオの使い方も変わらない)。
+Claude Code・Claude Desktop などの AI エージェントから、言葉の指示でスタジオを操作することもできる(MCP サーバ、試作)。画面右上の「エージェント」(同梱の制作エージェント)とは別の使い方で、`setup --agent` は要らない。**使わない人は何もしなくてよい**(スタジオの使い方は変わらない)。
+
+用意は一度だけ:
+
+1. スタジオのフォルダで次を実行する。この PC のパスを入れた手順が表示される(MCP の部品が入っているか、Claude Code に登録する 1 行、Claude Desktop の設定の例)。
+
+   Linux:
+
+   ```bash
+   .venv/bin/python agent/mcp_server.py --setup
+   ```
+
+   Windows(PowerShell):
+
+   ```powershell
+   .venv\Scripts\python.exe agent\mcp_server.py --setup
+   ```
+
+2. `[1]` が「入っていません」なら、表示されたコマンドで MCP の部品(`mcp`)を入れる。setup で制作エージェントを「はい」にした PC には、もう入っている。
+3. Claude Code なら、`[2]` の `claude mcp add -s user yuzu-studio -- …` を一度だけ実行する。**登録した後に始めた会話から使える**(会話の途中では使えるようにならない)。Claude Desktop なら、`[3]` の設定を設定ファイルに書いてアプリを再起動する。
+
+使うときはスタジオを起動しておき(`run.sh` / `run.bat`)、「YUZU Creator Studio で、この画像の人物が歌う MV を作って」のように頼む。人物が参照画像と同じかを数値で確かめる `check_character` を使うなら、顔照合の道具も入れる(`./setup.sh --only facecheck`、Windows は `.\setup.bat --only facecheck`。[使い方](docs/USAGE.md)の「顔照合」)。ツールの一覧や環境変数など、詳しくは [agent/README.md](agent/README.md)。
 
 ## 設定
 
