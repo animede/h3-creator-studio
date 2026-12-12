@@ -123,7 +123,7 @@ class MainStorageTest(Base):
         p.start()
         self.addCleanup(p.stop)
         for name, value in (("check_prerequisites", self.pre), ("print_summary", mock.Mock()), ("python312_env", lambda: {}),
-                            ("sweep_h3_leftovers", mock.Mock()), ("offer_shortcut", mock.Mock()), ("setup_mv", mock.Mock(return_value=True)),
+                            ("sweep_h3_leftovers", mock.Mock()), ("gpu_info", lambda: None), ("offer_shortcut", mock.Mock()), ("setup_mv", mock.Mock(return_value=True)),
                             ("speed_test", lambda d, size=0, plat=None: (500.0, 900.0)), ("fs_type", lambda d, plat=None, run=None: "ext4"),
                             ("run_step", lambda step, d: self.steps.append((step, d)) or True)):
             p = mock.patch.object(S, name, value)

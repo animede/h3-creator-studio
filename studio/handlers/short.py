@@ -308,6 +308,8 @@ async def run_scene(job: Job, ctx: Ctx) -> None:
     files = await asyncio.to_thread(lambda: [h3._load_file(ctx, "references", images[r]["id"], "参照画像") for r in refs]
                                     + ([h3._file_part("references", wav)] if wav is not None else []))
     endpoint = h3.ENDPOINTS["ref2va" if files else "t2va"]
+    if files:
+        data.update(h3.reference_edge_field(ctx, p.get("finish")))        # 仕上がり(標準 / 高速)。標準の構成のときだけ送る
     res, frames = await mvh.generate_clip(job, ctx, endpoint, data, files, tag=tag, scene=scene, p=p, raw=raw, clip=clip, keep_audio=timeline == "free")
     await mvh.record_scene(job, ctx, LABEL, pid, scene, res, clip, thumb, started, frames, tag)
 

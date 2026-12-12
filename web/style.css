@@ -79,6 +79,15 @@ pre.log[hidden] { display: none; }
 .storebox.staging, .storebox.relocalizing { border-left-color: var(--accent); color: var(--text); }
 .storebox.error { border-left-color: var(--err); }
 .storebox[hidden], .storebox [hidden] { display: none; }
+.h3box { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0; padding: 2px 0 2px 8px;
+  border-left: 3px solid var(--accent); font-size: 12px; color: var(--muted); }
+.h3box.warn { border-left-color: var(--warn); }
+.h3box[hidden] { display: none; }
+.h3sel { display: inline-flex; align-items: center; gap: 4px; }
+.h3sel select { width: auto; }
+.h3note { flex: 1 1 100%; }
+.mvwarn { margin: 4px 0; font-size: 12px; color: var(--warn); }
+.mvwarn[hidden] { display: none; }
 .storebtns { display: flex; gap: 6px; }
 .storeerr { flex-basis: 100%; color: var(--err); }
 

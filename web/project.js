@@ -23,6 +23,15 @@ const VIDEO_SIZES = {
 };
 const VIDEO_QUALITY_NOTE = { low: t("低 VRAM(6GB 以下)向け。長辺 512 の小さな画"), fast: t("6〜12GB の GPU 向け。いちばん速い"), standard: t("16GB 以上の GPU 向け"), high: t("24GB 以上の GPU 向け。時間がかかります") };
 const VIDEO_CUSTOM = { min: 256, max: 1344, step: 32 };
+// 解像度の選択肢(キーは low / fast / standard / high のまま。保存済みの作品と互換)。表示は、いまの画角での寸法(低 VRAM だけ注釈つき)。
+// 「画質」は、新しい「仕上がり」(標準 / 高速)と紛らわしいので、解像度と呼ぶ
+function fillQualityOptions(select, aspect) {
+  const sizes = VIDEO_SIZES[aspect] || VIDEO_SIZES["16:9"];
+  for (const o of select.options) {
+    const [w, h] = sizes[o.value] || [0, 0];
+    o.textContent = `${w}×${h}` + (o.value === "low" ? t("(低 VRAM)") : "");
+  }
+}
 // 画角と画質の欄から寸法を出す(手動入力なら幅・高さの欄。32 の倍数に丸める)
 function videoSize(aspect, quality, cw, ch) {
   if (aspect !== "custom") return VIDEO_SIZES[aspect][quality];
@@ -241,6 +250,8 @@ function makeProjectPanel(cfg) {
     ui.meta = el("div", "mvmeta");
     ui.err = el("div", "mverr");
     ui.err.hidden = true;
+    ui.warn = el("div", "mvwarn");        // 作品の警告(作ったときの構成・画の傾向と、今の設定が違うとき)
+    ui.warn.hidden = true;
     ui.actionErr = el("div", "mverr");
     ui.actionErr.hidden = true;
     ui.auto = el("div", "mvauto");
@@ -281,7 +292,7 @@ function makeProjectPanel(cfg) {
     }
     const b = ui.btns;
     btns.append(b.pause, b.resume, b.cancel, ...(ui.audio ? [ui.audio] : []), ...(ui.subs ? [ui.subs] : []), b.reassemble, b.facecheck, b.remove);
-    head.append(title, ui.msg, ui.bar, ui.meta, ui.err, ui.actionErr, ui.auto, btns);
+    head.append(title, ui.msg, ui.warn, ui.bar, ui.meta, ui.err, ui.actionErr, ui.auto, btns);
 
     ui.final = el("div", "mvfinal");
     ui.final.hidden = true;
@@ -506,6 +517,8 @@ function makeProjectPanel(cfg) {
     ui.badge.textContent = STATE_LABEL[v.state] || v.state;
     const live = ACTIVE.includes(v.state);
     ui.msg.textContent = v.message || "";
+    ui.warn.hidden = !(v.warnings && v.warnings.length);
+    ui.warn.textContent = (v.warnings || []).join(" ");
     const p = pct(v.progress);
     ui.bar.querySelector("i").style.width = p + "%";
     ui.bar.classList.toggle("err", v.state === "failed");

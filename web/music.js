@@ -27,6 +27,7 @@
   let captionEdited = false;      // キャプションを利用者が書き換えた(AI が入れた文は、次の生成で作り直す)
   let fillPlan = false;           // 生成を押した直後: 届いたプランの中身を、テーマ・歌詞・キャプション欄に入れる
   let defaultModel = "";          // ACE の既定のモデル名(/api/music/models の default_model)。分かるまでは空
+  let clears = 0;                 // 「入力をクリア」を押した回数(AI の答えを待っている間に押されたら、答えは欄に入れない)
 
   const mu = (id) => $("mu-" + id);
   const val = (id) => mu(id).value.trim();
@@ -123,14 +124,16 @@
   mu("theme-go").onclick = async () => {
     const b = base();
     if (!b) return;
+    const gen = clears;
     const js = await llm("theme", { ...b, caption: userCaption() }, t("テーマ"));
-    if (js) mu("theme").value = js.theme;
+    if (js && gen === clears) mu("theme").value = js.theme;
   };
   mu("lyrics-go").onclick = async () => {
     const b = base();
     if (!b) return;
+    const gen = clears;
     const js = await llm("lyrics", { ...b, theme: val("theme"), mood, vocal, caption: userCaption() }, t("歌詞"));
-    if (!js) return;
+    if (!js || gen !== clears) return;      // 待っている間に「入力をクリア」を押されたら、答えは入れない
     if (!val("theme")) mu("theme").value = js.theme;      // テーマが空だったときは、一緒に作ったテーマを入れる
     mu("lyrics").value = js.lyrics;
     mu("lyrics-note").textContent = t("AI の推奨の長さ: 約 {sec} 秒", { sec: js.recommended_duration });
@@ -139,9 +142,10 @@
   mu("caption-go").onclick = async () => {
     const b = base();
     if (!b) return;
+    const gen = clears;
     const js = await llm("caption", { ...b, theme: val("theme"), lyrics: inst() ? "" : val("lyrics"), mood, vocal: inst() ? "" : vocal,
       thinking: mu("thinking").checked, instrumental: inst() }, t("キャプション"));
-    if (js) { mu("caption").value = js.caption; captionEdited = true; }     // 作ったものは「手で書いた」扱い(生成で作り直さない)
+    if (js && gen === clears) { mu("caption").value = js.caption; captionEdited = true; }     // 作ったものは「手で書いた」扱い(生成で作り直さない)
   };
   mu("theme-clear").onclick = () => { mu("theme").value = ""; };
   mu("lyrics-clear").onclick = () => { mu("lyrics").value = ""; mu("lyrics-note").textContent = ""; render(); };
@@ -488,6 +492,51 @@
     render();
     generate();
   }
+
+  // ---- 入力をクリア: 一言・ジャンル・テーマ・歌詞・キャプション・ムード・ボーカル・詳細設定を最初の値(index.html に書いた値)に戻す ----
+  // 作った曲(ギャラリー)・生成中の曲は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
+  const CLEAR_SKIP = {
+    model: "好みの設定(localStorage に保存)。STEP・曲数だけ、このモデルに合わせ直す(onModel)" // i18n-skip
+  , "gedit-name": "「ジャンルの中身」の編集欄。次の曲の入力ではなく、保存してある自作ジャンルの定義(選ぶと fillEdit が入れ直す)" // i18n-skip
+  , "gedit-vibe": "同上(自作ジャンルの世界観)" // i18n-skip
+  , "gedit-settings": "同上(自作ジャンルの場面)" // i18n-skip
+  , "gedit-emotions": "同上(自作ジャンルの感情)" // i18n-skip
+  , "gedit-viz": "同上(自作ジャンルのスペクトラムの雰囲気。選択肢は起動時に作る)" // i18n-skip
+  };
+
+  function resetField(f) {
+    if (f.type === "checkbox") f.checked = f.defaultChecked;
+    else if (f.tagName === "SELECT") { const o = [...f.options].find((x) => x.defaultSelected) || f.options[0]; if (o) f.value = o.value; }
+    else f.value = f.defaultValue;
+  }
+
+  function clearInputs() {
+    const typed = ["query", "free", "genre-name", "genre-desc", "free-name", "theme", "lyrics", "caption"].some((id) => val(id)) || mood || vocal;
+    if (typed && !confirm(t("入力をすべて消して、最初の状態に戻しますか?(作ったものはギャラリーにそのまま残ります)"))) return;
+    clears++;
+    fillPlan = false;                      // 生成の直後に押したとき、届くプランを欄に入れない(生成そのものは続く)
+    for (const id of ["query", "free", "genre-name", "genre-desc", "free-name", "lang", "dur", "inst", "theme", "lyrics", "caption", "caption-auto",
+      "steps", "batch", "thinking", "seed", "random", "shift", "infer"]) resetField(mu(id));
+    mu("neg").value = DEFAULT_NEGATIVE;     // 最初の値は、読み込み時に JS が入れる
+    mu("seed").disabled = mu("random").checked;
+    mu("lyrics-note").textContent = "";
+    captionEdited = false;
+    mood = vocal = "";
+    markMood();
+    markVocal();
+    genre = "J-POP";
+    genreMode = "chip";
+    mu("genre-add").hidden = true;
+    mu("free-name-row").hidden = true;
+    genreSay("");
+    markGenre();                            // チップの印・自由欄・「ジャンルの中身」の出し入れ
+    onModel();                              // 選んでいるモデルのまま、STEP と曲数をそれに合わせる
+    if (!busy) mu("plan").hidden = true;    // 生成中のプランの表示は、続く生成のもの
+    setMode("simple");                      // 作り方を戻して render()(歌詞の無効・ボタンの出し入れ)
+    updateButtons();
+    showMsg(t("入力をクリアしました"));
+  }
+  mu("clear").onclick = clearInputs;
 
   // ---- プリセット(入力欄の値と、作り方・ジャンル(チップか自由に書いた文)・ムード・ボーカルの選び。生成中のプランは含めない) ----
 

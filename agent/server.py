@@ -200,7 +200,9 @@ def project_view(p: dict, include_prompts: bool = False) -> dict:
            "progress": p.get("progress"), "error": p.get("error")}
     params = p.get("params") or {}
     if isinstance(params, dict):
-        out["params"] = {k: params[k] for k in ("image_id", "song_id", "aspect", "quality", "lipsync", "style") if params.get(k) not in (None, "")}
+        out["params"] = {k: params[k] for k in ("image_id", "song_id", "aspect", "quality", "lipsync", "style", "finish", "h3_config", "h3_look") if params.get(k) not in (None, "")}
+    if p.get("warnings"):
+        out["warnings"] = p["warnings"]          # 作ったときの H3 の構成・画の傾向と、今の設定が違う、など
     scenes = p.get("scenes")
     if isinstance(scenes, list):
         out["scenes"] = []
@@ -303,11 +305,31 @@ async def studio_status() -> dict:
     jobs = await client.call("GET", "/api/jobs", params={"limit": 30})
     jobs = jobs.get("jobs", jobs) if isinstance(jobs, dict) else jobs
     gpu = s.get("gpu") or {}
-    return {"version": s.get("version"), "url": client.base_url,
+    h3 = await _h3_settings()
+    out = {"version": s.get("version"), "url": client.base_url,
             "gpu": {"name": gpu.get("name"), "used_mib": gpu.get("used_mib"), "total_mib": gpu.get("total_mib"), "mode": s.get("gpu_mode")},
             "ram": s.get("ram"),
             "engines": {n: c.get("state") for n, c in (s.get("components") or {}).items()},
             "active_jobs": [job_view(j) for j in jobs if j.get("status") not in TERMINAL_JOB]}
+    if h3:
+        out["h3"] = h3
+    return out
+
+
+async def _h3_settings() -> dict:
+    """H3 の構成・画の傾向(GET /api/h3/settings)。取れなければ空(状態の表示を落とさない)。"""
+    try:
+        r = await client.call("GET", "/api/h3/settings")
+    except (StudioError, TypeError, ValueError):
+        return {}
+    if not isinstance(r, dict) or not r.get("available", True) and not r.get("config"):
+        return {}
+    out = {k: r[k] for k in ("config", "look", "look_applies", "finish_choices", "size_cap") if r.get(k) is not None}
+    cap = r.get("size_cap")
+    if isinstance(cap, (int, float)) and cap > 0:
+        out["size_cap_note"] = (f"video size is capped at width x height x seconds <= {int(cap)} pixel-seconds "
+                                f"(about 1344x768 for {cap / (1344 * 768):.0f} s); to lift it the user switches to Best quality in the settings")
+    return out
 
 
 async def list_media(kind: str = "all", limit: int = 20) -> list:
@@ -497,10 +519,12 @@ async def pick_video_resolution(resolution: Optional[str], image_ids: list) -> t
 async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, resolution: Optional[str] = None,
                          reference_ids: Optional[list[str]] = None, first_image_id: Optional[str] = None,
                          last_image_id: Optional[str] = None, vocal_lock: bool = False, seed: Optional[int] = None,
-                         style: str = "none", wait: bool = True, timeout_s: int = 1800) -> list[Union[str, Image]]:
+                         style: str = "none", finish: str = "standard", wait: bool = True, timeout_s: int = 1800) -> list[Union[str, Image]]:
     """Make one 5-15 second clip with sound with MiniMax-H3 (for a whole song use create_music_video). On 8-12GB GPUs keep
-    seconds=5 unless the user asks for more: the studio refuses a size x length that would run out of memory and says what
-    fits (e.g. 768x768 up to 5 s, or 544x544 for 10 s). To continue an existing
+    seconds=5 unless the user asks for more. The size limit depends on the PC and on the studio's H3 setup (for example a
+    32GB GPU in the standard setup allows about 1344x768 for 15 s). If the studio refuses (the message contains "switch to Best
+    quality in the settings" / "最高画質に切り替えれば"), you cannot change the setup yourself: call again with a smaller
+    resolution or fewer seconds. The user changes the setup on the studio's settings screen. To continue an existing
     video, first extract_frame(its id) and use that image as first_image_id (mode becomes "fl2va" automatically). mode:
     "t2va" from text; "fl2va" from a first and/or last frame (first_image_id / last_image_id, gallery image ids);
     "ref2va" from references (reference_ids: gallery images, videos and audio, up to 9 / 3 / 3; in the prompt write
@@ -508,11 +532,14 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
     audio as the clip's sound and syncs the mouth; seconds=0 then follows the audio's length. resolution: normally omit it; the
     studio picks a size from the first/reference image's aspect and this GPU's VRAM (for example 1024x576 or 768x448). Give one
     only when the user asks for a size or shape (never copy the reference image's pixel size: 1920x1088 takes about 7 minutes
-    for 5 seconds even on a 48GB GPU). For a better prompt, run enhance_prompt tab="video"
+    for 5 seconds even on a 48GB GPU). finish (ref2va only): "standard" (default) or "fast". fast is for previews: it reads the
+    reference images smaller, so the face drifts a little from the reference (only applies in the studio's standard H3 setup).
+    For a better prompt, run enhance_prompt tab="video"
     first. With wait=true it returns the job (JSON) and 4 frames of the clip to look at. Slow on small GPUs."""
     mode = str(mode or "").strip().lower()
     if mode not in VIDEO_MODES:
         raise StudioError(f"mode must be one of {list(VIDEO_MODES)}")
+    finish = _finish(finish)          # 不正な値は、モードによらず断る(送るのは ref2va のときだけ)
     # 2026-12-05: E4B が first_image_id を渡しながら mode を省いた(既定 t2va)ので、抜き出した最後のコマが使われない動画ができた。
     # 引数から mode を導く: 最初・最後のコマがあれば fl2va、参照があれば ref2va(t2va にそれらを渡す意味は無い)
     if mode == "t2va" and (first_image_id or last_image_id):
@@ -532,6 +559,8 @@ async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, re
         params.update(first_image=first_image_id, last_image=last_image_id)
     if mode == "ref2va":
         params.update(references=list(reference_ids or []), vocal_lock=bool(vocal_lock))
+        if finish != "standard":
+            params["finish"] = "fast"
     job = await client.call("POST", "/api/jobs", json={"tab": "video", "kind": f"h3.{mode}", "params": params})
     out = await _wait_job(job["id"], timeout_s if wait else 0)
     if note:
@@ -597,26 +626,36 @@ async def export_edit(edit_id: str) -> dict:
     return await client.call("POST", f"/api/edit/{edit_id}/export", json={}, timeout=120.0)
 
 
+def _finish(value) -> str:
+    """finish(仕上がり)は "standard" か "fast"。省略は標準。"""
+    v = str(value or "standard").strip().lower()
+    if v not in ("standard", "fast"):
+        raise StudioError('finish must be "standard" or "fast"')
+    return v
+
+
 async def create_music_video(song_id: str, image_id: str, character: str = "", concept: str = "", aspect: str = "16:9",
                              quality: str = "fast", lipsync: bool = True, style: str = "none", background_text: str = "auto",
-                             seed: Optional[int] = None, ignore_face_check: bool = False) -> dict:
+                             seed: Optional[int] = None, ignore_face_check: bool = False, finish: str = "standard") -> dict:
     """Start a music video from a song (gallery audio id) and one character image (gallery image id). The studio splits the song
     into 5-10 second scenes, writes the direction with its LLM and renders each scene with MiniMax-H3; with lipsync=true the
-    character sings the vocals. aspect: 16:9, 9:16, 1:1, 4:5 or 5:4. quality: low (512px), fast (768px), standard (1024px), high.
+    character sings the vocals. aspect: 16:9, 9:16, 1:1, 4:5 or 5:4. quality (= the Resolution box in the UI): low (512px), fast (768px), standard (1024px), high.
     style: none, real, cinema, drama, anime, illust, sketch, watercolor, oil, cg3d. character / concept override the
     automatic descriptions (look of the person / world of the song). If the studio's face-check tool finds no face in the image,
     the request is refused (409) so that a non-person image is not used by mistake; ask the user, and pass ignore_face_check=true
-    only when they confirm the image really is the character (anime styles may not be detected). Returns the project; follow it
-    with wait_for_project."""
+    only when they confirm the image really is the character (anime styles may not be detected). finish: "standard" (default) or
+    "fast": fast is for previews, it reads the reference images smaller so the face drifts a little from the reference (only applies in
+    the studio's standard H3 setup). Returns the project; follow it with wait_for_project."""
     body = {"song_id": song_id, "image_id": image_id, "character": character, "concept": concept, "aspect": aspect,
             "quality": quality, "lipsync": lipsync, "style": style, "background_text": background_text, "seed": seed,
-            "face_check": not ignore_face_check}
+            "finish": _finish(finish), "face_check": not ignore_face_check}
     return project_view(await client.call("POST", "/api/mv", json=body))
 
 
 async def create_short_video(story: str = "", narration: str = "", song_id: str = "", images: Optional[list[dict]] = None,
                              aspect: str = "9:16", quality: str = "fast", length_s: Optional[float] = None, subtitles: bool = True,
-                             style: str = "none", final_audio: str = "auto", ignore_face_check: bool = False) -> dict:
+                             style: str = "none", final_audio: str = "auto", ignore_face_check: bool = False,
+                             finish: str = "standard") -> dict:
     """Start a short story video of 30 seconds or more (length_s 30-3600). For ONE clip of 5-15 seconds, use generate_video
     instead (mode "ref2va" with reference_ids=[the image] and <Picture 1> in the prompt, or "fl2va" with first_image_id).
     story: what happens (any language). narration: words to be spoken by text-to-speech (the
@@ -624,10 +663,12 @@ async def create_short_video(story: str = "", narration: str = "", song_id: str 
     images: up to 4 items like {"id": "<gallery image id>", "role": "person" | "scenery", "description": "optional"}
     (one person at most). length_s: length when there is neither song nor narration (30-3600 s; never below 30). subtitles burns the
     narration in as captions. A "person" image with no detectable face is refused (409) unless ignore_face_check=true (see
-    create_music_video). Returns the project; follow it with wait_for_project."""
+    create_music_video). finish: "standard" (default) or "fast" (for previews: the reference images are read smaller, so the face
+    drifts a little from the reference; only applies in the studio's standard H3 setup). Returns the project; follow it with
+    wait_for_project."""
     body = {"story": story, "narration": narration, "song_id": song_id, "images": images or [], "aspect": aspect,
             "quality": quality, "length_s": length_s, "subtitles": subtitles, "style": style, "final_audio": final_audio,
-            "face_check": not ignore_face_check}
+            "finish": _finish(finish), "face_check": not ignore_face_check}
     return project_view(await client.call("POST", "/api/short", json=body))
 
 
@@ -656,7 +697,7 @@ async def wait_for_project(project_id: str, kind: str = "mv", timeout_s: int = 3
 
 
 async def retry_scene(project_id: str, index: int, kind: str = "mv", direction: Optional[str] = None, prompt: Optional[str] = None,
-                      seed: Optional[int] = None, render: bool = True) -> dict:
+                      seed: Optional[int] = None, render: bool = True, finish: Optional[str] = None) -> dict:
     """Re-render one scene (index starts at 1). direction (recommended) replaces only what the scene shows: start from the
     direction given by get_project include_prompts=true, change only what the user asked, and write about 120-180 words of
     concrete English (composition and where the character is, the place and its light, the action and how it changes, camera
@@ -666,7 +707,9 @@ async def retry_scene(project_id: str, index: int, kind: str = "mv", direction: 
     [Shot 1] without a timestamp and the same <Subject N> / <Picture N> / <Audio N> labels, or it is refused). With neither,
     a new seed gives a different take. When all scenes are done the video is assembled again automatically.
     render=false only saves the change and marks the scene as not rendered (the project pauses if it is not running): use it
-    to edit several scenes first, then control_project action="resume" renders them all in one go."""
+    to edit several scenes first, then control_project action="resume" renders them all in one go. The scene uses the project's
+    finish; pass finish ("standard" or "fast") to change it for the project (fast is for previews: the face drifts a little from
+    the reference). If the studio's H3 settings changed since the project was made, the project shows a warning."""
     path = f"/api/{_kind(kind)}/{project_id}"
     if direction is not None and prompt is not None:
         raise StudioError("Pass either direction or prompt, not both")
@@ -678,6 +721,8 @@ async def retry_scene(project_id: str, index: int, kind: str = "mv", direction: 
             raise StudioError("The edited prompt breaks the official H3 format: " + "; ".join(problems)
                               + ". Pass only the scene's direction instead (retry_scene direction=...).")
     body = {"direction": direction, "prompt": prompt, "seed": seed, "render": bool(render)}
+    if finish not in (None, ""):
+        body["finish"] = _finish(finish)
     return project_view(await client.call("POST", f"{path}/scenes/{int(index)}/retry", json=body))
 
 

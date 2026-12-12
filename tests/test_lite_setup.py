@@ -1,18 +1,25 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
+import shutil
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from studio import lite_setup
+from studio import h3config, lite_setup
 
 
 class RecommendTest(unittest.TestCase):
     def test_small_pc_gets_lite(self):
         self.assertEqual(lite_setup.recommend(8192, 16, 300)[0], "lite")        # VRAM 8GB
         self.assertEqual(lite_setup.recommend(24576, 16, 300)[0], "lite")       # RAM 16GB
-        self.assertEqual(lite_setup.recommend(24576, 64, 120)[0], "lite")       # 空き 120GB
+        self.assertEqual(lite_setup.recommend(24576, 64, 120)[0], "lite")       # 空き 120GB(28GiB 未満は int8 の流れで 165 要る)
+        self.assertEqual(lite_setup.recommend(24576, 64, 164)[0], "lite")
+        self.assertEqual(lite_setup.recommend(24576, 64, 165)[0], "full")
+        self.assertEqual(lite_setup.recommend(32768, 64, 109)[0], "lite")       # 28GiB 以上は 4bit だけの 110
+        self.assertEqual(lite_setup.recommend(32768, 64, 110)[0], "full")
+        self.assertEqual(lite_setup.recommend(None, 64, 120)[0], "lite")        # GPU 不明は int8 の流れ(165)
         self.assertEqual(lite_setup.recommend(24576, 64, 300)[0], "full")
         self.assertEqual(lite_setup.recommend(None, None, None)[0], "full")     # 分からなければフル(聞くのは呼び出し側)
         self.assertIn("VRAM", lite_setup.recommend(6144, 64, 300)[1])
@@ -76,6 +83,175 @@ class BuildStepsTest(unittest.TestCase):
             (d / "bin" / "sd-server").write_text("")
             tools = types.SimpleNamespace(Step=lambda label, argv, cwd=".", env=None: (label, argv))
             self.assertEqual(lite_setup.cpp_build_steps("sdcpp", d, lite_setup.SDCPP_URL, ["sd-server"], ["-DSD_CUDA=ON"], tools), [])
+
+
+class W4A8InstallTest(unittest.TestCase):
+    """Kijai の W4A8 の取得と変換の手順(install_w4a8_caches / install_h3_4bit / install_h3_lite)。取得も変換もしない(fetch と run_step は偽物)。"""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = Path(t.name) / "minimax-h3"
+        (self.d / "scripts").mkdir(parents=True)
+        self.steps, self.lines, self.fetched = [], [], []
+        self.fail_on = None
+
+        def run_step(step, comp_dir):
+            self.steps.append((step, comp_dir))
+            return step.label != self.fail_on
+        self.tools = types.SimpleNamespace(
+            say=self.lines.append, run_step=run_step, download=mock.Mock(),
+            Step=lambda label, argv, cwd=".", env=None: types.SimpleNamespace(label=label, argv=argv, cwd=cwd, env=env or {}))
+
+        def fake_fetch(dl, comp_dir, tools, label):
+            self.fetched.append(dl.file)
+            p = comp_dir / dl.dest
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"x")
+            return p
+        p = mock.patch.object(lite_setup, "fetch", side_effect=fake_fetch)
+        p.start()
+        self.addCleanup(p.stop)
+        self.pq = self.d / "models" / "prequant"
+        self.py = lite_setup.h3_python(self.d)
+
+    def converts(self):
+        return [st for st, _ in self.steps if "convert_kijai_w4a8" in " ".join(st.argv)]
+
+    def test_both_caches_are_fetched_converted_and_the_source_removed(self):
+        self.assertTrue(lite_setup.install_w4a8_caches(self.d, self.py, self.pq, self.tools, True, {"HF_HUB_CACHE": "/hub"}))
+        self.assertEqual(self.fetched, [lite_setup.H3_BASE.file, lite_setup.H3_REF.file])
+        base, ref = self.converts()
+        self.assertEqual(base.argv[:2], [self.py, "scripts/convert_kijai_w4a8.py"])
+        self.assertEqual(base.argv[base.argv.index("--dst") + 1], str(self.pq / "transformer_base_pruned_ck_w4a8"))
+        self.assertEqual(ref.argv[ref.argv.index("--dst") + 1], str(self.pq / "transformer_ref_pruned_ck_w4a8"))
+        self.assertEqual(base.argv[base.argv.index("--source-revision") + 1], lite_setup.KIJAI_REV)
+        self.assertEqual(base.env, {"HF_HUB_CACHE": "/hub"})
+        self.assertFalse((self.d / lite_setup.H3_BASE.dest).exists())       # 変換したら元を消す
+        self.assertFalse((self.d / lite_setup.H3_REF.dest).exists())
+
+    def test_finished_caches_are_skipped_and_want_ref_false_skips_the_ref(self):
+        out = self.pq / "transformer_base_pruned_ck_w4a8" / "pruned_ck_w4a8_state.safetensors"
+        out.parent.mkdir(parents=True)
+        out.write_bytes(b"x")
+        (out.parent / "config.json").write_text("{}")
+        self.assertTrue(lite_setup.install_w4a8_caches(self.d, self.py, self.pq, self.tools, True))
+        self.assertEqual(self.fetched, [lite_setup.H3_REF.file])
+        self.assertIn("  transformer_base_pruned_ck_w4a8: あります", self.lines)
+        self.fetched.clear()
+        self.steps.clear()
+        shutil.rmtree(self.pq)
+        self.assertTrue(lite_setup.install_w4a8_caches(self.d, self.py, self.pq, self.tools, False))     # ライト版の --no-ref
+        self.assertEqual(self.fetched, [lite_setup.H3_BASE.file])
+
+    def test_a_failed_conversion_stops_and_keeps_the_source(self):
+        self.fail_on = "h3: transformer_base_pruned_ck_w4a8 に変換(scripts/convert_kijai_w4a8.py)"
+        self.assertFalse(lite_setup.install_w4a8_caches(self.d, self.py, self.pq, self.tools))
+        self.assertEqual(len(self.converts()), 1)
+        self.assertTrue((self.d / lite_setup.H3_BASE.dest).exists())
+
+    def test_a_state_without_config_json_is_converted_again(self):
+        """変換は state → config.json の順に書く。間で落ちた state だけのものは「あります」にしない(VAE も同じ)。"""
+        out = self.pq / "transformer_base_pruned_ck_w4a8" / "pruned_ck_w4a8_state.safetensors"
+        out.parent.mkdir(parents=True)
+        out.write_bytes(b"x")
+        self.assertTrue(lite_setup.install_w4a8_caches(self.d, self.py, self.pq, self.tools, False))
+        self.assertEqual(self.fetched, [lite_setup.H3_BASE.file])
+        self.assertEqual(len(self.converts()), 1)
+        (out.parent / "config.json").write_text("{}")
+        self.steps.clear()
+        self.fetched.clear()
+        self.assertTrue(lite_setup.install_w4a8_caches(self.d, self.py, self.pq, self.tools, False))
+        self.assertEqual((self.steps, self.fetched), ([], []))
+        vae = self.d / "models" / "vae_fp16" / "diffusion_pytorch_model.safetensors"
+        vae.parent.mkdir(parents=True)
+        vae.write_bytes(b"x")
+        self.assertTrue(lite_setup.install_fp16_vae(self.d, self.py, self.tools))
+        self.assertEqual(len(self.steps), 1)                                   # config.json が無いので作り直す
+
+    def test_install_h3_4bit_converts_both_and_prefetches_the_looks(self):
+        (self.d / "scripts" / "convert_kijai_w4a8.py").write_text("")
+        (self.d / "models" / "kijai").mkdir(parents=True)
+        self.assertTrue(lite_setup.install_h3_4bit(None, self.tools, self.d, self.pq, {"X": "1"}, "/venv/bin/python"))
+        base, ref, extras = [st for st, _ in self.steps]
+        self.assertEqual((base.argv[0], ref.argv[0], extras.argv[:2]), ("/venv/bin/python", "/venv/bin/python", ["/venv/bin/python", "-c"]))
+        self.assertEqual(extras.env, {"X": "1"})
+        for name in h3config.LOOK_FILES.values():                              # くっきり(8step)もやわらか(4step)も
+            self.assertIn(name, extras.argv[2])
+        self.assertIn(lite_setup.H3_STANDARD_LORAS[2], extras.argv[2])          # 文章から動画・最初と最後の画の 4step
+        self.assertIn("multimodalart/MiniMax-H3-Pruned", extras.argv[2])
+        self.assertNotIn("Qwen3-VL-4B", extras.argv[2])                          # 4B + 投影のテキストエンコーダは w4a8 の級で使わない
+        self.assertFalse((self.d / "models" / "kijai").exists())
+        self.assertEqual(lite_setup.H3_STANDARD_LORAS[0], h3config.LOOK_FILES["crisp"])
+
+    def test_install_h3_4bit_with_want_vae_converts_the_fp16_vae_after_the_caches(self):
+        """標準の構成の 4bit だけ(int8 の無い人): 4bit の 2 つ → fp16 の映像 VAE の取得と変換 → LoRA、元(kijai / unsloth)を消す。"""
+        for f in ("convert_kijai_w4a8.py", "convert_comfy_vae_fp16.py"):
+            (self.d / "scripts" / f).write_text("")
+        (self.d / "models" / "unsloth").mkdir(parents=True)
+        self.assertTrue(lite_setup.install_h3_4bit(None, self.tools, self.d, self.pq, {"X": "1"}, "/venv/bin/python", want_vae=True))
+        self.assertEqual([st.label for st, _ in self.steps],
+                         ["h3: transformer_base_pruned_ck_w4a8 に変換(scripts/convert_kijai_w4a8.py)",
+                          "h3: transformer_ref_pruned_ck_w4a8 に変換(scripts/convert_kijai_w4a8.py)",
+                          "h3: 映像 VAE を diffusers 形式に変換(scripts/convert_comfy_vae_fp16.py)",
+                          "h3: pruned の設定と turbo LoRA を取得"])
+        vae = self.steps[2][0]
+        self.assertEqual(vae.env, {"X": "1"})
+        self.assertEqual(vae.argv[vae.argv.index("--dst") + 1], str(self.d / "models" / "vae_fp16"))
+        self.assertIn(lite_setup.H3_VAE.file, self.fetched)
+        self.assertFalse((self.d / lite_setup.H3_VAE.dest).exists())            # 変換したら元を消す
+        self.assertFalse((self.d / "models" / "unsloth").exists())
+
+    def test_install_h3_4bit_without_want_vae_never_touches_the_vae(self):
+        (self.d / "scripts" / "convert_kijai_w4a8.py").write_text("")
+        self.assertTrue(lite_setup.install_h3_4bit(None, self.tools, self.d, self.pq, None, "/venv/bin/python"))
+        self.assertNotIn(lite_setup.H3_VAE.file, self.fetched)
+        self.assertFalse(any("convert_comfy_vae_fp16" in " ".join(st.argv) for st, _ in self.steps))
+
+    def test_install_h3_4bit_with_want_vae_needs_the_vae_convert_script(self):
+        (self.d / "scripts" / "convert_kijai_w4a8.py").write_text("")
+        self.assertFalse(lite_setup.install_h3_4bit(None, self.tools, self.d, self.pq, None, "/venv/bin/python", want_vae=True))
+        self.assertEqual(self.steps, [])
+        self.assertIn("convert_comfy_vae_fp16.py がありません", "\n".join(self.lines))
+
+    def test_install_fp16_vae_skips_a_finished_one_and_stops_on_a_failed_conversion(self):
+        out = self.d / "models" / "vae_fp16" / "diffusion_pytorch_model.safetensors"
+        out.parent.mkdir(parents=True)
+        out.write_bytes(b"x")
+        (out.parent / "config.json").write_text("{}")
+        self.assertTrue(lite_setup.install_fp16_vae(self.d, self.py, self.tools))
+        self.assertEqual((self.steps, self.fetched), ([], []))
+        out.unlink()
+        self.fail_on = "h3: 映像 VAE を diffusers 形式に変換(scripts/convert_comfy_vae_fp16.py)"
+        self.assertFalse(lite_setup.install_fp16_vae(self.d, self.py, self.tools))
+        self.assertTrue((self.d / lite_setup.H3_VAE.dest).exists())             # 失敗したら元を残す
+
+    def test_the_small_files_code_skips_the_fp32_video_vae(self):
+        code = lite_setup.h3_4bit_small_code()
+        self.assertEqual(lite_setup.H3_4BIT_SMALL_PATTERNS, lite_setup.H3_SMALL["MiniMaxAI/MiniMax-H3"])    # ライト版と同じ小物
+        self.assertIn("'vae/config.json'", code)
+        self.assertNotIn("'vae/*'", code)
+        self.assertNotIn("Qwen", code)                                          # 投影のテキストエンコーダは取らない
+        ns = {}
+        with mock.patch("huggingface_hub.snapshot_download") as snap:
+            exec(code, ns)
+        snap.assert_called_once_with("MiniMaxAI/MiniMax-H3", allow_patterns=list(lite_setup.H3_4BIT_SMALL_PATTERNS))
+
+    def test_install_h3_4bit_needs_the_convert_script(self):
+        self.assertFalse(lite_setup.install_h3_4bit(None, self.tools, self.d, self.pq))
+        self.assertEqual(self.steps, [])
+        self.assertIn("convert_kijai_w4a8.py がありません", "\n".join(self.lines))
+
+    def test_the_lite_install_keeps_its_steps(self):
+        """共通の部品に切り出しても、ライト版の手順(小物 → base → ref → VAE の変換 → 元を消す)は変わらない。"""
+        with mock.patch("huggingface_hub.hf_hub_download"), mock.patch("huggingface_hub.snapshot_download"):
+            self.assertTrue(lite_setup.install_h3_lite(types.SimpleNamespace(component_dir=lambda n: self.d), self.tools, True))
+        self.assertEqual([st.label for st, _ in self.steps],
+                         ["h3: transformer_base_pruned_ck_w4a8 に変換(scripts/convert_kijai_w4a8.py)",
+                          "h3: transformer_ref_pruned_ck_w4a8 に変換(scripts/convert_kijai_w4a8.py)",
+                          "h3: 映像 VAE を diffusers 形式に変換(scripts/convert_comfy_vae_fp16.py)"])
+        self.assertTrue(all(st.env == {} for st, _ in self.steps))
+        self.assertEqual(self.steps[0][0].argv[self.steps[0][0].argv.index("--dst") + 1], str(self.pq / "transformer_base_pruned_ck_w4a8"))
 
 
 if __name__ == "__main__":

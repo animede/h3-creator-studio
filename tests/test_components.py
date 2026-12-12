@@ -63,7 +63,8 @@ class ComponentsTest(unittest.TestCase):
             cmd = sp.build_command(sp.dir)
         self.assertEqual(cmd[0], str(self.root / "h3" / ".venv" / "Scripts" / "python.exe"))
         # 内蔵 LLM は動かさず、管理役の LLM(8701)を指す
-        self.assertEqual(without_alloc(sp.env(sp.dir, sp.port)), {"H3_LLM_LOCAL": "0", "H3_LLM_URL": "http://127.0.0.1:8701"})
+        with mock.patch("studio.components.smi_mib", return_value=None):       # GPU を測れない(この PC の GPU に左右されない)。構成の環境変数は足さない
+            self.assertEqual(without_alloc(sp.env(sp.dir, sp.port)), {"H3_LLM_LOCAL": "0", "H3_LLM_URL": "http://127.0.0.1:8701"})
 
     def test_h3image(self):
         touch(self.root / "h3image" / ".venv" / "bin" / "python")

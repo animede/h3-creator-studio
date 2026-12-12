@@ -95,7 +95,7 @@
         </div>
         <span class="note" id="im-refs-note" data-i18n>最大 16 枚。プロンプトでは &lt;Picture 1&gt; のように番号で指せます</span></div>
       <div class="msg" id="im-msg" hidden></div>
-      <div class="actions"><button id="im-go" class="primary" data-i18n>生成</button><button id="im-stop" disabled data-i18n>中止</button></div>
+      <div class="actions"><button id="im-go" class="primary" data-i18n>生成</button><button id="im-stop" disabled data-i18n>中止</button><button id="im-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
     </div>
     <div class="tabpanel" id="tab-video" role="tabpanel" hidden>
       <div class="presetbar" id="vd-presets"><div class="samplebox" id="vd-samples" hidden></div></div>
@@ -117,6 +117,10 @@
           <option value="512x512">512×512</option><option value="768x512">768×512</option><option value="512x768">512×768</option>
         </select>
         <span class="note" data-i18n>ネイティブは短辺 768。6GB のカードは 512²〜768×512 が現実的</span></div>
+      <div class="fld" id="vd-finish-fld" hidden><span class="fl" data-i18n>仕上がり</span>
+        <select id="vd-finish"><option value="standard" data-i18n>標準</option><option value="fast" data-i18n>高速(プレビュー向け)</option></select>
+        <span class="note" data-i18n>参照モードの仕上がり。高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます</span></div>
+      <span class="note h3line" id="vd-h3line" hidden></span>
       <div class="fld" id="vd-secs-fld"><span class="fl"><span data-i18n>長さ</span> <b id="vd-secs-val" data-i18n>5 秒</b></span>
         <input id="vd-secs" type="range" min="5" max="15" step="1" value="5">
         <label class="chk" id="vd-match-fld" hidden><input id="vd-match" type="checkbox"><span data-i18n>音声の長さに合わせる</span></label></div>
@@ -149,7 +153,7 @@
         </div>
       </details>
       <div class="msg" id="vd-msg" hidden></div>
-      <div class="actions"><button id="vd-go" class="primary" data-i18n>生成</button><button id="vd-stop" disabled data-i18n>中止</button></div>
+      <div class="actions"><button id="vd-go" class="primary" data-i18n>生成</button><button id="vd-stop" disabled data-i18n>中止</button><button id="vd-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
     </div>
     <div class="tabpanel" id="tab-music" role="tabpanel" hidden>
       <div class="presetbar" id="mu-presets"><div class="samplebox" id="mu-samples" hidden></div></div>
@@ -258,7 +262,7 @@
       </details>
       <div class="msg" id="mu-msg" hidden></div>
       <div class="actions"><button id="mu-go" class="primary" data-i18n>生成</button><button id="mu-stop" disabled data-i18n>中止</button>
-        <button id="mu-regen" type="button" hidden title="歌詞を消して、テーマはそのままで歌詞とキャプションを作り直して生成します" data-i18n-title data-i18n>✍️ 歌詞を新しくして生成</button></div>
+        <button id="mu-regen" type="button" hidden title="歌詞を消して、テーマはそのままで歌詞とキャプションを作り直して生成します" data-i18n-title data-i18n>✍️ 歌詞を新しくして生成</button><button id="mu-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
       <div class="plan" id="mu-plan" hidden>
         <div class="plan-head" id="mu-plan-head" data-i18n>曲のプラン</div>
         <div class="plan-theme" id="mu-plan-theme"></div>
@@ -302,14 +306,18 @@
         <label><span class="fl" data-i18n>画角</span>
           <select id="mv-aspect"><option value="16:9" data-i18n>横長 16:9</option><option value="9:16" data-i18n>縦長 9:16</option>
             <option value="1:1" data-i18n>正方形 1:1</option><option value="4:5" data-i18n>縦 4:5</option><option value="5:4" data-i18n>横 4:5</option><option value="custom" data-i18n>手動入力</option></select></label>
-        <label><span class="fl"><span data-i18n>画質</span> <b id="mv-size"></b></span>
-          <select id="mv-quality"><option value="low" data-i18n>低 VRAM</option><option value="fast" data-i18n>高速</option><option value="standard" data-i18n>標準</option><option value="high" data-i18n>高画質</option></select></label>
+        <label><span class="fl"><span data-i18n>解像度</span> <b id="mv-size"></b></span>
+          <select id="mv-quality"><option value="low">512×288</option><option value="fast">768×448</option><option value="standard">1024×576</option><option value="high">1344×768</option></select></label>
       </div>
       <div class="fld two" id="mv-custom" hidden>
         <label><span class="fl" data-i18n>幅(px)</span><input id="mv-cw" type="number" min="256" max="1344" step="32" value="768"></label>
         <label><span class="fl" data-i18n>高さ(px)</span><input id="mv-ch" type="number" min="256" max="1344" step="32" value="448"></label>
       </div>
       <span class="note mv-qnote" id="mv-qnote"></span>
+      <label class="fld" id="mv-finish-fld" hidden><span class="fl" data-i18n>仕上がり</span>
+        <select id="mv-finish"><option value="standard" data-i18n>標準</option><option value="fast" data-i18n>高速(プレビュー向け)</option></select>
+        <span class="note" data-i18n>高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます</span></label>
+      <span class="note h3line" id="mv-h3line" hidden></span>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
         <select id="mv-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
       <label class="fld"><span class="fl"><span data-i18n>背景の文字</span> <small data-i18n>(看板・画面など。字幕・テロップはどれでも出しません)</small></span>
@@ -323,7 +331,7 @@
         <div class="inline"><input id="mv-seed" type="number" min="0" placeholder="例: 12345" data-i18n-placeholder disabled>
           <label class="chk"><input id="mv-random" type="checkbox" checked><span data-i18n>ランダム</span></label></div></div>
       <div class="msg" id="mv-msg" hidden></div>
-      <div class="actions"><button id="mv-go" class="primary" data-i18n>MV を作る</button></div>
+      <div class="actions"><button id="mv-go" class="primary" data-i18n>MV を作る</button><button id="mv-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
     </div>
     <div class="tabpanel" id="tab-short" role="tabpanel" hidden>
       <div class="presetbar" id="sh-presets"><div class="samplebox" id="sh-samples" hidden></div></div>
@@ -368,14 +376,18 @@
         <label><span class="fl" data-i18n>画角</span>
           <select id="sh-aspect"><option value="16:9" data-i18n>横長 16:9</option><option value="9:16" data-i18n>縦長 9:16</option>
             <option value="1:1" data-i18n>正方形 1:1</option><option value="4:5" data-i18n>縦 4:5</option><option value="5:4" data-i18n>横 4:5</option><option value="custom" data-i18n>手動入力</option></select></label>
-        <label><span class="fl"><span data-i18n>画質</span> <b id="sh-size"></b></span>
-          <select id="sh-quality"><option value="low" data-i18n>低 VRAM</option><option value="fast" data-i18n>高速</option><option value="standard" data-i18n>標準</option><option value="high" data-i18n>高画質</option></select></label>
+        <label><span class="fl"><span data-i18n>解像度</span> <b id="sh-size"></b></span>
+          <select id="sh-quality"><option value="low">512×288</option><option value="fast">768×448</option><option value="standard">1024×576</option><option value="high">1344×768</option></select></label>
       </div>
       <div class="fld two" id="sh-custom" hidden>
         <label><span class="fl" data-i18n>幅(px)</span><input id="sh-cw" type="number" min="256" max="1344" step="32" value="768"></label>
         <label><span class="fl" data-i18n>高さ(px)</span><input id="sh-ch" type="number" min="256" max="1344" step="32" value="448"></label>
       </div>
       <span class="note mv-qnote" id="sh-qnote"></span>
+      <label class="fld" id="sh-finish-fld" hidden><span class="fl" data-i18n>仕上がり</span>
+        <select id="sh-finish"><option value="standard" data-i18n>標準</option><option value="fast" data-i18n>高速(プレビュー向け)</option></select>
+        <span class="note" data-i18n>高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます</span></label>
+      <span class="note h3line" id="sh-h3line" hidden></span>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
         <select id="sh-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
       <label class="fld"><span class="fl"><span data-i18n>背景の文字</span> <small data-i18n>(看板・画面など。字幕・テロップはどれでも出しません)</small></span>
@@ -392,7 +404,7 @@
         <div class="inline"><input id="sh-seed" type="number" min="0" placeholder="例: 12345" data-i18n-placeholder disabled>
           <label class="chk"><input id="sh-random" type="checkbox" checked><span data-i18n>ランダム</span></label></div></div>
       <div class="msg" id="sh-msg" hidden></div>
-      <div class="actions"><button id="sh-go" class="primary" data-i18n>ショート動画を作る</button></div>
+      <div class="actions"><button id="sh-go" class="primary" data-i18n>ショート動画を作る</button><button id="sh-clear" type="button" title="物語・曲・セリフ・参照画像・人物の説明を外し、ほかの欄も最初の値に戻します(話者の選びと、作った制作はそのまま)" data-i18n-title data-i18n>入力をクリア</button></div>
     </div>
     <div class="tabpanel" id="tab-edit" role="tabpanel" hidden>
       <div class="edproj">

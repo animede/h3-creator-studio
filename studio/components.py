@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .config import Settings, settings as default_settings
-from . import h3imgcache, mv_audio, storage
+from . import h3config, h3imgcache, mv_audio, storage
 from .gpu import smi_mib
 
 
@@ -72,6 +72,8 @@ class ComponentSpec:
     extra_env: dict = field(default_factory=dict)   # studio.toml の env
     vram_need_mib: int = 0                          # 1 回の生成に要る VRAM の目安(同居できるかの判断に使う)
     vram_budget_gb: Optional[float] = None          # share のときの VRAM の利用枠の上書き(studio.toml の vram_budget_gb)
+    budget_default: Optional[Callable[[int], Optional[float]]] = None   # 総 VRAM(MiB)から share の既定の利用枠(GiB)を決める(無ければ default_budget_gb)。H3 は標準の構成で 31GiB 以上
+    start_note: Callable[[], Optional[str]] = lambda: None   # 起動のときに操作の行へ出す知らせ(H3: 標準の構成を選んだのに 4bit が無く、最高画質で起動する、など)
     budget_env: Callable[[int], dict] = lambda mib: {}   # share で起動するとき、利用枠(MiB)を環境変数にして渡す(exclusive では使わない)
     # 外付けに置いたエンジンの置き場所の環境変数(studio/storage.py engine_env)。引数は「毎回読む重みを作業場から流すか」。
     # scheduler が起動のときに extra_env として渡す(procman が studio.local.toml の env を後に重ねるので、書いた値が勝つ)
@@ -278,11 +280,15 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
                     uses_gpu=True, can_unload=True, unload_path="/api/admin/unload", reload_path="/api/admin/reload", vram_need_mib=12000,
                     startup_timeout_s=900)
         spec.build_command = lambda dd: _h3_command(dd, spec.port)
-        spec.budget_env = h3_budget_env
+        # 標準の構成(H3_PROFILE=w4a8)と画の傾向(H3_TURBO_LORA_FILE)は設定から(studio/h3config.py。総 VRAM 28GiB 以上・ライト版でないときだけ)。
+        # 設定は保存のたびに cfg に反映されるので、起動のたびに読む。[components.h3.env] に書いた値は、起動のとき後から重なって勝つ
+        spec.budget_env = lambda mib: h3config.budget_env(h3_budget_env(mib), cfg, smi_mib("total"), mib)
+        spec.budget_default = lambda total: h3config.default_budget_gib(cfg, total, default_budget_gb("h3", total))
+        spec.start_note = lambda: h3config.resolve(cfg, smi_mib("total"))["warning"]
         # エンジンの内蔵 LLM は使わず、管理役の LLM(llama-server)を使う
         spec.env = lambda dd, p: {"H3_LLM_LOCAL": "0", "H3_LLM_URL": f"http://127.0.0.1:{cfg.llm_port}",
                                       "PYTORCH_CUDA_ALLOC_CONF": os.environ.get("PYTORCH_CUDA_ALLOC_CONF") or "expandable_segments:True",
-                                      **h3_gpu_env(smi_mib("total"))}
+                                      **h3_gpu_env(smi_mib("total")), **h3config.resolve(cfg, smi_mib("total"))["env"]}
     elif name == "h3image":
         spec = make("MiniMax-H3-Image(画像)", 8633, health_path="/api/health", health_ok=lambda j: True,
                     uses_gpu=True, can_unload=True, unload_path="/api/admin/unload", reload_path="/api/admin/load", vram_need_mib=13500,

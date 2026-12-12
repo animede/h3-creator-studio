@@ -54,6 +54,10 @@ class ShortPageTest(unittest.TestCase):
         self.assertIn("final_audio: ui.audio.value", self.project)
         self.assertIn("A4000 の高速で 1 シーン約 3.5 分", self.short)
 
+    def test_clear_drops_a_pending_narration_draft(self):
+        """待っているナレーションの案が、「入力をクリア」のあとの欄に入らない(欄の戻し方は tests/test_web_clear.py)。"""
+        self.assertIn("gen !== clears", self.short)
+
     def test_samples_are_wired_into_the_short_tab(self):
         self.assertIn("sh-samples", self.ids)
         self.assertIn('wireSamples({ tab: "short", box: sh("samples"), apply: applySample })', self.short)

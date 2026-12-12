@@ -31,7 +31,7 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from . import mvscript
+from . import config as app_config, h3config, mvscript
 from .jobs import TERMINAL
 from .styles import check_style
 
@@ -63,7 +63,7 @@ RESTART_MESSAGE = "管理役の再起動で一時停止しました"
 # 全体の進みの重み(シーンの生成が、ほぼ全部)。シーンは尺に比例して分ける
 WEIGHT_ANALYZE, WEIGHT_SCRIPT, WEIGHT_SCENES, WEIGHT_ASSEMBLE = 0.04, 0.03, 0.90, 0.03
 INPUT_KEYS = ("song_id", "image_id", "character", "concept", "aspect", "quality", "width", "height", "min_s", "max_s", "seed",
-              "background_text", "lipsync", "style")
+              "background_text", "lipsync", "style", "finish", "h3_config", "h3_look")
 
 
 # ---- 作業フォルダ・ファイル名 ----
@@ -184,8 +184,9 @@ def resolve_format(params: dict) -> dict:
         width, height = (_custom_side(params.get(k), label) for k, label in (("width", "幅"), ("height", "高さ")))
     else:
         width, height = SIZES[aspect][quality]
+    finish = h3config.check_finish(params.get("finish"))     # 仕上がり(標準 / 高速)。標準の構成のときだけ効く
     return {"aspect": aspect, "quality": quality, "width": width, "height": height, "min_s": min_s, "max_s": max_s, "seed": seed,
-            "background_text": background_text, "style": style}
+            "background_text": background_text, "style": style, "finish": finish}
 
 
 def is_edit_params(params) -> bool:
@@ -311,11 +312,38 @@ class Director:
     def create(self, params: dict) -> dict:
         """入力を検証して制作を作り、最初のジョブ(分析)を入れる。不正なら ValueError(日本語)。制作の画面用の辞書を返す。"""
         resolved = self._resolve(params)
+        resolved.update(h3config.record(app_config.settings, self._total_mib(), resolved.get("finish")))      # 作ったときの構成・画の傾向・仕上がり
+        note = h3config.fast_note(app_config.settings, self._total_mib(), resolved.get("finish"))              # 効かない構成で「高速」: 黙って無視せず警告に
+        if note:
+            resolved["h3_warning"] = note
+        self._check_size(resolved)
         pid = uuid.uuid4().hex[:12]
         self.work(pid).mkdir(parents=True, exist_ok=True)
         self.ledger.create_mv_project(pid, "analyzing", resolved, [], self.TEXT["analyze"], kind=self.KIND)
         self._advance(pid)
         return self.view(pid)
+
+    def _total_mib(self):
+        return h3config.total_mib(getattr(getattr(self.runner, "ctx", None), "sched", None))
+
+    def _check_size(self, resolved: dict) -> None:
+        """32GB 級(標準の構成で総 VRAM 28GiB 以上 40GiB 未満)の「画素 × 秒」の上限を、シーンを作り始めてから断られないよう、作る時点で確かめる
+        (画角 × シーンの最長秒数)。ほかの PC の上限は、いままでどおりシーンのジョブを受け付けるとき。"""
+        total = self._total_mib()
+        mode = getattr(getattr(getattr(self.runner, "ctx", None), "sched", None), "mode", None)
+        if h3config.size_cap(app_config.settings, total, mode) is None or not (resolved.get("width") and resolved.get("height") and resolved.get("max_s")):
+            return
+        from .handlers import h3         # handlers は mv を読み込むので、ここで読む(読み込み順の循環を避ける)
+        h3.check_vram_budget("h3.ref2va", {"width": resolved["width"], "height": resolved["height"], "seconds": resolved["max_s"]}, total, app_config.settings, mode=mode)
+
+    def _note_h3(self, pid: str) -> None:
+        """作り直し・再開のとき、作品を作ったときの構成・画の傾向と今の設定が違えば、作品の警告にする(自動で設定は切り替えない。同じなら消す)。"""
+        proj = self._get(pid)
+        text = h3config.mismatch_warning(proj["params"], app_config.settings, self._total_mib())
+        if text:
+            log.warning("%s %s: %s", self.NOUN, pid, text)
+        if text != (proj["params"].get("h3_warning") or ""):
+            self.ledger.update_mv_project(pid, params_patch={"h3_warning": text})
 
     def restore(self) -> int:
         """管理役の起動時: 走っていた制作(ジョブは再起動で消えた)を一時停止にし、「生成中」のシーンを未生成に戻す。一時停止にした数を返す。
@@ -351,6 +379,8 @@ class Director:
         proj = self._get(pid)
         if proj["state"] not in ("paused", "failed", "cancelled"):
             raise ValueError("再開できるのは、一時停止・失敗・中止した制作だけです")
+        self._note_h3(pid)
+        self._check_size(proj["params"])         # 最高画質で作った大判の作品を、標準の構成(32GB 級)に切り替えてから再開するとき: 断る(OOM まで進ませない)
         return self._start(pid)
 
     async def cancel(self, pid: str) -> dict:
@@ -370,7 +400,7 @@ class Director:
         return mvscript.rebuild_scene_prompt(proj["params"], proj["scenes"], index, direction)
 
     def retry_scene(self, pid: str, index: int, prompt: str = None, seed: int = None, direction: str = None,
-                    render: bool = True) -> dict:
+                    render: bool = True, finish: str = None) -> dict:
         """シーン 1 つを作り直す。prompt を渡せばプロンプト全文を書き換え、direction を渡せば演出(LLM が書く部分)だけを書き換えて、
         公式の形と口・構図の規則は台本と同じに組み立て直す(エージェント向け。prompt とはどちらか一方)。seed を渡せばその seed にする。
         どれも渡さなければ、別の絵になるよう seed を取り直す(prompt / direction だけ渡したときは、seed はそのまま)。
@@ -412,7 +442,11 @@ class Director:
         elif prompt is None or scene.get("seed") is None:
             patch["seed"] = random.randrange(SEED_MOD)
         patch.update(takes=scene_takes(scene), take_id=scene_take_id(scene))
-        self.ledger.update_mv_project(pid, params_patch={"assembled": False}, scene_patches={scene["index"]: patch})
+        params_patch = {"assembled": False}
+        if finish not in (None, ""):
+            params_patch["finish"] = h3config.check_finish(finish)      # 作品の仕上がりを変える(これから作るシーンに効く)
+        self.ledger.update_mv_project(pid, params_patch=params_patch, scene_patches={scene["index"]: patch})
+        self._note_h3(pid)
         if not render:
             if job is None:
                 self._set(pid, "paused", f"シーン {scene['index']} を直しました(再開すると生成します)")
@@ -502,6 +536,7 @@ class Director:
                 "params": self._params_view(params), "analysis": params.get("analysis"), "script": params.get("script"),
                 "sources": {"character": params.get("character_source") or "", "concept": params.get("concept_source") or ""},
                 "source_notes": {"character": params.get("character_note") or "", "concept": params.get("listen_error") or ""},
+                "warnings": [params["h3_warning"]] if params.get("h3_warning") else [],
                 "assembled": bool(params.get("assembled")), "scenes": [self._scene_view(pid, s, job) for s in proj["scenes"]],
                 "job_id": job.id if job else None, "job_status": job.status if job else None,
                 "progress": self._progress(proj, job), "output": out}

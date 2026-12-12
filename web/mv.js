@@ -16,6 +16,7 @@
   let song = null, image = null;          // 入力(生成物のレコード)
   let tools = { available: true, hint: null };
   let creating = false, qualityTouched = false;
+  let clears = 0;                          // 「入力をクリア」を押した回数(待っている自動の文が、消したあとの欄に入らないように)
 
   const api = apiJson;      // JSON の API(web/project.js)
 
@@ -166,13 +167,13 @@
 
   async function describeImage() {
     if (!image || busy.char) return;
-    const target = image;
+    const target = image, gen = clears;      // 待っている間に「入力をクリア」を押されたら、答えは入れない
     showMsg("");
     setNote("char", "");
     const stop = startBusy("char", () => t("画像を見ています…"));
     try {
       const js = await api("/api/mv/describe/image", "POST", { image_id: target.id });
-      if (image !== target) return;       // 待っている間に、画像が入れ替わった
+      if (image !== target || gen !== clears) return;       // 待っている間に、画像が入れ替わった・入力をクリアされた
       if (js.text && !putAuto(mvp("char"), js.text)) return;
       setNote("char", js.source === "vision" ? t("画像を見て作りました。確かめて、直してから MV を作れます") : js.note);
     } catch (e) {
@@ -203,14 +204,14 @@
 
   async function describeSong() {
     if (!song || busy.concept) return;
-    const target = song;
+    const target = song, gen = clears;      // 同上
     showMsg("");
     setNote("concept", "");
     showListenInfo(null);
     const stop = startBusy("concept", () => (conceptFrom(target.params) ? t("曲の内容を考えています…") : t("曲を聞いています…")));      // 音楽タブの曲は、聞かずに書く
     try {
       const js = await api("/api/mv/describe/song", "POST", { song_id: target.id });
-      if (song !== target) return;       // 待っている間に、曲が入れ替わった
+      if (song !== target || gen !== clears) return;       // 待っている間に、曲が入れ替わった・入力をクリアされた
       if (!putAuto(mvp("concept"), js.text)) return;
       showListenInfo(js.listen);
       setNote("concept", js.source === "listen" ? t("曲を聞いて作りました。確かめて、直してから MV を作れます") : t("曲のテーマ・キャプションから作りました。確かめて、直してから MV を作れます"));
@@ -227,13 +228,16 @@
   const customSize = () => mvp("aspect").value === "custom";
   function renderSize() {
     mvp("custom").hidden = !customSize();
+    fillQualityOptions(mvp("quality"), mvp("aspect").value);
     const [w, h] = videoSize(mvp("aspect").value, mvp("quality").value, mvp("cw").value, mvp("ch").value);
     mvp("size").textContent = `(${w}×${h})`;
-    mvp("qnote").textContent = customSize() ? t("幅・高さを直接指定(256〜1344、32 の倍数に丸めます)。画質の欄は使いません") : QUALITY_NOTE[mvp("quality").value];
+    mvp("qnote").textContent = customSize() ? t("幅・高さを直接指定(256〜1344、32 の倍数に丸めます)。解像度の欄は使いません") : QUALITY_NOTE[mvp("quality").value];
   }
   mvp("aspect").onchange = renderSize;
   mvp("cw").oninput = mvp("ch").oninput = renderSize;
   mvp("quality").onchange = () => { qualityTouched = true; renderSize(); };
+  wireH3Line(mvp("h3line"));
+  const finishValue = wireFinish(mvp("finish-fld"), mvp("finish"));       // 仕上がり(標準 / 高速)。標準の構成のときだけ出る(web/app.js)
   mvp("random").onchange = () => { mvp("seed").disabled = mvp("random").checked; };
   // 歌わせないときだけ、「曲の内容」に出したくないものを書く案内を出す(プリセットの反映も presetSet が change を流すので、ここで追従する)
   const renderLipsyncNote = () => { mvp("lipsync-note").hidden = mvp("lipsync").value !== "false"; };
@@ -274,7 +278,7 @@
     try {
       const body = { song_id: song.id, image_id: image.id, character: mvp("char").value.trim(), concept: mvp("concept").value.trim(),
         aspect: mvp("aspect").value, quality: mvp("quality").value, width: customSize() ? +mvp("cw").value : null, height: customSize() ? +mvp("ch").value : null,
-        min_s: min, max_s: max, seed, background_text: mvp("bgtext").value, style: mvp("style").value,
+        min_s: min, max_s: max, seed, background_text: mvp("bgtext").value, style: mvp("style").value, finish: finishValue(),
         lipsync: mvp("lipsync").value !== "false" };
       const js = await createWithFaceGate("/api/mv", body);
       await select(js.id);
@@ -286,6 +290,40 @@
     }
   }
   mvp("go").onclick = generate;
+
+  // ---- 入力をクリア: 曲・キャラクター画像・人物の説明・曲の内容を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
+  // 右側の制作は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
+  const CLEAR_SKIP = {};
+
+  function resetField(f) {
+    if (f.type === "checkbox") f.checked = f.defaultChecked;
+    else if (f.tagName === "SELECT") { const o = [...f.options].find((x) => x.defaultSelected) || f.options[0]; if (o) f.value = o.value; }
+    else f.value = f.defaultValue;
+  }
+
+  function clearInputs() {
+    const typedIn = mvp("char").value.trim() || mvp("concept").value.trim() || song || image;
+    if (typedIn && !confirm(t("入力をすべて消して、最初の状態に戻しますか?(作ったものはギャラリーにそのまま残ります)"))) return;
+    clears++;
+    song = null;
+    image = null;
+    for (const id of ["char", "concept"]) { mvp(id).value = ""; mvp(id).dataset.auto = ""; }
+    setNote("char", "");
+    setNote("concept", "");
+    showListenInfo(null);
+    for (const id of ["aspect", "quality", "cw", "ch", "finish", "style", "bgtext", "lipsync", "min", "max", "seed", "random"]) resetField(mvp(id));
+    mvp("seed").disabled = mvp("random").checked;
+    mvp("style").dispatchEvent(new Event("change"));        // 画風の案内を合わせる
+    qualityTouched = false;
+    renderLipsyncNote();
+    finishValue.apply();                                    // 仕上がりの欄の出し入れ
+    renderSong();
+    renderImage();
+    updateGo();
+    pickQuality();                                          // 解像度を VRAM から選び直して、寸法の表示を合わせる
+    showMsg(t("入力をクリアしました"));
+  }
+  mvp("clear").onclick = clearInputs;
 
   // ---- プリセット(入力欄の値だけ。曲・キャラクター画像は含めない) ----
 
@@ -303,7 +341,7 @@
   function applyPresetValues(v) {
     const skipped = [];
     for (const [key, id] of [["character", "char"], ["concept", "concept"]]) if (typeof v[key] === "string" && v[key].trim()) presetSet(mvp(id), v[key]);
-    for (const [key, label] of [["aspect", t("画角")], ["quality", t("画質")]]) if (key in v && !presetSet(mvp(key), v[key])) skipped.push(label);      // change で寸法の表示が合う
+    for (const [key, label] of [["aspect", t("画角")], ["quality", t("解像度")]]) if (key in v && !presetSet(mvp(key), v[key])) skipped.push(label);      // change で寸法の表示が合う
     for (const [key, id] of [["width", "cw"], ["height", "ch"]]) if (Number.isFinite(v[key])) presetSet(mvp(id), v[key]);
     if ("background_text" in v && !presetSet(mvp("bgtext"), v.background_text)) skipped.push(t("背景の文字"));
     if ("style" in v && !presetSet(mvp("style"), v.style || "none")) skipped.push(t("画風"));

@@ -3,6 +3,7 @@
 """設定の読み込み: studio.toml(既定)→ studio.local.toml(個人の上書き)。"""
 import copy
 import logging
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -78,6 +79,7 @@ class Settings:
         # 外付け SSD に重みを置く設定(external_dir / hot_dir / hot_limit_gb / stage / placement)。読み方は studio/storage.py。無ければ今までどおり内蔵
         self.storage = dict(data.get("storage", {}))
         self.edition = dict(data.get("edition", {}))     # 版(studio/edition.py): lite = true、image / music = 使う部品
+        self.h3 = dict(data.get("h3", {}))     # 動画エンジンの構成と画の傾向(studio/h3config.py): config = standard / best、look = crisp / soft
 
     def component_names(self) -> list[str]:
         return [n for n, c in self.components.items() if c.get("enabled", True)]
@@ -114,6 +116,49 @@ def load_settings(root: Path = REPO_ROOT) -> Settings:
     root = Path(root)
     data = deep_merge(_read_toml(root / "studio.toml"), _read_toml(root / "studio.local.toml"))
     return Settings(data, root)
+
+
+def _bare(line: str) -> str:
+    """節の見出しの比較用: 後ろのコメントを外す([h3]  # メモ)。"""
+    s = line.strip()
+    return s.split("#", 1)[0].strip() if s.startswith("[") else s
+
+
+def toml_string(value) -> str:
+    """TOML の文字列リテラル。' を含まなければ '...'、含めば "..." で \\ と " を逃がす。"""
+    s = str(value)
+    if "'" not in s:
+        return f"'{s}'"
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_local_value(local_toml: Path, head: str, key: str, literal: str) -> bool:
+    """studio.local.toml の節 head(例 "[h3]")に key = literal を書く(節が無ければ作る。同じキーがあれば置き換える)。
+    literal は TOML の値の書き方のまま(toml_string(...) か数字)。親の節に同じ名前の値が {...} の形で書いてあると節を足せない
+    (TOML の重複)ので、書かずに False。scripts/setup.py の write_local_value と同じ規則(画面の設定から書くために、こちらにも置く)。"""
+    local_toml = Path(local_toml)
+    lines = local_toml.read_text(encoding="utf-8").splitlines() if local_toml.is_file() else []
+    stripped = [_bare(ln) for ln in lines]
+    inner = head.strip("[]")
+    if "." in inner:
+        parent, leaf = inner.rsplit(".", 1)
+        if f"[{parent}]" in stripped:
+            i = stripped.index(f"[{parent}]")
+            j = next((k for k in range(i + 1, len(lines)) if stripped[k].startswith("[")), len(lines))
+            if any(re.match(rf"{re.escape(leaf)}\s*=", ln) for ln in stripped[i + 1:j]):
+                return False
+    entry = f"{key} = {literal}"
+    if head in stripped:
+        i = stripped.index(head)
+        j = next((k for k in range(i + 1, len(lines)) if stripped[k].startswith("[")), len(lines))
+        body = [ln for ln in lines[i + 1:j] if not re.match(rf"\s*{re.escape(key)}\s*=", ln)]
+        lines = lines[:i + 1] + [entry] + body + lines[j:]
+    else:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines += [head, entry]
+    local_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
 
 
 settings = load_settings()

@@ -19,8 +19,10 @@
   const sh = (id) => $("sh-" + id);
   let song = null;                         // 曲(生成物のレコード)
   let images = [];                         // 参照画像: [{ item(生成物のレコード), role("person" | "scenery") }]
+  let refreshFinish = () => {};            // 仕上がりの欄の出し入れ(参照画像の有無で変わる。下の wireFinish で差し替える)
   let tools = { available: true, hint: null };
   let creating = false, qualityTouched = false, charFor = null;      // charFor: 人物の説明を入れた(自動で入れた)画像の ID
+  let clears = 0;                          // 「入力をクリア」を押した回数(待っている自動の文が、消したあとの欄に入らないように)
   const api = apiJson;      // JSON の API(web/project.js)
 
   function showMsg(text) {
@@ -118,6 +120,7 @@
   // ---- 入力: 参照画像(0〜4 枚。1 枚ごとに役割: 人物 / 景色・物) ----
 
   function renderImages() {
+    refreshFinish();
     const list = sh("images-list");
     list.replaceChildren();
     sh("images-empty").hidden = images.length > 0;
@@ -218,12 +221,13 @@
   async function describeNarration() {
     const story = sh("story").value.trim();
     if (!story || busy.narr) return;
+    const gen = clears;                      // 待っている間に「入力をクリア」を押されたら、答えは入れない
     showMsg("");
     setNote("narr", "");
     const stop = startBusy("narr", () => t("ナレーションを考えています…"));
     try {
       const js = await api("/api/short/describe/narration", "POST", { story, song_id: song ? song.id : "" });
-      if (!putAuto(sh("narr"), js.text)) return;
+      if (gen !== clears || !putAuto(sh("narr"), js.text)) return;
       setNote("narr", t("物語から作りました。確かめて、直してから作れます"));
     } catch (e) {
       showMsg(t("ナレーションを作れませんでした: {error}", { error: e.message || e }));
@@ -321,13 +325,17 @@
   const customSize = () => sh("aspect").value === "custom";
   function renderSize() {
     sh("custom").hidden = !customSize();
+    fillQualityOptions(sh("quality"), sh("aspect").value);
     const [w, h] = videoSize(sh("aspect").value, sh("quality").value, sh("cw").value, sh("ch").value);
     sh("size").textContent = `(${w}×${h})`;
-    sh("qnote").textContent = customSize() ? t("幅・高さを直接指定(256〜1344、32 の倍数に丸めます)。画質の欄は使いません") : QUALITY_NOTE[sh("quality").value];
+    sh("qnote").textContent = customSize() ? t("幅・高さを直接指定(256〜1344、32 の倍数に丸めます)。解像度の欄は使いません") : QUALITY_NOTE[sh("quality").value];
   }
   sh("aspect").onchange = renderSize;
   sh("cw").oninput = sh("ch").oninput = renderSize;
   sh("quality").onchange = () => { qualityTouched = true; renderSize(); };
+  wireH3Line(sh("h3line"));
+  const finishValue = wireFinish(sh("finish-fld"), sh("finish"), () => images.length > 0);       // 仕上がり(標準 / 高速)。標準の構成で、参照画像があるときだけ出る(画像が無いショート動画は参照を使わないので効かない)
+  refreshFinish = finishValue.apply;
   sh("random").onchange = () => { sh("seed").disabled = sh("random").checked; };
 
   // 既定の画質: VRAM が 16GiB 未満なら高速、それ以上なら標準(利用者が選んだ後は触らない)
@@ -373,7 +381,7 @@
         images: images.map((r) => ({ id: r.item.id, role: r.role, description: "" })), length_s: tl === "free" ? length : null,
         character: person() ? sh("char").value.trim() : "", aspect: sh("aspect").value, quality: sh("quality").value,
         width: customSize() ? +sh("cw").value : null, height: customSize() ? +sh("ch").value : null, min_s: min, max_s: max, seed,
-        background_text: sh("bgtext").value, style: sh("style").value, final_audio: sh("final").value, subtitles: sh("subs").checked };
+        background_text: sh("bgtext").value, style: sh("style").value, finish: finishValue(), final_audio: sh("final").value, subtitles: sh("subs").checked };
       const js = await createWithFaceGate("/api/short", body);
       await select(js.id);
     } catch (e) {
@@ -384,6 +392,38 @@
     }
   }
   sh("go").onclick = generate;
+
+  // ---- 入力をクリア: 物語・曲・セリフ・参照画像・人物の説明を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
+  // 右側の制作は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
+  const CLEAR_SKIP = { speaker: "動画タブと共通の好み(localStorage の tts-style)", quality: "最初と同じく VRAM から選び直す(pickQuality)" };      // i18n-skip(理由は画面に出さない)
+
+  function resetField(f) {
+    if (f.type === "checkbox") f.checked = f.defaultChecked;
+    else if (f.tagName === "SELECT") { const o = [...f.options].find((x) => x.defaultSelected) || f.options[0]; if (o) f.value = o.value; }
+    else f.value = f.defaultValue;
+  }
+
+  function clearInputs() {
+    const typed = sh("story").value.trim() || sh("narr").value.trim() || sh("char").value.trim() || song || images.length;
+    if (typed && !confirm(t("入力をすべて消して、最初の状態に戻しますか?(作った制作はそのままです)"))) return;
+    clears++;
+    song = null;
+    images = [];
+    charFor = null;
+    for (const id of ["story", "narr", "char"]) { sh(id).value = ""; sh(id).dataset.auto = ""; }
+    setNote("narr", "");
+    setNote("char", "");
+    for (const id of ["length", "aspect", "cw", "ch", "min", "max", "seed", "random", "style", "bgtext", "final", "subs", "finish"]) resetField(sh(id));
+    sh("seed").disabled = sh("random").checked;
+    sh("style").dispatchEvent(new Event("change"));         // 画風の案内(物語の欄の下)を合わせる
+    qualityTouched = false;
+    renderSong();
+    renderImages();
+    changed();
+    pickQuality();                                          // 解像度を VRAM から選び直して、寸法の表示を合わせる
+    showMsg(t("入力をクリアしました"));
+  }
+  sh("clear").onclick = clearInputs;
 
   // ---- プリセット(入力欄の値だけ。曲・参照画像・物語・セリフ・人物の説明は含めない。話者は AivisSpeech のスタイル ID) ----
 
@@ -398,7 +438,7 @@
   // 書かれている項目だけ反映する(知らない項目は無視)。選べない値は入れず、そのままにした項目として知らせる
   function applyPresetValues(v) {
     const skipped = [];
-    for (const [key, id, label] of [["aspect", "aspect", t("画角")], ["quality", "quality", t("画質")], ["final_audio", "final", t("最終の音声")]]) {
+    for (const [key, id, label] of [["aspect", "aspect", t("画角")], ["quality", "quality", t("解像度")], ["final_audio", "final", t("最終の音声")]]) {
       if (key in v && !presetSet(sh(id), v[key])) skipped.push(label);      // change で寸法の表示が合う
     }
     for (const [key, id] of [["width", "cw"], ["height", "ch"]]) if (Number.isFinite(v[key])) presetSet(sh(id), v[key]);

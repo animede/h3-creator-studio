@@ -218,8 +218,8 @@ class PrerequisiteTest(unittest.TestCase):
         self.assertIn("CPU メモリ 32GB 未満では動画の準備(量子化)と音楽の同梱 LLM が厳しくなります", w[0])
         self.assertIn("VRAM", w[1])
         self.assertIsNone(S.disk_warning(500, True))
-        self.assertIn("175GB", S.disk_warning(50, True))
-        self.assertIn("145GB", S.disk_warning(50, True, ref=False))
+        self.assertIn("165GB", S.disk_warning(50, True))
+        self.assertIn("130GB", S.disk_warning(50, True, ref=False))
         self.assertIsNone(S.disk_warning(150, True, ref=False))
         self.assertIsNone(S.disk_warning(50, False))
 
@@ -896,7 +896,7 @@ class ExistingH3CacheTest(unittest.TestCase):
         for k in [k for k in os.environ if k.startswith("H3_")]:
             del os.environ[k]
         self.real_ask_yes = S.ask_yes
-        for target, new in (("say", self.lines.append), ("ask_yes", mock.Mock(return_value=True))):
+        for target, new in (("say", self.lines.append), ("ask_yes", mock.Mock(return_value=True)), ("gpu_info", lambda: None)):    # GPU 不明 = 構成の問いを出さない(今までどおり)
             p = mock.patch.object(S, target, new)
             p.start()
             self.addCleanup(p.stop)
@@ -971,7 +971,7 @@ class ExistingH3CacheTest(unittest.TestCase):
         py = self.venv("win32")
         step = S.plan_existing_h3(self.d, False, {}, "win32")
         self.assertEqual((step.argv, step.env), ([str(py), "scripts\\prepare_lowvram.py"], {"HF_HUB_DISABLE_SYMLINKS": "1"}))   # --no-ref
-        self.assertIn("本体(transformer_int8、約 60GB", self.text())
+        self.assertIn("本体(transformer_int8、約 32GB", self.text())
         self.assertNotIn("参照モード用(", self.text())
         moved = self.root / "pq"
         step = S.plan_existing_h3(self.d, True, {"H3_TRANSFORMER_PREQUANT_DIR": str(moved)}, "win32")
@@ -1254,8 +1254,49 @@ class SweepLeftoversTest(unittest.TestCase):
             self.assertEqual(round(freed * 1e9), 800)
             self.assertFalse(p.exists() or old.exists())
             self.assertIn("使っていない版のフォルダが 1 つあります", lines[0])
-            self.assertIn("準備で残っていた bf16 の原本が 1 本あります", lines[1])
+            self.assertIn("使わなくなった bf16 の原本が 1 本あります", lines[1])
             self.assertEqual(len(lines), 3)
+
+    def _te_case(self, root: Path, components: dict):
+        """動画のエンジンが量子化済みのテキストエンコーダを持ち、最初の起動で取った原本が HF キャッシュに残っている PC(RAM が多い Linux)。"""
+        hub = root / "hub"
+        te = touch(hub / S.h3cache.HF_MODEL_DIR / "snapshots" / "r" / "text_encoder" / "model-00001-of-00014.safetensors")
+        te.write_bytes(b"t" * 700)
+        touch(hub / S.h3cache.HF_MODEL_DIR / "refs" / "main").write_text("r\n")
+        touch(root / "h3" / "models" / "prequant" / "te_bnb-4bit_prune1" / "config.json")
+        comps = {"h3": {"env": {"HF_HUB_CACHE": str(hub), "H3_GROUP_STREAM_HOST": "pinned"}}, **components}
+        return te, Settings({"components": comps}, root)
+
+    def test_text_encoder_source_goes_without_the_image_engine(self):
+        # 画像のエンジンを入れていない(無効 / フォルダが無い)なら、原本を要る人はいない(2026-12-12)
+        for comps in ({}, {"h3image": {"enabled": False}}, {"h3image": {"dir": "no-such-dir"}}):
+            with tempfile.TemporaryDirectory() as t:
+                root = Path(t)
+                te, cfg = self._te_case(root, comps)
+                with mock.patch.object(S, "say", lambda *_: None):
+                    freed = S.sweep_h3_leftovers(root / "h3", cfg, "linux", 32607)
+                self.assertEqual((round(freed * 1e9), te.exists()), (700, False), comps)
+
+    def test_text_encoder_source_stays_for_an_image_engine_without_its_own(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "img").mkdir()
+            te, cfg = self._te_case(root, {"h3image": {"dir": "img"}})                    # 入れてあるが、テキストエンコーダがまだ無い
+            with mock.patch.object(S, "say", lambda *_: None):
+                self.assertEqual(S.sweep_h3_leftovers(root / "h3", cfg, "linux", 32607), 0.0)
+            self.assertTrue(te.exists())
+            touch(root / "img" / "models" / "te" / "config.json")                          # 作り終えたら消せる
+            with mock.patch.object(S, "say", lambda *_: None):
+                S.sweep_h3_leftovers(root / "h3", cfg, "linux", 32607)
+            self.assertFalse(te.exists())
+
+    def test_text_encoder_source_stays_while_an_external_image_engine_is_unplugged(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            te, cfg = self._te_case(root, {"h3image": {"dir": "no-such-dir"}})
+            with mock.patch.object(S.storage, "is_external", lambda c, cfg=None: c == "h3image"), mock.patch.object(S, "say", lambda *_: None):
+                self.assertEqual(S.sweep_h3_leftovers(root / "h3", cfg, "linux", 32607), 0.0)
+            self.assertTrue(te.exists())
 
 
 class SharedTextEncoderTest(unittest.TestCase):
@@ -1336,8 +1377,136 @@ class SharedTextEncoderTest(unittest.TestCase):
         self.assertEqual(env, {"H3IMG_TE_DIR": str(self.shared.resolve())})
         import tomllib
         self.assertEqual(tomllib.loads(self.toml.read_text(encoding="utf-8"))["components"]["h3image"]["env"], env)
-        self.assertIn("約 67GB の取得と量子化を省きます", "\n".join(self.lines))
+        self.assertIn("約 57GB の取得と量子化を省きます", "\n".join(self.lines))
         self.assertEqual(S.share_h3_te(self.cfg, None, self.img, self.toml), {})             # 動画のエンジンが無い
+
+    # ---- テキストエンコーダを 1 つにする(unify_te) ----
+
+    def _cfg(self, toml=None):
+        """両方のエンジンがある設定(studio.local.toml に書いた [components.h3image.env] も読む)。"""
+        import tomllib
+        toml = toml or self.toml
+        data = tomllib.loads(toml.read_text(encoding="utf-8")) if toml.is_file() else {}
+        comps = {"h3": {"dir": str(self.h3)}, "h3image": {"dir": str(self.img)}}
+        env = data.get("components", {}).get("h3image", {}).get("env")
+        if env:
+            comps["h3image"]["env"] = env
+        return Settings({"components": comps}, self.root)
+
+    def _unify(self, cfg=None, total_mib=None):
+        self.h3.mkdir(parents=True, exist_ok=True)
+        return S.unify_te(cfg or self._cfg(), self.h3, self.img, self.toml, total_mib)
+
+    def _toml_env(self):
+        import tomllib
+        return tomllib.loads(self.toml.read_text(encoding="utf-8")).get("components", {}).get("h3image", {}).get("env", {})
+
+    def test_unify_1_neither_has_it_builds_in_the_video_engines_place(self):
+        target = (self.h3 / "models" / "prequant" / "te_bnb-4bit_prune1").resolve()
+        env = self._unify()
+        self.assertEqual(env, {"H3IMG_TE_DIR": str(target)})
+        self.assertEqual(self._toml_env(), env)
+        self.assertIn("1 つにします", "\n".join(self.lines))
+        self.assertFalse(target.exists())                                   # 作るのは画像のエンジンの準備
+        # 2 回目(作りかけの再実行): 設定の env が準備に渡るので、何も書かず何も言わない
+        self.lines.clear()
+        self.assertEqual(self._unify(self._cfg()), {})
+        self.assertEqual(self.lines, [])
+
+    def test_unify_1_respects_a_place_the_user_chose_and_inline_env(self):
+        S.write_local_env(self.toml, "h3image", "H3IMG_TE_DIR", "/mine/te")
+        self.assertEqual(self._unify(self._cfg()), {})
+        self.assertEqual(self._toml_env(), {"H3IMG_TE_DIR": "/mine/te"})
+        self.assertIn("/mine/te", "\n".join(self.lines))
+        inline = self.root / "inline" / "studio.local.toml"
+        inline.parent.mkdir()
+        inline.write_text("[components.h3image]\nenv = { H3IMG_STEPS = '6' }\n", encoding="utf-8")
+        self.assertEqual(S.unify_te(self._cfg(inline), self.h3, self.img, inline), {})
+        self.assertIn("書けませんでした", self.lines[-1])
+
+    def test_unify_2_moves_the_image_engines_own_encoder(self):
+        touch(self.img / "models" / "te" / "config.json")
+        touch(self.img / "models" / "te" / "model-00001.safetensors", "w")
+        target = (self.h3 / "models" / "prequant" / "te_bnb-4bit_prune1").resolve()
+        env = self._unify()
+        self.assertEqual(env, {"H3IMG_TE_DIR": str(target)})
+        self.assertEqual(self._toml_env(), env)
+        self.assertTrue((target / "config.json").is_file() and (target / "model-00001.safetensors").is_file())
+        self.assertFalse((self.img / "models" / "te").exists())
+        text = "\n".join(self.lines)
+        self.assertIn("移して、1 つにします", text)
+        self.assertIn("移しました", text)
+        # 動画のエンジンが「できあがり」と見る(shared_te)
+        self.assertEqual(S.h3cache.shared_te(self.h3, {}), self.h3 / "models" / "prequant" / "te_bnb-4bit_prune1")
+
+    def test_unify_2_does_not_move_across_filesystems_or_when_busy_or_when_configured(self):
+        own = self.img / "models" / "te"
+        touch(own / "config.json")
+        cfg = self._cfg()
+        real_stat = os.stat
+
+        def other_drive(path, *a, **k):               # 画像のエンジンの側だけ別のファイルシステムに見せる
+            st = real_stat(path, *a, **k)
+            if "minimax-h3-image-server" in str(path):
+                return mock.Mock(st_dev=st.st_dev + 1, st_mode=st.st_mode)
+            return st
+        with mock.patch.object(S.os, "stat", side_effect=other_drive):
+            self.assertEqual(self._unify(cfg), {})
+        self.assertTrue(own.is_dir())
+        self.assertIn("別のドライブ", "\n".join(self.lines))
+        self.assertFalse(self.toml.exists())
+        self.lines.clear()
+        with mock.patch.object(S.os, "replace", side_effect=PermissionError("in use")):             # Windows で使用中
+            self.assertEqual(self._unify(), {})
+        self.assertTrue((own / "config.json").is_file())
+        self.assertIn("移せませんでした", "\n".join(self.lines))
+        self.assertFalse(self.toml.exists())
+        # 書けない(inline の env)ときは移したあと元に戻す
+        inline = self.root / "inline.toml"
+        inline.write_text("[components.h3image]\nenv = { H3IMG_STEPS = '6' }\n", encoding="utf-8")
+        self.assertEqual(S.unify_te(self._cfg(inline), self.h3, self.img, inline), {})
+        self.assertTrue((own / "config.json").is_file())
+        self.assertFalse((self.h3 / "models" / "prequant" / "te_bnb-4bit_prune1").exists())
+        # H3IMG_TE_DIR を書いている人(場所を決めている)は触らない
+        S.write_local_env(self.toml, "h3image", "H3IMG_TE_DIR", str(own))
+        self.assertEqual(self._unify(self._cfg()), {})
+        self.assertTrue((own / "config.json").is_file())
+
+    def test_unify_3_only_the_video_engine_has_it(self):
+        touch(self.shared / "config.json")
+        self.assertEqual(self._unify(), {"H3IMG_TE_DIR": str(self.shared.resolve())})
+
+    def test_unify_4_both_have_their_own_and_nothing_is_deleted(self):
+        touch(self.shared / "config.json")
+        touch(self.img / "models" / "te" / "config.json")
+        self.assertEqual(self._unify(), {})
+        self.assertTrue((self.shared / "config.json").is_file() and (self.img / "models" / "te" / "config.json").is_file())
+        self.assertFalse(self.toml.exists())
+        self.assertIn("1 つずつあります", "\n".join(self.lines))
+        # 画像のエンジンが動画のエンジンのものを指しているなら、何も言わない
+        self.lines.clear()
+        S.write_local_env(self.toml, "h3image", "H3IMG_TE_DIR", str(self.shared.resolve()))
+        self.assertEqual(self._unify(self._cfg()), {})
+        self.assertEqual(self.lines, [])
+
+    def test_unify_5_outside_the_condition_is_as_before(self):
+        # 20GB 未満の PC(32B を使わない): 何も書かない / 画像のエンジンの分を動かさない
+        self.assertEqual(self._unify(total_mib=16 * 1024), {})
+        self.assertFalse(self.toml.exists())
+        touch(self.img / "models" / "te" / "config.json")
+        self.assertEqual(self._unify(total_mib=8 * 1024), {})
+        self.assertTrue((self.img / "models" / "te" / "config.json").is_file())
+        # 20GB 以上なら(GPU が分からない None も)条件に入る
+        self.assertEqual(list(self._unify(total_mib=24 * 1024)), ["H3IMG_TE_DIR"])
+        # 動画のエンジンのフォルダが無い(取り込まない)
+        other = self.root / "noh3"
+        self.assertEqual(S.unify_te(self._cfg(), other, self.img, self.toml, None), {})
+        # 置き場所が違う / 倉庫
+        ext = self.root / "ext"
+        ext.mkdir()
+        cfg = Settings({"components": {"h3": {"dir": str(self.h3)}, "h3image": {"dir": str(self.img)}},
+                        "storage": {"external_dir": str(ext), "placement": {"h3": "external"}}}, self.root)
+        self.assertEqual(self._unify(cfg), {})
 
     def test_keep_the_image_engines_own(self):
         touch(self.shared / "config.json")
@@ -1354,7 +1523,7 @@ class SharedTextEncoderTest(unittest.TestCase):
         py = touch(self.img / ".venv" / "bin" / "python")
         step = S.plan_existing_h3image(self.img, env={}, plat="linux")
         self.assertEqual(step.argv, [str(py), "scripts/prepare_models.py", "--build-cache", "6"])
-        self.assertIn("テキストエンコーダ(約 17GB。作るときに 66.7GB を取得)がありません", "\n".join(self.lines))
+        self.assertIn("テキストエンコーダ(約 17GB。作るときに約 57GB を取得)がありません", "\n".join(self.lines))
         S.ask_yes.assert_called_once()
 
     def test_existing_engine_with_the_shared_text_encoder_needs_nothing(self):
@@ -1370,3 +1539,352 @@ class SharedTextEncoderTest(unittest.TestCase):
         step = S.plan_existing_h3image(self.img, env={}, plat="win32", extra_env={"H3IMG_TE_DIR": str(self.shared)})
         self.assertEqual(step.env, {"HF_HUB_DISABLE_SYMLINKS": "1", "H3IMG_TE_DIR": str(self.shared)})
         self.assertNotIn("テキストエンコーダ(約 17GB", "\n".join(self.lines))            # 本体のキャッシュだけが足りない
+
+
+BIG_GPU = ("NVIDIA GeForce RTX 5090", 32607)
+SMALL_GPU = ("NVIDIA GeForce RTX 4090", 24564)
+NOTHING, ONLY_INT8, ONLY_4BIT = {"int8": False, "w4a8": False}, {"int8": True, "w4a8": False}, {"int8": False, "w4a8": True}
+BOTH = {"int8": True, "w4a8": True}
+
+
+class H3TierDecisionTest(unittest.TestCase):
+    """動画のエンジン(h3)に何を入れるか(decide_h3_tier): 新しく入れる人は 4bit だけ(最高画質は聞く、既定は入れない)、int8 のある人には 4bit を足せる。"""
+
+    def decide(self, have, answer=False, **kw):
+        ask = mock.Mock(return_value=answer)
+        return S.decide_h3_tier(have, ask=ask, **kw), ask
+
+    def test_new_install_asks_once_and_defaults_to_4bit_only(self):
+        tier, ask = self.decide(NOTHING, False)
+        self.assertEqual(tier, {"int8": False, "w4a8": True, "write_best": False})
+        ask.assert_called_once_with(S.H3_BEST_QUESTION, default=False)             # 既定は「入れない」
+        tier, ask = self.decide(NOTHING, True)
+        self.assertEqual(tier, {"int8": True, "w4a8": True, "write_best": True})    # 最高画質を選んだ: 両方入れ、best を書く
+
+    def test_flags_skip_the_question(self):
+        for kw, want in (({"four_bit": True}, {"int8": False, "w4a8": True, "write_best": False}),
+                         ({"best": True}, {"int8": True, "w4a8": True, "write_best": True})):
+            tier, ask = self.decide(NOTHING, **kw)
+            self.assertEqual(tier, want)
+            ask.assert_not_called()
+
+    def test_existing_int8_can_get_the_4bit_pair_added(self):
+        tier, ask = self.decide(ONLY_INT8, False)
+        self.assertEqual(tier, {"int8": True, "w4a8": False, "write_best": False})  # 今までの流れ(int8 を続ける)のまま
+        ask.assert_called_once_with(S.H3_ADD_4BIT_QUESTION, default=False)
+        self.assertIn("設定の既定が標準の構成", S.H3_ADD_4BIT_QUESTION)              # 既定が変わることを、問いで知らせる
+        tier, _ = self.decide(ONLY_INT8, True)
+        self.assertEqual(tier, {"int8": True, "w4a8": True, "write_best": False})   # 足すのは既定を標準の構成にしたい人: best は書かない
+        tier, ask = self.decide(ONLY_INT8, four_bit=True)
+        self.assertEqual((tier["int8"], tier["w4a8"]), (True, True))
+        ask.assert_not_called()
+        tier, ask = self.decide(ONLY_INT8, best=True)                              # 最高画質を明示: 4bit も入るので、既定が変わらないよう best を書く
+        self.assertEqual(tier, {"int8": True, "w4a8": True, "write_best": True})
+        ask.assert_not_called()
+
+    def test_nothing_is_asked_when_it_is_already_decided(self):
+        for have, want in ((ONLY_4BIT, {"int8": False, "w4a8": True, "write_best": False}),
+                           (BOTH, {"int8": True, "w4a8": True, "write_best": False})):
+            tier, ask = self.decide(have)
+            self.assertEqual(tier, want)
+            ask.assert_not_called()
+
+    def test_a_move_reinstalls_what_was_in_the_old_place(self):
+        tier, ask = self.decide(NOTHING, prior=ONLY_4BIT)                           # 外付けから内蔵へ: 前に 4bit だけなら 4bit だけ
+        self.assertEqual((tier["int8"], tier["w4a8"]), (False, True))
+        ask.assert_not_called()
+        tier, ask = self.decide(NOTHING, prior=BOTH)
+        self.assertEqual((tier["int8"], tier["w4a8"]), (True, True))
+        ask.assert_not_called()
+        tier, ask = self.decide(NOTHING, False, prior=ONLY_INT8)                    # --yes では「足さない」(取り直す量を増やさない)
+        self.assertEqual((tier["int8"], tier["w4a8"]), (True, False))
+
+    def test_eligibility_is_full_edition_with_28gib_and_models(self):
+        cfg = Settings({"components": {}}, Path("/nonexistent-root"))
+        self.assertTrue(S.h3_tier_eligible(True, False, 32607, cfg))
+        self.assertTrue(S.h3_tier_eligible(True, False, 28 * 1024, cfg))
+        for args in ((False, False, 32607), (True, True, 32607), (True, False, 28 * 1024 - 1), (True, False, None), (True, False, 0)):
+            self.assertFalse(S.h3_tier_eligible(*args, cfg), args)
+        lite = Settings({"components": {}, "edition": {"lite": True}}, Path("/nonexistent-root"))
+        self.assertFalse(S.h3_tier_eligible(True, False, 32607, lite))
+
+    def test_skip_reason_for_flags_that_do_not_apply(self):
+        A = lambda **k: types.SimpleNamespace(**{"h3_4bit": False, "h3_best": False, **k})
+        ok = (True, False, 32607, ["h3"])
+        self.assertIsNone(S.h3_tier_skip_reason(A(), False, False, None, []))          # フラグなしは言わない
+        self.assertIsNone(S.h3_tier_skip_reason(A(h3_best=True), *ok))                 # 効くなら言わない
+        self.assertIn("28GiB", S.h3_tier_skip_reason(A(h3_4bit=True), True, False, 28 * 1024 - 1, ["h3"]))
+        self.assertIn("VRAM が分かりません", S.h3_tier_skip_reason(A(h3_4bit=True), True, False, None, ["h3"]))
+        self.assertIn("ライト版", S.h3_tier_skip_reason(A(h3_4bit=True), True, True, 32607, ["h3"]))
+        self.assertIn("--no-models", S.h3_tier_skip_reason(A(h3_best=True), False, False, 32607, ["h3"]))
+        self.assertIn("--only に h3", S.h3_tier_skip_reason(A(h3_best=True), True, False, 32607, ["ace"]))
+        self.assertIn("--h3-4bit / --h3-best", S.h3_tier_skip_reason(A(h3_4bit=True, h3_best=True), True, False, None, ["h3"]))
+
+    def test_an_unfinished_int8_counts_as_a_best_quality_user(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "models" / "prequant" / "transformer_int8.tmp").mkdir(parents=True)
+            self.assertEqual(S.h3_presence(d, {}), ONLY_INT8)
+            self.assertFalse(S.h3_presence(d, {"H3_PROFILE": "lite"})["int8"])
+
+    def test_presence_and_the_disk_estimate(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            self.assertEqual(S.h3_presence(d, {}), NOTHING)
+            for f in ("config.json", "meta.json"):
+                touch(d / "models" / "prequant" / "transformer_ref_int8" / f)            # 参照用だけでも「int8 を使う人」
+            self.assertEqual(S.h3_presence(d, {}), ONLY_INT8)
+            for name in S.h3cache.W4A8_CACHES:
+                touch(d / "models" / "prequant" / name / "pruned_ck_w4a8_state.safetensors")
+            self.assertEqual(S.h3_presence(d, {}), BOTH)
+        self.assertIsNone(S.disk_warning(110, True, True, True))
+        self.assertIn("110GB", S.disk_warning(100, True, True, True))
+        self.assertIn("165GB", S.disk_warning(100, True, True))                            # int8 の見積もり(2026-12-12 に実物で測った)
+        self.assertEqual((S.NEED_DISK_GIB, S.NEED_DISK_NO_REF_GIB, S.NEED_DISK_4BIT_GIB), (165, 130, 110))
+        self.assertLess(S.NEED_DISK_4BIT_GIB, S.NEED_DISK_NO_REF_GIB)
+        # 4bit に最高画質も足す(新規 + --h3-best / 問いに y)は、int8 だけの従来の流れより 4bit と fp16 の VAE の分だけ多い(約 191 → 195、--no-ref 約 159 → 160)
+        self.assertEqual((S.NEED_DISK_BEST_GIB, S.NEED_DISK_BEST_NO_REF_GIB), (195, 160))
+        self.assertIn("195GB", S.disk_warning(170, True, True, h3_best=True))
+        self.assertIn("160GB", S.disk_warning(150, True, False, h3_best=True))
+        self.assertIsNone(S.disk_warning(200, True, True, h3_best=True))
+        self.assertIn("110GB", S.disk_warning(100, True, True, h3_4bit_only=True, h3_best=True))     # 4bit だけが勝つ(同時には来ない)
+
+    def test_component_steps_skip_the_bf16_transformer_for_the_standard_setup(self):
+        steps = S.component_steps("h3", models=True, plat="linux", h3_int8=False)
+        self.assertEqual(steps[0].argv, ["bash", "scripts/install.sh"])
+        # prepare_lowvram.py は使わない(公式の fp32 の映像 VAE と fp16 の写しを作るため)。小物だけを取る
+        self.assertEqual(steps[1].argv[:2], ["venv/bin/python", "-c"])
+        self.assertEqual(len(steps[1].argv), 3)
+        self.assertNotIn("prepare_lowvram", " ".join(steps[1].argv))
+        code = steps[1].argv[2]
+        self.assertIn("snapshot_download('MiniMaxAI/MiniMax-H3'", code)
+        self.assertIn("'vae/config.json'", code)
+        self.assertNotIn("'vae/*'", code)                                       # 公式の fp32 の映像 VAE は取らない
+        for need in ("'*.json'", "'audio_vae/*'", "'scheduler/*'", "'tokenizer/*'", "'processor/*'"):
+            self.assertIn(need, code)
+        self.assertEqual(S.component_steps("h3", models=True, plat="linux")[1].argv, ["venv/bin/python", "scripts/prepare_lowvram.py", "--ref"])   # 今までどおり
+        self.assertEqual(len(S.component_steps("h3", models=False, plat="linux", h3_int8=False)), 1)
+        win = S.component_steps("h3", models=True, plat="win32", h3_int8=False)
+        self.assertEqual((win[1].argv[:2], win[1].env), (["venv\\Scripts\\python.exe", "-c"], {"HF_HUB_DISABLE_SYMLINKS": "1"}))
+
+    def test_status_counts_the_4bit_pair_as_models(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            touch(d / "venv" / "bin" / "python")
+            self.assertEqual(S.component_status("h3", d, plat="linux", env={}), (True, False))
+            for name in S.h3cache.W4A8_CACHES:
+                touch(d / "models" / "prequant" / name / "pruned_ck_w4a8_state.safetensors")
+            with mock.patch.dict(os.environ, clear=False):
+                for k in [k for k in os.environ if k.startswith("H3_")]:
+                    del os.environ[k]
+                self.assertEqual(S.component_status("h3", d, plat="linux", env={}), (True, True))
+
+    def test_help_lists_the_new_options(self):
+        a = S.parse_args(["--h3-4bit", "--h3-best"])
+        self.assertTrue(a.h3_4bit and a.h3_best)
+        self.assertFalse(S.parse_args([]).h3_4bit)
+
+
+class H3TierMainTest(unittest.TestCase):
+    """main の流れ(32GB の GPU): 取得も変換もせず、手順の組み立てと問いだけを確かめる(run_step・install_h3_4bit は偽物)。"""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.root = Path(self._t.name)
+        self.d = self.root / "minimax-h3"
+        touch(self.d / "scripts" / "prepare_lowvram.py")
+        self.py = touch(self.d / "venv" / "bin" / "python")
+        self.pq = self.d / "models" / "prequant"
+        self.lines, self.steps = [], []
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for k in [k for k in os.environ if k.startswith("H3_")]:
+            del os.environ[k]
+        self.ask = mock.Mock(return_value=False)
+        self.install_4bit = mock.Mock(return_value=True)
+        for target, new in (("say", self.lines.append), ("ask_yes", self.ask), ("gpu_info", lambda: BIG_GPU),
+                            ("check_prerequisites", mock.Mock(return_value=True)), ("print_summary", mock.Mock()),
+                            ("run_step", lambda step, d: self.steps.append((step, d)) or True), ("sweep_h3_leftovers", mock.Mock()),
+                            ("python312_env", lambda: {}), ("ensure_uv_on_path", lambda: True), ("offer_shortcut", mock.Mock())):
+            p = mock.patch.object(S, target, new)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(S.lite_setup, "install_h3_4bit", self.install_4bit)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(S.h3cache, "file_streaming", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.local = self.root / "studio.local.toml"
+
+    def cache(self, *names, state=False):
+        for name in names:
+            if state:
+                touch(self.pq / name / "pruned_ck_w4a8_state.safetensors")
+            else:
+                for f in ("config.json", "meta.json"):
+                    touch(self.pq / name / f)
+
+    def run_main(self, *argv, present=False):
+        """既定は dir を書いた既存のエンジン(existing)。present = components/ に取り込み済み(setup が環境とモデルの準備をする)。"""
+        if present:
+            engine = self.root / "components" / "minimax-h3"
+            engine.parent.mkdir(parents=True, exist_ok=True)
+            self.d.rename(engine)
+            (engine / ".git").mkdir()
+            self.d = engine
+            self.pq = engine / "models" / "prequant"
+        cfg = Settings({"components": {"h3": ({"repo": "minimax-h3"} if present else {"dir": str(self.d)})}}, self.root)
+        self.cfg = cfg
+        with mock.patch.object(S, "load_settings", return_value=cfg):
+            return S.main(["--only", "h3", *argv])
+
+    def text(self):
+        return "\n".join(self.lines)
+
+    def labels(self):
+        return [st.label for st, _ in self.steps]
+
+    def test_existing_engine_without_any_cache_gets_4bit_only_by_default(self):
+        self.assertEqual(self.run_main(), 0)
+        self.ask.assert_called_once_with(S.H3_BEST_QUESTION, default=False)
+        self.assertEqual(self.steps, [])                                  # int8 の prepare は流さない(元の 133GB の取得と量子化をしない)
+        self.install_4bit.assert_called_once()
+        args = self.install_4bit.call_args
+        self.assertEqual((args.args[2], args.args[3], args.args[5]), (self.d, self.pq, str(self.py)))
+        self.assertIn("動画(h3)に入れるもの: 標準の構成の 4bit", self.text())
+        self.assertIn("最高画質の int8 のキャッシュは作りません", self.text())
+        self.assertFalse(self.local.exists() and "best" in self.local.read_text())
+
+    def test_choosing_best_quality_builds_int8_adds_4bit_and_writes_best(self):
+        self.ask.return_value = True
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual([c.args[0] for c in self.ask.call_args_list], [S.H3_BEST_QUESTION, "  いま作りますか?"])
+        step = self.steps[0][0]
+        self.assertEqual(step.argv, [str(self.py), "scripts/prepare_lowvram.py", "--ref"])
+        self.install_4bit.assert_called_once()
+        self.assertIn("config = 'best'", self.local.read_text())
+        self.assertEqual(S.h3config.saved(self.cfg)["config"], None)       # 書いたのはファイル(メモリの設定はこの実行のあと読み直される)
+
+    def test_best_flag_does_not_overwrite_a_saved_choice(self):
+        self.local.write_text("[h3]\nconfig = 'standard'\n", encoding="utf-8")
+        cfg = Settings({"components": {"h3": {"dir": str(self.d)}}, "h3": {"config": "standard"}}, self.root)
+        with mock.patch.object(S, "load_settings", return_value=cfg):
+            self.assertEqual(S.main(["--only", "h3", "--h3-best"]), 0)
+        self.assertIn("config = 'standard'", self.local.read_text())
+        self.assertNotIn("best", self.local.read_text())
+
+    def test_existing_int8_is_kept_and_the_4bit_pair_can_be_added(self):
+        self.cache("transformer_int8", "transformer_ref_int8")
+        self.assertEqual(self.run_main(), 0)                              # 既定は「足さない」: 今までの流れのまま、問いが 1 つ増えただけ
+        self.ask.assert_called_once_with(S.H3_ADD_4BIT_QUESTION, default=False)
+        self.install_4bit.assert_not_called()
+        self.assertEqual(self.steps, [])
+        self.assertIn("  キャッシュ: 本体 ✓ 参照用 ✓", self.lines)
+        self.ask.reset_mock()
+        self.ask.return_value = True
+        self.assertEqual(self.run_main(), 0)
+        self.install_4bit.assert_called_once()
+        self.assertFalse(self.local.exists() and "best" in self.local.read_text())      # 既定が標準の構成になるのを選んだ: best は書かない
+        self.assertTrue((self.pq / "transformer_int8" / "config.json").is_file())        # int8 は消さない
+
+    def test_h3_4bit_flag_adds_without_asking(self):
+        self.cache("transformer_int8", "transformer_ref_int8")
+        self.assertEqual(self.run_main("--h3-4bit"), 0)
+        self.ask.assert_not_called()
+        self.install_4bit.assert_called_once()
+        self.assertTrue(self.install_4bit.call_args.kwargs["want_vae"])           # 4bit を入れるときは fp16 の VAE も(標準の構成はそれを読む)
+
+    def test_a_4bit_only_engine_is_not_asked_to_build_int8(self):
+        self.cache(*S.h3cache.W4A8_CACHES, state=True)
+        self.assertEqual(self.run_main(), 0)
+        self.ask.assert_not_called()
+        self.assertEqual(self.steps, [])
+        self.install_4bit.assert_called_once()                            # できているものは install_h3_4bit が飛ばす
+        self.assertNotIn("量子化キャッシュがありません", self.text())
+
+    def test_small_gpu_unknown_gpu_and_no_models_are_unchanged(self):
+        self.ask.return_value = True            # 「いま作りますか?」には はい(構成の問いが出ないことだけを見る)
+        for gpu, argv in ((lambda: SMALL_GPU, ()), (lambda: None, ()), (lambda: BIG_GPU, ("--no-models",))):
+            self.ask.reset_mock()
+            self.install_4bit.reset_mock()
+            self.steps.clear()
+            with mock.patch.object(S, "gpu_info", gpu):
+                self.assertEqual(self.run_main(*argv), 0)
+            self.install_4bit.assert_not_called()
+            self.assertNotIn(S.H3_BEST_QUESTION, [c.args[0] for c in self.ask.call_args_list])
+            self.assertNotIn(S.H3_ADD_4BIT_QUESTION, [c.args[0] for c in self.ask.call_args_list])
+            if not argv:                                                  # 今までどおり: int8 が無ければ作るか聞いて、prepare --ref
+                self.assertEqual(self.steps[0][0].argv[-1], "--ref")
+
+    def test_present_engine_new_install_runs_install_then_prepare_without_the_bf16_transformer(self):
+        self.assertEqual(self.run_main(present=True), 0)
+        self.assertEqual(self.labels()[0], "h3: 環境の作成(scripts/install)")
+        small = self.steps[1][0]
+        self.assertEqual(small.argv[1], "-c")                                      # prepare_lowvram.py ではなく、小物だけ
+        self.assertNotIn("prepare_lowvram", " ".join(small.argv))
+        self.assertEqual(len(self.steps), 2)
+        self.install_4bit.assert_called_once()
+        self.assertEqual(self.install_4bit.call_args.args[2], self.d)
+        self.assertTrue(self.install_4bit.call_args.kwargs["want_vae"])           # int8 の無い人は fp16 の映像 VAE を取る
+
+    def test_present_engine_with_best_runs_the_old_prepare(self):
+        self.assertEqual(self.run_main("--h3-best", present=True), 0)
+        self.assertEqual(self.steps[1][0].argv[-2:], ["scripts/prepare_lowvram.py", "--ref"])
+        self.install_4bit.assert_called_once()
+        self.assertTrue(self.install_4bit.call_args.kwargs["want_vae"])           # 最高画質も入れる人にも fp16 の VAE を(非対話で int8 の準備が走らなくても fp32 を取りに行かない)
+        self.assertIn("config = 'best'", self.local.read_text())
+
+    def test_no_ref_does_not_apply_to_the_4bit_pair(self):
+        self.assertEqual(self.run_main("--no-ref", present=True), 0)
+        self.install_4bit.assert_called_once()                            # install_h3_4bit は常に base と ref の両方(w4a8_ready が両方を要る)
+        self.assertEqual(self.install_4bit.call_args.args[0], self.cfg)
+
+    def test_a_failed_4bit_install_stops_setup(self):
+        self.install_4bit.return_value = False
+        self.assertEqual(self.run_main(), 1)
+
+    def test_best_choice_is_written_before_the_4bit_install_so_a_failure_keeps_it(self):
+        self.ask.return_value = True
+        self.install_4bit.return_value = False
+        self.assertEqual(self.run_main(), 1)
+        self.assertIn("config = 'best'", self.local.read_text())
+
+    def test_best_flag_is_written_before_the_4bit_install(self):
+        self.install_4bit.return_value = False
+        self.assertEqual(self.run_main("--h3-best"), 1)
+        self.assertIn("config = 'best'", self.local.read_text())
+
+    def test_flags_that_do_not_apply_say_why(self):
+        for gpu, argv, word in ((lambda: SMALL_GPU, ("--h3-4bit",), "28GiB"), (lambda: None, ("--h3-best",), "VRAM が分かりません"),
+                                (lambda: BIG_GPU, ("--h3-4bit", "--no-models"), "--no-models")):
+            self.lines.clear()
+            with mock.patch.object(S, "gpu_info", gpu):
+                self.run_main(*argv)
+            self.assertIn(word, self.text(), argv)
+            self.assertIn("今までの手順(int8)", self.text())
+        self.lines.clear()
+        self.run_main("--h3-4bit")                                        # 効くときは言わない
+        self.assertNotIn("は使いません", self.text())
+
+    def test_without_the_venv_the_4bit_pair_waits_for_the_engine_install(self):
+        self.py.unlink()
+        self.assertEqual(self.run_main(), 1)                              # 4bit が入っていないので成功扱いにしない
+        self.install_4bit.assert_not_called()
+        self.assertIn("先にエンジンの install が要ります", self.text())
+
+    def test_the_4bit_step_env_adds_the_symlink_switch_only_on_windows(self):
+        cfg = Settings({"components": {}}, Path("/nonexistent-root"))
+        self.assertNotIn("HF_HUB_DISABLE_SYMLINKS", S.h3_4bit_step_env(cfg, "linux"))
+        self.assertEqual(S.h3_4bit_step_env(cfg, "win32")["HF_HUB_DISABLE_SYMLINKS"], "1")
+        with mock.patch.object(S, "storage_step_env", return_value={"HF_HUB_CACHE": "/hub"}):
+            self.assertEqual(S.h3_4bit_step_env(cfg, "win32"), {"HF_HUB_DISABLE_SYMLINKS": "1", "HF_HUB_CACHE": "/hub"})
+
+    def test_the_disk_estimate_follows_the_choice(self):
+        self.run_main()
+        self.assertTrue(S.check_prerequisites.call_args.kwargs["h3_4bit_only"])
+        self.cache("transformer_int8")
+        self.run_main()
+        self.assertFalse(S.check_prerequisites.call_args.kwargs["h3_4bit_only"])

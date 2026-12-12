@@ -57,7 +57,7 @@ def prequant_dir(h3_dir, env: dict = None) -> Path:
 # およそ VRAM 20〜48GB のカード、またはスタジオの共有モード)で動いたときに、ここへ保存する(core/runner.py _te_prequant_dir)。
 # 80gb / 96gb 級は層を減らさない別の名前(te_bnb-4bit_prune0)で保存し、prepare_lowvram.py は作らない(8〜16GB の級は小さい代わりの
 # エンコーダ(4B + 投影)を使う)。画像のエンジン(MiniMax-H3-Image)のテキストエンコーダと同じもので、setup はあれば画像のエンジンにも
-# 使わせる(66.7GB の取得と量子化を省く)
+# 使わせる(画像のエンジンの準備の約 57GB の取得と量子化を省く)
 SHARED_TE_NAME = "te_bnb-4bit_prune1"
 
 
@@ -99,6 +99,23 @@ def lite_cache_ready(d) -> bool:
     return (Path(d) / "config.json").is_file() and (Path(d) / LITE_STATE).is_file()
 
 
+W4A8_CACHES = (LITE_BASE_CACHE, LITE_REF_CACHE)       # 標準の構成(H3_PROFILE=w4a8)は文章から動画・最初と最後の画からも 4bit の本体を使う
+W4A8_STATES = ("pruned_ck_w4a8_state.safetensors", "pruned_ck_w4a8_state.pt")
+STANDARD_MISSING_TEMPLATE = ("MiniMax-H3 の標準の構成に要る 4bit の重み(transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8、"
+                             "約 25GB)がありません。スタジオを止めてから、setup.bat --h3-4bit(Linux は ./setup.sh --h3-4bit)を実行すると足せます"
+                             "(Kijai の公開済みの重み 約 24GB を取得して変換します)。または、設定で最高画質に切り替えてください")
+
+
+def w4a8_ready(h3_dir, env: dict = None) -> bool:
+    """標準の構成の 4bit の重み(transformer_base_pruned_ck_w4a8 と transformer_ref_pruned_ck_w4a8 の state)が両方あるか。
+    置き場所は prequant_dir と同じ(env の置き場所の指定も見る)。MV 用だけでは文章から動画でエンジンが止まるので、両方を要る。"""
+    try:
+        root = prequant_dir(h3_dir, env)
+        return all(any((root / cache / name).is_file() for name in W4A8_STATES) for cache in W4A8_CACHES)
+    except OSError:
+        return False
+
+
 def cache_status(h3_dir, env: dict = None) -> dict:
     """{"base": 本体のキャッシュがあるか, "ref": 参照モード用があるか, "dir": 置き場所}。ライト版は W4A8 のキャッシュを見る。"""
     d = prequant_dir(h3_dir, env)
@@ -118,6 +135,8 @@ HF_MODEL_DIR = "models--MiniMaxAI--MiniMax-H3"
 SHARD_GLOB = "diffusion_pytorch_model-*-of-*.safetensors"
 TE_SHARD_GLOB = "model-*-of-*.safetensors"          # text_encoder(32B、14 本 66.7GB)。画像のエンジンの準備がここから量子化する
 BF16_TIER_MIB = 90 * 1024          # 96gb 級(エンジンの core/profile.py TIERS: 総 VRAM 90GB 以上)は量子化せず bf16 を読む
+BF16_TE_TIER_MIB = 70 * 1000 ** 3 // 1024 ** 2   # 80gb 級(総 VRAM 70GB(10 進)以上)から上は TE を枝刈りせず(H3_TE_PRUNE なし)、量子化済み
+                                   # te_bnb-4bit_prune0 を bf16 の原本から作る。prune1 があっても原本は要る(12-12 の監査。unify_te が prune1 を作るようになったため)
 PROJ_TE_MAX_MIB = 19073            # 16gb / 8gb 級(総 VRAM 20GB(10 進)未満)は 32B のテキストエンコーダを使わない(4B + 投影)
 
 
@@ -148,22 +167,28 @@ def stale_snapshots(env: dict = None) -> list:
 
 def te_source_unused(h3_dir, env: dict = None, total_mib: Optional[int] = None) -> bool:
     """動画のエンジンが 32B のテキストエンコーダの bf16 の原本を読まない構成か: 16gb / 8gb 級(4B + 投影を使う)か、
-    量子化済み(te_bnb-4bit_prune1)を持っている。それ以外(32gb / 48gb 級で量子化済みがまだ無い、80gb 以上)は原本を読むことがある。"""
+    70GB(10 進)未満の級(32gb / 48gb / w4a8)で量子化済み(te_bnb-4bit_prune1)を持っている。それ以外(32gb / 48gb 級で量子化済みが
+    まだ無い、80gb 以上 = prune1 を使わず原本から prune0 を作る)は原本を読むことがある。"""
     env = os.environ if env is None else env
     if total_mib is not None and total_mib < PROJ_TE_MAX_MIB:
         return True
+    if total_mib is not None and total_mib >= BF16_TE_TIER_MIB:
+        return False                   # 80gb / 96gb 級: 枝刈りしない TE(prune0)を原本から作るので、prune1 があっても原本は消せない
     return shared_te(h3_dir, env) is not None
 
 
 def leftover_shards(h3_dir, env: dict = None, plat: str = None, total_mib: Optional[int] = None, te_ready: bool = False) -> dict:
     """消してよい原本 {"transformer": [...], "transformer_ref": [...], "text_encoder": [...]}(完成したキャッシュがある分だけ。無ければ {})。
-    transformer / transformer_ref は int8 キャッシュ、text_encoder は画像のエンジンの量子化済み(te_ready)があり、かつ動画のエンジンが
-    原本を読まない構成(te_source_unused)のとき。エンジンが bf16 を直接読む構成(file streaming でない、または 96gb 級)では {}。
+    transformer / transformer_ref は int8 キャッシュが完成していて、エンジンが重みをファイルから流す構成(file streaming)のときだけ
+    (RAM の多い PC は bf16 の本体を直接読むことがある)。text_encoder は、画像のエンジンが原本を要らず(te_ready: 量子化済みがある、
+    または画像のエンジンを入れていない)、動画のエンジンも原本を読まない構成(te_source_unused)のとき。動画のエンジンは量子化済みの
+    テキストエンコーダがあれば先にそれを読む(core/runner.py _load_te_from_prequant)ので、text_encoder は file streaming かどうかに
+    よらない(RAM の多い Linux の PC でも、最初の起動で取った 66.7GB の原本を消せる。2026-12-12)。96gb 級は bf16 を読むので {}。
     いまの版の snapshots だけを見る(使っていない版は stale_snapshots で丸ごと消す)。"""
     env = os.environ if env is None else env
-    if not file_streaming(env, plat) or (total_mib is not None and total_mib >= BF16_TIER_MIB):
+    if total_mib is not None and total_mib >= BF16_TIER_MIB:
         return {}
-    st = cache_status(h3_dir, env)
+    st = cache_status(h3_dir, env) if file_streaming(env, plat) else {"base": False, "ref": False}
     base = hf_hub_cache(env) / HF_MODEL_DIR / "snapshots"
     stale = {p.name for p in stale_snapshots(env)}
     out = {}
@@ -306,10 +331,26 @@ def has_prepare_script(h3_dir) -> bool:
     return (Path(h3_dir) / "scripts" / "prepare_lowvram.py").is_file()
 
 
-def ref_cache_state(cfg: Settings = None, plat: str = None) -> dict:
+def standard_active(cfg: Settings, env: dict, total_mib: Optional[int] = None) -> bool:
+    """H3 が標準の構成(H3_PROFILE=w4a8。4bit の重みで動く)で動くか(studio/h3config.py の判定)。4bit が無く、書いた env も級を指していなければ、
+    標準の構成にはならない(resolve は最高画質に倒す)ので、総 VRAM を測らずに False。ライト版の級は別(lite_profile)。"""
+    from . import gpu, h3config
+    if lite_profile(env):
+        return False
+    manual = str(cfg.component_env(COMPONENT).get("H3_PROFILE") or "").strip()
+    if not (manual or h3config.w4a8_ready(cfg)):
+        return False
+    if total_mib is None:
+        total_mib = gpu.smi_mib("total")
+    return h3config.resolve(cfg, total_mib)["config"] == "standard"
+
+
+def ref_cache_state(cfg: Settings = None, plat: str = None, total_mib: Optional[int] = None) -> dict:
     """参照モード用のキャッシュの様子: {"needed": 要る構成か, "ready": あるか, "dir": エンジンのフォルダ, "cache_dir": キャッシュのフォルダ,
     "command": 作る 1 行}。h3 が無効か、エンジンのフォルダが無ければ needed は False(エンジンが動かないので、そちらの案内が先)。
-    prepare_lowvram.py の無い古いエンジンも False(作るコマンドが無く、エンジンもこの理由では断らない。失敗はエンジンの理由で出る)。"""
+    prepare_lowvram.py の無い古いエンジンも False(作るコマンドが無く、エンジンもこの理由では断らない。失敗はエンジンの理由で出る)。
+    標準の構成で動くとき(standard_active。total_mib は総 VRAM、無ければ nvidia-smi)は、int8 ではなく 4bit の 2 つを見る("standard": True。
+    4bit が無いのは、書いた env が H3_PROFILE=w4a8 を指しているときだけ。設定の選び方では、4bit が無ければ最高画質で動くので、下の int8 の見方になる)。"""
     cfg = cfg or config.settings
     d = cfg.component_dir(COMPONENT)
     env = engine_env(cfg)
@@ -319,6 +360,10 @@ def ref_cache_state(cfg: Settings = None, plat: str = None) -> dict:
         needed = COMPONENT in cfg.component_names() and d.is_dir()
         return {"needed": bool(needed), "ready": lite_cache_ready(cache), "dir": str(d), "cache_dir": str(cache),
                 "command": "setup --lite", "lite": True}
+    if standard_active(cfg, env, total_mib):
+        needed = COMPONENT in cfg.component_names() and d.is_dir()
+        return {"needed": bool(needed), "ready": w4a8_ready(d, env), "dir": str(d), "cache_dir": str(prequant_dir(d, env) / LITE_REF_CACHE),
+                "command": "setup --h3-4bit", "lite": False, "standard": True}
     cache = prequant_dir(d, env) / REF_CACHE
     needed = (COMPONENT in cfg.component_names() and d.is_dir() and has_prepare_script(d) and group_offload(env)
               and file_streaming(env, plat))
@@ -326,8 +371,10 @@ def ref_cache_state(cfg: Settings = None, plat: str = None) -> dict:
             "command": prepare_command(d, env, plat), "lite": False}
 
 
-def missing_message(command: str, lite: bool = False):
+def missing_message(command: str, lite: bool = False, standard: bool = False):
     """キャッシュが無いときの案内(画面・400・ジョブの失敗に出す。英訳は studio/i18n.py の EN)。"""
+    if standard:
+        return msg(STANDARD_MISSING_TEMPLATE)
     return msg(LITE_MISSING_TEMPLATE) if lite else msg(MISSING_TEMPLATE, command=command)
 
 
@@ -337,17 +384,18 @@ def ref_cache_hint(st: dict, cfg: Settings = None):
     from . import storage
     if not (st["needed"] and not st["ready"]):
         return None
-    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False))
+    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False), st.get("standard", False))
 
 
-def ref_cache_error(cfg: Settings = None) -> Optional[str]:
+def ref_cache_error(cfg: Settings = None, total_mib: Optional[int] = None) -> Optional[str]:
     """参照モードに要るキャッシュが無ければ、その案内。要らない構成か、あれば None。"""
-    return ref_cache_hint(ref_cache_state(cfg), cfg)
+    return ref_cache_hint(ref_cache_state(cfg, total_mib=total_mib), cfg)
 
 
-def check_ref_cache(cfg: Settings = None) -> None:
-    """参照モードを使う仕事を受ける前に確かめる。キャッシュが要るのに無ければ ValueError(案内。API は 400 にする)。"""
-    err = ref_cache_error(cfg)
+def check_ref_cache(cfg: Settings = None, total_mib: Optional[int] = None) -> None:
+    """参照モードを使う仕事を受ける前に確かめる。キャッシュが要るのに無ければ ValueError(案内。API は 400 にする)。
+    標準の構成で動くときは 4bit の 2 つを、最高画質などは今までどおり int8 を見る。"""
+    err = ref_cache_error(cfg, total_mib)
     if err:
         raise ValueError(err)
 

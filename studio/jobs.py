@@ -7,6 +7,7 @@
 別のレーンの仕事は並行に走るが、GPU に同時に載るかは scheduler の判定による(exclusive なら エンジン 1 つずつ、share なら利用枠が収まるかぎり)。
 """
 import asyncio
+import inspect
 import logging
 import re
 import time
@@ -20,7 +21,7 @@ import httpx
 import psutil
 
 from .llm import IN_JOB as llm_in_job
-from . import procman
+from . import h3config, procman
 from .ledger import Ledger
 from .scheduler import Scheduler, SwitchError
 
@@ -257,9 +258,12 @@ class JobRunner:
             # studio.toml で無効にしたエンジンのジョブは受け付けない(受け付けると、載せる段で KeyError になる)
             label = COMPONENT_NAMES.get(handler.component, handler.component)
             raise ValueError(f"{label}のエンジンは無効になっているため使えません(studio.toml の [components.{handler.component}] の enabled)")
-        normalized = handler.normalize(kind, params, self.ctx.ledger)
+        total_mib = h3config.total_mib(self.ctx.sched)
+        norm_extra = {"total_mib": total_mib} if "total_mib" in inspect.signature(handler.normalize).parameters else {}
+        normalized = handler.normalize(kind, params, self.ctx.ledger, **norm_extra)
         if handler.budget:
-            handler.budget(kind, normalized, getattr(self.ctx.sched, "total_mib", None))
+            extra = {"mode": getattr(self.ctx.sched, "mode", None)} if "mode" in inspect.signature(handler.budget).parameters else {}
+            handler.budget(kind, normalized, total_mib, **extra)
         job = Job(id=uuid.uuid4().hex[:12], tab=tab, kind=kind, params=normalized, lane=handler.component or CPU_LANE)
         self.jobs[job.id] = job
         self._trim()

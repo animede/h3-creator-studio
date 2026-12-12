@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from .. import h3cache
+from .. import config, h3cache, h3config
 from ..styles import apply_style, check_style
 from ..jobs import Ctx, Handler, Job, JobCancelled, JobFailed
 from .common import download, error_text
@@ -42,13 +42,21 @@ def video_budget(total_mib) -> Optional[float]:
     return next((budget for limit, budget in VRAM_BUDGET if total_mib < limit), None)
 
 
-def check_vram_budget(kind: str, params: dict, total_mib) -> None:
-    """動画 1 本が、この GPU で生成の途中に CUDA out of memory になる大きさなら ValueError(日本語)。静止画と寸法未指定(参照に従う)は見ない。"""
-    budget = video_budget(total_mib)
+DEFAULT_CANVAS = (1344, 768)       # 寸法を省いた参照モードでエンジンが使う 16:9 の画角の最大(短い辺 768)。32GB 級の上限の見積もりに使う
+
+
+def check_vram_budget(kind: str, params: dict, total_mib, cfg=None, mode=None) -> None:
+    """動画 1 本が、この GPU で生成の途中に CUDA out of memory になる大きさなら ValueError(日本語)。静止画と寸法未指定(参照に従う)は見ない。
+    標準の構成で総 VRAM が 28GiB 以上 40GiB 未満(32GB 級)のときは、上限が 1550 万(1344×768・15 秒まで)。超えたら「設定で最高画質に切り替えれば作れます」を添える。"""
+    cap = h3config.size_cap(cfg, total_mib, mode)
+    budget = cap if cap is not None else video_budget(total_mib)
     mode = kind.split(".", 1)[1] if "." in kind else kind
     if budget is None or mode in STILL_MODES:
         return
     w, h, seconds = params.get("width"), params.get("height"), float(params.get("seconds") or 0)
+    if cap is not None and mode in REF_MODES and not (w and h):
+        w, h = DEFAULT_CANVAS            # 寸法を省いた参照: エンジンは自分の 16:9 の画角(短い辺 768)を使うので、その最大で見積もる(32GB 級の上限のときだけ)
+        seconds = seconds or float(params.get("ref_audio_s") or 0)
     if not w or not h or seconds <= 0:
         return
     if w * h * seconds <= budget:
@@ -57,7 +65,8 @@ def check_vram_budget(kind: str, params: dict, total_mib) -> None:
     side = int((budget / seconds) ** 0.5 // SNAP * SNAP)
     gb = round(total_mib / 1024)
     hint = (f"{w}×{h} なら {max_s} 秒まで" if max_s else f"{w}×{h} は {MIN_SECONDS} 秒でも大きすぎます") + (f"、{seconds:g} 秒なら {side}×{side} 程度まで" if side >= MIN_SIZE else "")
-    raise ValueError(f"この GPU({gb}GB)では {w}×{h}・{seconds:g} 秒の動画は生成の途中でメモリ不足になります({hint})")
+    switch = f"。{h3config.SWITCH_HINT}" if cap is not None else ""
+    raise ValueError(f"この GPU({gb}GB)では {w}×{h}・{seconds:g} 秒の動画は生成の途中でメモリ不足になります({hint}){switch}")
 
 
 ENDPOINTS = {"t2va": "/api/t2va", "fl2va": "/api/fl2va", "ref2va": "/api/ref2va", "t2i": "/api/t2i", "ref2i": "/api/ref2va"}
@@ -104,7 +113,7 @@ def _check_image(ledger, oid, label: str) -> str:
     return str(oid)
 
 
-def normalize(kind: str, params: dict, ledger=None) -> dict:
+def normalize(kind: str, params: dict, ledger=None, total_mib=None) -> dict:
     """画面から来た params を検証して整える。不正なら ValueError(日本語)。"""
     mode = kind.split(".", 1)[1]
     prompt = str(params.get("prompt") or "").strip()
@@ -165,8 +174,15 @@ def normalize(kind: str, params: dict, ledger=None) -> dict:
         out["references"] = refs
         # Vocal Lock は音声の参照があるときだけ意味がある(ref2va のみ)
         out["vocal_lock"] = mode == "ref2va" and bool(params.get("vocal_lock")) and (ledger is None or counts["audio"] > 0)
-        # この PC で参照モードに要るキャッシュ(transformer_ref_int8)が無ければ受けない(エンジンが断る前に、作り方を出す)
-        h3cache.check_ref_cache()
+        out["finish"] = h3config.check_finish(params.get("finish"))      # 仕上がり(標準 / 高速)。標準の構成のときだけ効く(_build_request)
+        if ledger is not None and mode == "ref2va" and out["seconds"] == 0 and counts["audio"] == 1:
+            # 寸法も秒数も省いた参照(音声の長さに合わせる)の大きさの見積もりに使う(check_vram_budget)
+            rec = next((ledger.get_output(oid) for oid in refs if (ledger.get_output(oid) or {}).get("kind") == "audio"), None)
+            if rec and rec.get("duration_s"):
+                out["ref_audio_s"] = float(rec["duration_s"])
+        # この PC で参照モードに要るキャッシュ(int8 の参照用、標準の構成なら 4bit)が無ければ受けない(エンジンが断る前に、作り方を出す)。
+        # total_mib は JobRunner が管理役の値を渡す(無いと、ジョブのたびに nvidia-smi を測ることになる)
+        h3cache.check_ref_cache(total_mib=total_mib)
     return out
 
 
@@ -190,6 +206,12 @@ def _load_file(ctx: Ctx, field: str, oid: str, label: str) -> tuple:
         raise JobFailed(f"{label}が見つかりません(削除されたかもしれません): {oid}")
     path = ctx.ledger.abs_path(rec["path"])
     return _file_part(field, path, rec.get("filename"))
+
+
+def reference_edge_field(ctx: Ctx, finish) -> dict:
+    """ref2va のフォームに足す reference_image_short_edge(標準の構成のときだけ。最高画質・28GiB 未満・ライト版は {} = 送らない)。"""
+    edge = h3config.reference_edge(config.settings, h3config.total_mib(ctx.sched), finish)
+    return {"reference_image_short_edge": str(edge)} if edge else {}
 
 
 def _build_request(job: Job, ctx: Ctx) -> tuple[str, dict, list]:
@@ -218,6 +240,7 @@ def _build_request(job: Job, ctx: Ctx) -> tuple[str, dict, list]:
             data["still"] = "1"
         if p.get("vocal_lock"):
             data["vocal_lock"] = "true"
+        data.update(reference_edge_field(ctx, p.get("finish")))
     return ENDPOINTS[mode], data, files
 
 

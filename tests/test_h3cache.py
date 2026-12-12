@@ -167,6 +167,24 @@ class LeftoverShardTest(unittest.TestCase):
         freed, failed = h3cache.sweep_leftovers(self.h3, self.env, "win32", 12288, te_ready=True)
         self.assertEqual((round(freed * 1e9), failed, old.exists(), te.exists(), p1.exists()), (4500, [], False, False, False))
 
+    def test_text_encoder_does_not_need_file_streaming(self):
+        # RAM の多い Linux の PC(pinned)でも、量子化済みのテキストエンコーダがあれば、最初の起動で取った原本は消せる。本体の原本は残す
+        make_cache(self.h3 / "models" / "prequant" / "transformer_int8")
+        p1, _ = self.shard("transformer", 1)
+        te = self.snap / "text_encoder" / "model-00001-of-00014.safetensors"
+        touch(te).write_bytes(b"t" * 500)
+        pinned = {**self.env, "H3_GROUP_STREAM_HOST": "pinned"}
+        self.assertEqual(h3cache.leftover_shards(self.h3, pinned, "linux", 32607, te_ready=True), {})            # 量子化済みがまだ無い
+        touch(self.h3 / "models" / "prequant" / "te_bnb-4bit_prune1" / "config.json")
+        self.assertEqual(h3cache.leftover_shards(self.h3, pinned, "linux", 32607, te_ready=True), {"text_encoder": [te]})
+        self.assertEqual(h3cache.leftover_shards(self.h3, pinned, "linux", 32607), {})                           # 画像のエンジンが原本を要る
+        self.assertEqual(h3cache.leftover_shards(self.h3, pinned, "linux", 97887, te_ready=True), {})            # 96gb 級は bf16 を読む
+        # 80gb 級(総 VRAM 70GB(10 進)以上)は TE を枝刈りせず原本から prune0 を作るので、prune1 があっても原本は消せない(12-12 の監査)
+        self.assertEqual(h3cache.leftover_shards(self.h3, pinned, "linux", 81920, te_ready=True), {})
+        self.assertFalse(h3cache.te_source_unused(self.h3, pinned, h3cache.BF16_TE_TIER_MIB))
+        self.assertTrue(h3cache.te_source_unused(self.h3, pinned, h3cache.BF16_TE_TIER_MIB - 1))
+        self.assertEqual(h3cache.BF16_TE_TIER_MIB, 66757)
+
     def test_sweep_removes_links_and_blobs(self):
         p1, b1 = self.shard("transformer", 1)
         r1, _ = self.shard("transformer_ref", 13, link=False)
@@ -456,3 +474,101 @@ class LiteCacheTest(unittest.TestCase):
             self.assertTrue(h3cache.cache_status(d, env)["ref"])                        # meta.json は要らない
             self.assertFalse(h3cache.cache_status(d, {})["ref"])                        # フル版の見方では無い
             self.assertIn("setup.bat --lite", str(h3cache.missing_message("x", lite=True)))
+
+
+class StandardCacheTest(unittest.TestCase):
+    """標準の構成(H3_PROFILE=w4a8)で動くときは、参照モードのキャッシュの確認が int8 ではなく 4bit の 2 つを見る(ref_cache_state / check_ref_cache)。"""
+    T5090 = 32607
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        self.h3 = self.root / "minimax-h3"
+        touch(self.h3 / "venv" / "Scripts" / "python.exe")
+        touch(self.h3 / "scripts" / "prepare_lowvram.py")
+        p = mock.patch.dict(os.environ)
+        p.start()
+        self.addCleanup(p.stop)
+        for k in [k for k in os.environ if k.startswith("H3_")]:
+            del os.environ[k]
+        self.pq = self.h3 / "models" / "prequant"
+
+    def cfg(self, h3_section: dict = None, **env) -> Settings:
+        comp = {"dir": str(self.h3), **({"env": env} if env else {})}
+        return Settings({"components": {"h3": comp, "ace": {}}, "h3": h3_section or {}}, self.root)
+
+    def w4a8(self, names=h3cache.W4A8_CACHES) -> None:
+        for name in names:
+            touch(self.pq / name / "pruned_ck_w4a8_state.safetensors")
+
+    def test_w4a8_ready_needs_both_caches(self):
+        self.assertFalse(h3cache.w4a8_ready(self.h3, {}))
+        self.w4a8(h3cache.W4A8_CACHES[1:])                        # MV 用(ref)だけでは、文章から動画でエンジンが止まる
+        self.assertFalse(h3cache.w4a8_ready(self.h3, {}))
+        self.w4a8()
+        self.assertTrue(h3cache.w4a8_ready(self.h3, {}))
+        self.assertFalse(h3cache.w4a8_ready(self.h3, {"H3_TRANSFORMER_PREQUANT_DIR": str(self.root / "elsewhere")}))   # 置き場所は env に従う
+
+    def test_with_the_4bit_pair_the_standard_setup_needs_no_int8(self):
+        self.w4a8()
+        st = h3cache.ref_cache_state(self.cfg(), plat="win32", total_mib=self.T5090)      # int8 は無い(Windows なら今までは「無い」)
+        self.assertEqual((st["needed"], st["ready"], st.get("standard")), (True, True, True))
+        self.assertEqual(st["cache_dir"], str(self.pq / "transformer_ref_pruned_ck_w4a8"))
+        self.assertIsNone(h3cache.ref_cache_hint(st))
+        h3cache.check_ref_cache(self.cfg(), total_mib=self.T5090)                           # 通る
+        self.assertIsNone(h3cache.ref_cache_error(self.cfg(), self.T5090))
+
+    def test_best_quality_or_a_small_gpu_still_looks_at_int8(self):
+        self.w4a8()
+        for total, conf in ((self.T5090, {"config": "best"}), (24 * 1024, {}), (None, {})):
+            with mock.patch("studio.gpu.smi_mib", return_value=None):
+                st = h3cache.ref_cache_state(self.cfg(conf), plat="win32", total_mib=total)
+            self.assertFalse(st.get("standard"), (total, conf))
+            self.assertEqual((st["needed"], st["ready"]), (True, False), (total, conf))
+            self.assertIn("transformer_ref_int8", str(h3cache.missing_message(st["command"])))
+        make_cache(self.pq / "transformer_ref_int8")
+        st = h3cache.ref_cache_state(self.cfg({"config": "best"}), plat="win32", total_mib=self.T5090)
+        self.assertEqual((st["needed"], st["ready"]), (True, True))
+
+    def test_standard_config_without_the_4bit_pair_falls_back_to_int8(self):
+        self.w4a8(h3cache.W4A8_CACHES[1:])
+        st = h3cache.ref_cache_state(self.cfg({"config": "standard"}), plat="win32", total_mib=self.T5090)
+        self.assertFalse(st.get("standard"))                       # h3config.resolve が最高画質で起動する(警告つき)ので、int8 を見る
+        self.assertEqual((st["needed"], st["ready"]), (True, False))
+
+    def test_a_written_profile_without_4bit_points_to_setup(self):
+        st = h3cache.ref_cache_state(self.cfg(H3_PROFILE="w4a8"), plat="linux", total_mib=self.T5090)
+        self.assertEqual((st["needed"], st["ready"], st["standard"]), (True, False, True))
+        self.assertEqual(st["command"], "setup --h3-4bit")
+        hint = str(h3cache.ref_cache_hint(st))
+        self.assertIn("setup.bat --h3-4bit", hint)
+        self.assertIn("transformer_base_pruned_ck_w4a8", hint)
+        with self.assertRaises(ValueError) as cm:
+            h3cache.check_ref_cache(self.cfg(H3_PROFILE="w4a8"), total_mib=self.T5090)
+        self.assertEqual(str(cm.exception), hint)
+        self.w4a8()
+        self.assertTrue(h3cache.ref_cache_state(self.cfg(H3_PROFILE="w4a8"), plat="linux", total_mib=self.T5090)["ready"])
+
+    def test_the_total_vram_is_looked_up_only_when_it_matters(self):
+        with mock.patch("studio.gpu.smi_mib", side_effect=AssertionError("nvidia-smi")) as smi:
+            h3cache.ref_cache_state(self.cfg(), plat="win32")                     # 4bit も書いた級も無い: 標準の構成にはならないので測らない
+            smi.assert_not_called()
+        self.w4a8()
+        with mock.patch("studio.gpu.smi_mib", return_value=self.T5090) as smi:
+            self.assertTrue(h3cache.ref_cache_state(self.cfg(), plat="win32")["standard"])
+            smi.assert_called_once_with("total")
+
+    def test_lite_profile_and_a_disabled_engine_are_unchanged(self):
+        self.w4a8()
+        st = h3cache.ref_cache_state(self.cfg(H3_PROFILE="lite"), total_mib=self.T5090)
+        self.assertTrue(st["lite"])
+        self.assertFalse(st.get("standard"))
+        self.assertFalse(h3cache.ref_cache_state(Settings({"components": {"ace": {}}}, self.root), total_mib=self.T5090)["needed"])
+
+    def test_english_message_has_no_japanese(self):
+        m = h3cache.missing_message("setup --h3-4bit", standard=True)
+        for text in (m, str(m)):
+            en = i18n.tr(text, "en")
+            self.assertTrue(en.startswith("The 4-bit weights the MiniMax-H3 standard setup needs"), en)
+            self.assertFalse(JP.search(en), en)

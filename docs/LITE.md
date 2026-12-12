@@ -116,7 +116,7 @@ sd-server は `--max-vram` に利用枠を渡せる。acestep.cpp は VRAM 節�
   終わると管理役が設定を読み直し、名前が「YUZU Creator Studio」に戻る。ライト版の部品は残る(消すなら `setup --remove sdcpp,acecpp`。要検討)。
 - 動画は上げる必要がない(小さな GPU では W4A8 のほうが速くて小さい)。48GB 以上の GPU で int8 / bf16 を載せ切りたいときだけ、
   `setup --only h3 --full` で int8 キャッシュを足す(今の `prepare_lowvram.py`)。
-- 画面の「エンジン」の欄に、版と「フル版に上げる(`setup --only h3image,ace`、約 150GB)」の案内を出す。
+- 画面の「エンジン」の欄に、版と「フル版に上げる(`setup --only h3image,ace`。取得 約 140GB、残るのは約 47GB)」の案内を出す。
 
 ### 6. 別配布(zip)
 

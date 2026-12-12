@@ -7,8 +7,10 @@
 それぞれ自分のセットアップスクリプトで環境とモデルを用意する。何度実行してもよく、済んでいる所は飛ばし、
 途中で止まっても再実行で続きから進む。
 
-  python scripts/setup.py                 # 取り込み + 環境 + モデル + MV の音声処理の道具(合計 約 175GB)
+  python scripts/setup.py                 # 取り込み + 環境 + モデル + MV の音声処理の道具(スタジオ全体でディスクに約 165GB 残る。--no-ref は約 130GB、VRAM 28GiB 以上のフル版で動画を標準の構成の 4bit だけにすると約 104GB。ダウンロードは int8 で約 290GB・4bit で約 172GB。どちらも取得しながら量子化して元を消す)
   python scripts/setup.py --no-models     # 環境だけ(モデルは後で)
+  python scripts/setup.py --h3-4bit       # 動画(h3)の標準の構成の 4bit の重み 2 つ(約 25GB)だけを入れる / 既に int8 で入れてあるエンジンに足す
+  python scripts/setup.py --h3-best       # 動画(h3)の最高画質の構成(int8 の重み 2 つ、ディスク +約 87GB)も入れる
   python scripts/setup.py --only h3,ace   # 指定したエンジンだけ
   python scripts/setup.py --llm           # 同梱 LLM(llama-server + Gemma 4 E4B + 画像・音声を読む投影ファイル 約 0.56GB)も先に取得する
   python scripts/setup.py --no-mv         # MV の音声処理の道具(Demucs + librosa、CPU 版 torch。約 1.3GB。既定で入れる)を入れない
@@ -45,15 +47,30 @@ from typing import Callable, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from studio import edition, h3cache, h3imgcache, lite_setup, storage  # noqa: E402
+from studio import edition, h3cache, h3config, h3imgcache, lite_setup, storage  # noqa: E402
 from studio.config import Settings, load_settings  # noqa: E402
 
 AIVIS_VERSION = "1.2.0"
 AIVIS_BASE = f"https://github.com/Aivis-Project/AivisSpeech-Engine/releases/download/{AIVIS_VERSION}/"
 MIN_RAM_GIB = 30           # 32GB の PC は 31 GiB 台で見えることがあるので、少し下に線を引く
 MIN_VRAM_GIB = 5.8         # 6GB のカードは 5.9〜6.0 GiB で見える
-NEED_DISK_GIB = 175            # 4 つのエンジンのモデル(約 145GB。動画の参照モード用キャッシュ 32GB と画像の本体のキャッシュ 11GB を含む)と Python 環境(約 25GB)の合計
-NEED_DISK_NO_REF_GIB = 145     # --no-ref のとき
+# スタジオ全体の「ディスクに残る量」(setup の終わり)。2026-12-12 に実物で測った。取得の量(ダウンロード)はこれより多い(下)。
+#   H3: int8(参照モード用を含む)約 88GB = int8 の 2 つ 32+32 + VAE など 15(fp32 の VAE 9.8・音声 VAE 0.6・fp16 の VAE のキャッシュ 4.6)+ 投影の TE 9(Qwen3-VL-4B 8.3・ClipProj 0.2)。
+#       --no-ref は約 56GB。標準の構成(4bit)は約 35GB(4bit の 2 つ 25 + turbo LoRA 3 つ 4.1 + VAE など 約 5.5 = fp16 の映像 VAE 4.85 + 音声 VAE など 0.6。公式の fp32 の VAE 9.8 と
+#       その fp16 の写し 4.6 は作らない: エンジンが models/vae_fp16 を読む)。スタジオ全体は 4bit だけで約 104GB(旧 113)。
+#       最高画質も入れる(4bit + int8。fp16 の VAE も入れる)と H3 は約 122GB(--no-ref 約 90)、スタジオ全体は約 191GB(--no-ref 約 159)。
+#   H3-Image 約 31.5GB(TE 17・本体のキャッシュ 11(既定のステップ数 6 の 1 つ)・LoRA 1.3・HF キャッシュ 2.2)、ACE-Step(既定の 2B)約 15.3GB、AivisSpeech 約 1.2GB、
+#   Python 環境 約 21GB(h3 約 6・h3image 5.2・ace 8.7・管理役 0.1・MV の道具 1.2)。
+#   32B のテキストエンコーダ(約 17GB)は画像のエンジンの分 1 つだけ数える(この setup が動画のエンジンと共有させるので。unify_te)。途中の増えはシャード 1 つ分(+5GB 程度)。
+# 取得の量(ダウンロード。ディスクに残る量とは別。どれも取得しながら量子化・変換して元を消すので、残るのは上の合計):
+#   int8 約 290GB(H3 152 = 小物 10.4・本体 66.7・参照用 66.7・投影 TE 8.5 / 画像 123 = TE 57(使う 51 層分のシャード 12 本。14 本 66.7GB のうち)・本体 62・小物 2.2・LoRA 1.4 / ACE 15 / Aivis 0.3)、--no-ref 約 224GB、
+#   4bit 約 172GB(H3 33.9 = 小物 5.8(fp16 の映像 VAE 5.2 を含む)・4bit 24・LoRA 4.1)。旧 177(公式の fp32 の VAE を含む小物 10.4)。
+#   最高画質も入れる(4bit + int8)約 325GB(--no-ref 約 258。H3 約 185 = 4bit の 34 + 本体 66.7・参照用 66.7・投影 TE 8.5・fp32 の VAE 10.4)。
+NEED_DISK_GIB = 165            # int8(参照モード用を含む)のとき。旧 175
+NEED_DISK_NO_REF_GIB = 130     # --no-ref のとき。旧 145
+NEED_DISK_BEST_GIB = 195       # 4bit に最高画質(int8 の 2 つ・投影 TE・fp32 の VAE と写し = +約 87GB)も入れるとき(新規 + --h3-best / 問いに y)。約 191 の切り上げ
+NEED_DISK_BEST_NO_REF_GIB = 160   # 同じく --no-ref(参照用の int8 32GB を作らない)。約 159
+NEED_DISK_4BIT_GIB = 110       # 動画を標準の構成(4bit)だけにするとき。旧 120(公式の fp32 の VAE と写しを作っていた)、その前 115(旧は TE を数えていなかった。int8 の 2 つ 64GB と投影の TE 9GB を取らない)
 
 
 @dataclass(frozen=True)
@@ -67,11 +84,13 @@ class Comp:
 
 COMPS = {
     "h3": Comp("h3", "MiniMax-H3(動画・静止画)", "minimax-h3", "https://github.com/animede/Diffusers_minimax-h3.git",
-               "モデルの準備は約 60GB のダウンロードです。回線次第で数時間かかります(途中で止まっても再実行で続きから進みます)"),
+               "モデルの準備の取得(ダウンロード)は、標準の構成(4bit)だけなら約 34GB、最高画質も入れるなら約 185GB です(取得しながら量子化して元を消すので、"
+               "ディスクに残るのは 4bit だけで約 35GB、最高画質も入れると約 122GB(--no-ref は約 90GB)。28GiB 未満の PC は int8 だけで約 88GB)。回線次第で数時間かかります(途中で止まっても再実行で続きから進みます)"),
     "h3image": Comp("h3image", "MiniMax-H3-Image(画像)", "minimax-h3-image-server",
                     "https://github.com/animede/minimax-h3-image-server.git",
-                    "モデルの準備は約 25GB のダウンロードと量子化、続けて本体のキャッシュ(既定のステップ数 3、約 11GB)の作成です。"
-                    "キャッシュは bf16 の本体(約 62GB)をシャード 1 つずつ取得して作り、取得した分は消します。回線次第で 1〜2 時間かかり、GPU を使います"),
+                    "モデルの準備は、テキストエンコーダ(bf16 約 57GB を取得して量子化、残るのは約 17GB。動画のエンジンと 1 つにします)と、"
+                    "本体のキャッシュ(既定のステップ数、約 11GB)の作成です。"
+                    "どちらも bf16 をシャード 1 つずつ取得して作り、取得した分は消します(取得は合計 約 123GB、残るのは約 31.5GB)。回線次第で 1〜2 時間かかり、GPU を使います"),
     "ace": Comp("ace", "ACE-Step(音楽)", "ACE-Step-1.5-fast", "https://github.com/animede/ACE-Step-1.5-fast.git",
                 "モデルは 2B 系だけ(約 15GB)です"),
     "aivis": Comp("aivis", "AivisSpeech(音声合成)", "AivisSpeech-Engine", None),
@@ -178,8 +197,14 @@ def resource_warnings(ram_gib: Optional[float], vram_mib: Optional[int]) -> list
     return out
 
 
-def disk_warning(free_gib: float, models: bool, ref: bool = True) -> Optional[str]:
-    need = NEED_DISK_GIB if ref else NEED_DISK_NO_REF_GIB
+def disk_warning(free_gib: float, models: bool, ref: bool = True, h3_4bit_only: bool = False, h3_best: bool = False) -> Optional[str]:
+    """h3_4bit_only: 動画は 4bit だけ(110)。h3_best: 4bit に最高画質も足す(195 / --no-ref 160)。どちらでもない = int8 だけの従来の流れ(165 / 130)。"""
+    if h3_4bit_only:
+        need = NEED_DISK_4BIT_GIB
+    elif h3_best:
+        need = NEED_DISK_BEST_GIB if ref else NEED_DISK_BEST_NO_REF_GIB
+    else:
+        need = NEED_DISK_GIB if ref else NEED_DISK_NO_REF_GIB
     if models and free_gib < need:
         return f"ディスクの空きが {free_gib:.0f}GB です。モデルまで入れると約 {need}GB 要ります"
     return None
@@ -394,7 +419,7 @@ def format_command(argv: list, plat: str = None) -> str:
 
 
 def component_steps(name: str, models: bool = True, ace_xl: bool = False, have_venv: bool = False,
-                    plat: str = None, h3_ref: bool = True, h3image_steps: int = h3imgcache.DEFAULT_STEPS) -> list:
+                    plat: str = None, h3_ref: bool = True, h3image_steps: int = h3imgcache.DEFAULT_STEPS, h3_int8: bool = True) -> list:
     """環境とモデルの準備に呼ぶコマンド(エンジン自身のスクリプト)。相対パスはエンジンのフォルダ基準。"""
     win = is_win(plat)
     env = {"HF_HUB_DISABLE_SYMLINKS": "1"} if win else {}
@@ -406,8 +431,17 @@ def component_steps(name: str, models: bool = True, ace_xl: bool = False, have_v
             script = "scripts\\prepare_lowvram.py" if win else "scripts/prepare_lowvram.py"
             # --ref: 参照モード(Ref2VA / Ref2I、Vocal Lock)用の transformer_ref の量子化キャッシュ(+約 32GB)。
             # このスタジオは参照モードを使うので既定で付ける(--no-ref で外せる)
-            argv = [py, script] + (["--ref"] if h3_ref else [])
-            steps.append(Step("h3: モデルの準備(scripts/prepare_lowvram.py)", argv, env=env))
+            if h3_int8:
+                argv = [py, script] + (["--ref"] if h3_ref else [])
+                steps.append(Step("h3: モデルの準備(scripts/prepare_lowvram.py)", argv, env=env))
+            else:
+                # 標準の構成だけ(4bit の 2 つと映像 VAE の fp16 は別の手順 lite_setup.install_h3_4bit が足す)。prepare_lowvram.py は使わない
+                # (手順 1 が公式の fp32 の映像 VAE vae/*(約 10.4GB)を必ず取り、手順 3 がその fp16 の写し(約 4.6GiB)を作るため)。
+                # bf16 の本体(transformer の重み 66GB × 2)も、4B + 投影のテキストエンコーダ(w4a8 の級では使わない)も取らず、
+                # MiniMaxAI の小物(設定・音声 VAE・scheduler・tokenizer・processor・vae/config.json)だけ HF キャッシュへ取る
+                argv = [py, "-c", lite_setup.h3_4bit_small_code()]
+                steps.append(Step("h3: 小物の取得(MiniMaxAI の設定・音声 VAE など。公式の fp32 の映像 VAE は取りません。bf16 の本体も取りません)",
+                                  argv, env=env))
         return steps
     if name == "h3image":
         py = ".venv\\Scripts\\python.exe" if win else ".venv/bin/python"
@@ -452,9 +486,9 @@ def python312_env(plat: str = None, which: Callable = shutil.which, run: Callabl
 # ファイルから流すので、キャッシュが無いと動かない(参照モード用が無いと、MV は曲の分離と演出に数分かけた後に最初のシーンで断られる。
 # 2026-11-26、Windows の実機の報告)。そこで有無を確かめ、足りなければ作るか聞く。判定と場所は studio/h3cache.py(管理役と同じ)。
 
-H3_CACHE_LABEL = {"base": "本体(transformer_int8、約 60GB。T2VA・FL2VA・T2I)",
+H3_CACHE_LABEL = {"base": "本体(transformer_int8、約 32GB。T2VA・FL2VA・T2I)",
                   "ref": "参照モード用(transformer_ref_int8、約 32GB。MV・参照画像のショート動画・動画タブの参照モード)"}
-H3_CACHE_DISK_GB = {"base": 60, "ref": 37}      # 作るのに要るディスクの空き(参照モード用は書く 32GB + 取得中のシャード 1 つ分)
+H3_CACHE_DISK_GB = {"base": 37, "ref": 37}      # 作るのに要るディスクの空き(どちらも書く 32GB + 取得中のシャード 1 つ分 4.7GB。12-12 に実物で測った)
 
 
 def h3_venv_python(h3_dir: Path, plat: str = None) -> Optional[Path]:
@@ -530,12 +564,102 @@ def plan_existing_h3(h3_dir: Path, want_ref: bool = True, env: dict = None, plat
     return step
 
 
+# ---- 動画のエンジン(h3)の構成: 標準の構成(4bit)と最高画質(int8)(studio/h3config.py)----
+# VRAM 28GiB 以上のフル版では、新しく入れる人には 4bit の 2 つだけを入れる(標準の構成。約 25GB)。int8 の 2 つ(ディスク +約 64GB。元の bf16 133GB はシャードごとに取得・量子化して消す)は、
+# 最高画質を選んだときだけ。既に int8 を入れている人には、4bit の 2 つを足せる(int8 は消さない)。28GiB 未満・ライト版・--no-models は今までどおり
+# (int8、問いは出さない)。判定の部品は純粋に分けてあり、取得も変換もしない。
+
+H3_BEST_QUESTION = ("  最高画質の構成(int8 の重み 2 つ。いままでの構成)も入れますか?(標準の構成の 4bit だけなら約 25GB です。"
+                    "最高画質はディスクが +約 87GB(int8 の 2 つ 64GB・投影のテキストエンコーダ 9GB・fp32 の VAE とその写し 14GB。元の bf16 133GB はシャード 1 つずつ取得して量子化し、消しながら作る)で、数時間かかります。あとから setup --h3-best でも入れられます)")
+H3_ADD_4BIT_QUESTION = ("  標準の構成の重み(4bit の 2 つ 約 25GB・fp16 の映像 VAE 約 5GB・turbo LoRA 約 1.4GB。取得もディスクも +約 31GB)を足しますか?"
+                        "(int8 は消しません。足すと、設定の既定が標準の構成"
+                        "(速く、32GB のカードでも動く)になります。最高画質は設定で戻せます)")
+
+
+def h3_presence(h3_dir: Path, env: dict = None) -> dict:
+    """エンジン(h3)の置き場所にある重み: {"int8": int8 のキャッシュが 1 つでもある(作りかけの手前まで進んだ人も「最高画質を使う人」とみなす),
+    "w4a8": 標準の構成の 4bit が 2 つとも揃っている}。置き場所は h3cache.cache_status と同じ(env の指定も見る)。"""
+    st = h3cache.cache_status(h3_dir, env)
+    return {"int8": bool(st["base"] or st["ref"] or h3_int8_in_progress(h3_dir, env)), "w4a8": h3cache.w4a8_ready(h3_dir, env)}
+
+
+def h3_int8_in_progress(h3_dir: Path, env: dict = None) -> bool:
+    """作りかけの int8(prepare_lowvram.py が <名前>.tmp に作っている途中で止まったもの。ライト版の級では見ない)があるか。"""
+    if h3cache.lite_profile(env):
+        return False
+    try:
+        root = h3cache.prequant_dir(h3_dir, env)
+        return any((root / (name + ".tmp")).exists() for name in (h3cache.BASE_CACHE, h3cache.REF_CACHE))
+    except OSError:
+        return False
+
+
+def h3_tier_eligible(models: bool, lite: bool, vram_mib: Optional[int], cfg: Settings = None) -> bool:
+    """構成の問いを出す PC か: モデルまで入れる、ライト版でない、総 VRAM 28GiB 以上(分からなければ出さない = 今までどおり)。"""
+    return bool(models and not lite and vram_mib and vram_mib >= h3config.STANDARD_MIN_MIB and not (cfg is not None and edition.is_lite(cfg)))
+
+
+def h3_tier_skip_reason(args, models: bool, lite: bool, vram_mib: Optional[int], selected: list) -> Optional[str]:
+    """--h3-4bit / --h3-best が付いているのに効かないとき、その理由(付いていない・効くなら None)。効かないと今までの int8 の流れになる。"""
+    flags = " / ".join(f for f, on in (("--h3-4bit", getattr(args, "h3_4bit", False)), ("--h3-best", getattr(args, "h3_best", False))) if on)
+    if not flags:
+        return None
+    if "h3" not in selected:
+        why = "--only に h3 がありません"
+    elif lite:
+        why = "ライト版です"
+    elif not models:
+        why = "--no-models です(モデルは入れません)"
+    elif not vram_mib:
+        why = "GPU の VRAM が分かりません(nvidia-smi が読めません)"
+    elif vram_mib < h3config.STANDARD_MIN_MIB:
+        why = f"総 VRAM が {h3config.STANDARD_MIN_MIB // 1024}GiB 未満です"
+    else:
+        return None
+    return f"{flags} は使いません: {why}。動画(h3)は今までの手順(int8)で入れます"
+
+
+def h3_4bit_step_env(cfg: Settings, plat: str = None) -> dict:
+    """install_h3_4bit に渡す環境: 倉庫の指定に、Windows では HF_HUB_DISABLE_SYMLINKS(ほかの取得の手順と同じ)。"""
+    return {**({"HF_HUB_DISABLE_SYMLINKS": "1"} if is_win(plat) else {}), **storage_step_env("h3", cfg)}
+
+
+def decide_h3_tier(have: dict, prior: Optional[dict] = None, best: bool = False, four_bit: bool = False,
+                   ask: Callable = None) -> dict:
+    """動画のエンジン(h3)に何を入れるか。返す {"int8": int8 の準備を流す(今までの手順)か, "w4a8": 4bit の 2 つを入れるか,
+    "write_best": 最高画質を選んだので studio.local.toml の [h3] config = "best" を書くか}。
+    have はいまの置き場所の h3_presence、prior は置き場所を変える入れ直しのとき、前の置き場所の h3_presence(同じものを入れ直す)。
+    best / four_bit は --h3-best / --h3-4bit。問いは ask(質問, default)で 1 つだけ:
+      - 何も入っていない(新しく入れる): 最高画質も入れるか(既定は入れない)。入れない = 4bit だけ。
+      - int8 が入っている: 4bit を足すか(既定は足さない。足すと設定の既定が標準の構成になるので、黙って切り替えない)。
+      - 4bit だけが入っている: 問わない(最高画質は --h3-best で足せる)。"""
+    ask = ask or ask_yes
+    ref = prior or have
+    out = {"int8": bool(best or ref["int8"]), "w4a8": True, "write_best": False}
+    if out["int8"]:
+        out["w4a8"] = bool(best or four_bit or ref["w4a8"] or ask(H3_ADD_4BIT_QUESTION, default=False))
+        out["write_best"] = bool(best and out["w4a8"])        # 4bit が入るので、既定が標準の構成に変わらないよう、選んだ最高画質を書く
+    elif not (four_bit or ref["w4a8"]) and ask(H3_BEST_QUESTION, default=False):
+        out["int8"], out["write_best"] = True, True
+    return out
+
+
+def h3_tier_message(tier: dict, have: dict) -> str:
+    """決めたことを 1 行で。"""
+    parts = []
+    if tier["w4a8"]:
+        parts.append("標準の構成の 4bit" + ("(入っています)" if have["w4a8"] else ""))
+    if tier["int8"]:
+        parts.append("最高画質の int8" + ("(入っています)" if have["int8"] else ""))
+    return "動画(h3)に入れるもの: " + " + ".join(parts)
+
+
 # ---- 画像のエンジン(h3image)のテキストエンコーダ: 動画のエンジン(h3)が作った量子化済みを使う ----
 # 両エンジンのテキストエンコーダは同じもの(MiniMax-H3 の Qwen3-VL-32B を 51 層にして nf4 にしたもの。開発の PC では 1 つを共有して動いている)。
 # h3 は 32gb / 48gb 級(およそ VRAM 20〜48GB のカード、またはスタジオの共有モード)で動いたときに保存する(studio/h3cache.py shared_te)。
-# あれば h3image はそれを指し(H3IMG_TE_DIR)、prepare_models.py の 66.7GB の取得と量子化を省く。8〜16GB の PC の h3 は小さい代わりの
+# あれば h3image はそれを指し(H3IMG_TE_DIR)、prepare_models.py の約 57GB の取得と量子化を省く。8〜16GB の PC の h3 は小さい代わりの
 # エンコーダを使うので、これは無い。書いた H3IMG_TE_DIR は、h3image の準備を流すたびに渡す(cfg.component_env。2 回目の setup で
-# 渡し忘れ、省くはずの 67GB の取得が始まっていた。2026-11-26 のレビュー)。
+# 渡し忘れ、省くはずの約 57GB の取得が始まっていた。2026-11-26 のレビュー)。
 
 def share_h3_te(cfg: Settings, h3_dir: Optional[Path], img_dir: Path, local_toml: Path) -> dict:
     """h3image にテキストエンコーダが無く、h3 が作った量子化済みのものがあれば、それを使う(studio.local.toml の
@@ -558,11 +682,103 @@ def share_h3_te(cfg: Settings, h3_dir: Optional[Path], img_dir: Path, local_toml
     shared = shared.resolve()
     if not write_local_env(local_toml, "h3image", "H3IMG_TE_DIR", str(shared)):
         say(f"  動画のエンジンのテキストエンコーダ({shared})を使えますが、studio.local.toml の [components.h3image] に env = {{...}} が"
-            " あるので書けませんでした。そこに H3IMG_TE_DIR を足すと、約 67GB の取得を省けます")
+            " あるので書けませんでした。そこに H3IMG_TE_DIR を足すと、約 57GB の取得を省けます")
         return {}
     say(f"  テキストエンコーダは、動画のエンジンが作った量子化済みのものを使います: {shared}"
-        "(約 67GB の取得と量子化を省きます。studio.local.toml の [components.h3image.env] に H3IMG_TE_DIR を書きました)")
+        "(約 57GB の取得と量子化を省きます。studio.local.toml の [components.h3image.env] に H3IMG_TE_DIR を書きました)")
     return {"H3IMG_TE_DIR": str(shared)}
+
+
+# ---- テキストエンコーダを 1 つにする(動画のエンジンと画像のエンジンの両方がある PC) ----
+# 動画のエンジン(h3)は、総 VRAM 20GB 以上で最初の起動のときに te_bnb-4bit_prune1 が無いと、元の bf16(66.7GB)を丸ごと取得して量子化し、
+# 自分の分(約 17GB)を作る。画像のエンジンの準備(prepare_models.py)も同じものを 1 つずつ取得して量子化して作る。何もしないと、
+# 新しく入れた PC では最初の起動のあとに約 84GB 増える(17GB の重複 + HF キャッシュに残る 66.7GB)。そこで、置き場所が同じなら 1 つにする:
+#   1. どちらにも無い → 画像のエンジンの準備に、動画のエンジンの te_prequant_dir/te_bnb-4bit_prune1 へ作らせる(H3IMG_TE_DIR)
+#   2. 画像のエンジンにだけある(既定の models/te) → 動画のエンジンの場所へ移して H3IMG_TE_DIR を書く(同じファイルシステムのときだけ)
+#   3. 動画のエンジンにだけある → share_h3_te(画像のエンジンが使う)
+#   4. 両方に別々にある → 何も消さず、案内だけ
+# 倉庫(--storage)に置くときは今までどおり(share_h3_te だけ。倉庫の農場・作業場の読み替えとの整合は、確かめるまで広げない)。
+# 総 VRAM が PROJ_TE_MAX_MIB 未満(32B を使わない)・片方のエンジンが無い・置き場所が違うときも今までどおり。
+# te_quant.build は置き場所の親フォルダも作る(tmp.mkdir(parents=True))ので、動画のエンジンの models/prequant が先に無くてもよい。
+
+def unify_te(cfg: Settings, h3_dir: Optional[Path], img_dir: Path, local_toml: Path, total_mib: Optional[int] = None) -> dict:
+    """share_h3_te の拡張。prepare_models.py に渡す環境変数を返す(使わないなら {})。total_mib が None なら GPU が分からない扱い(条件に入れる)。"""
+    if h3_dir is None or not Path(h3_dir).is_dir() or "h3" not in cfg.component_names() or "h3image" not in cfg.component_names():
+        return share_h3_te(cfg, h3_dir, img_dir, local_toml)
+    if storage.is_external("h3", cfg) or storage.is_external("h3image", cfg):
+        return share_h3_te(cfg, h3_dir, img_dir, local_toml)
+    if total_mib is not None and total_mib < h3cache.PROJ_TE_MAX_MIB:
+        return share_h3_te(cfg, h3_dir, img_dir, local_toml)
+    img_env = h3imgcache.engine_env(cfg)
+    h3_env = h3cache.engine_env(cfg)
+    configured = str(cfg.component_env("h3image").get("H3IMG_TE_DIR") or "").strip()
+    target = (h3cache.te_prequant_dir(h3_dir, h3_env) / h3cache.SHARED_TE_NAME).resolve()
+    shared = h3cache.shared_te(h3_dir, h3_env)
+    own_ready = h3imgcache.te_ready(img_dir, img_env)
+    own = h3imgcache.te_dir(img_dir, img_env)
+
+    if shared is None and not own_ready:                                    # 1. どちらにも無い
+        if configured:
+            if (Path(img_dir) / configured).resolve() == target:
+                return {}                                                   # 前の setup で書いた分(作りかけの再実行)。設定の env が準備に渡る
+            return share_h3_te(cfg, h3_dir, img_dir, local_toml)            # 自分で決めた場所: 尊重する(案内は share_h3_te)
+        if not write_local_env(local_toml, "h3image", "H3IMG_TE_DIR", str(target)):
+            say("  テキストエンコーダを動画のエンジンと 1 つにしたいのですが、studio.local.toml の [components.h3image] に env = {...} が"
+                f" あるので書けませんでした。そこに H3IMG_TE_DIR = {target} を足すと、最初の起動で約 67GB の取得と約 17GB の重複を省けます")
+            return {}
+        say(f"  テキストエンコーダ(約 17GB)は、動画のエンジンと画像のエンジンで 1 つにします。画像のエンジンの準備が {target} に作り、"
+            "動画のエンジンは最初の起動でそれを使います(66.7GB の取得を省きます。studio.local.toml の [components.h3image.env] に H3IMG_TE_DIR を書きました)")
+        return {"H3IMG_TE_DIR": str(target)}
+
+    if shared is None:                                                      # 2. 画像のエンジンにだけある
+        return {} if configured else _move_own_te(own, target, local_toml)  # 自分で場所を決めているときはそのまま
+
+    if not own_ready:                                                       # 3. 動画のエンジンにだけある
+        return share_h3_te(cfg, h3_dir, img_dir, local_toml)
+
+    if own.resolve() != shared.resolve():                                   # 4. 両方に別々にある
+        say(f"  テキストエンコーダ(約 17GB)が動画のエンジンと画像のエンジンに 1 つずつあります({shared} と {own})。"
+            "どちらか 1 つで足りるので、容量を空けたいときは画像のエンジンの方を消し、studio.local.toml の [components.h3image.env] に "
+            "H3IMG_TE_DIR = 動画のエンジンの場所 を書いてください(setup は何も消しません)")
+    return {}
+
+
+def _move_own_te(own: Path, target: Path, local_toml: Path) -> dict:
+    """画像のエンジンの models/te を動画のエンジンの te_bnb-4bit_prune1 へ移して H3IMG_TE_DIR を書く。移せなければ案内だけ({})。"""
+    if own.is_symlink() or target.exists() or target.is_symlink():
+        say(f"  画像のエンジンのテキストエンコーダ({own})は、リンクか、移し先({target})が埋まっているので、移しません")
+        return {}
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if os.stat(own).st_dev != os.stat(target.parent).st_dev:
+            say(f"  画像のエンジンのテキストエンコーダ({own})は、動画のエンジンの置き場所({target.parent})と別のドライブ(ファイルシステム)なので、"
+                "移しません(約 17GB のコピーはしません)。動画のエンジンは最初の起動で自分の分を作ります(約 67GB の取得)。"
+                "1 つにするなら、同じドライブへ手で移して、studio.local.toml の [components.h3image.env] に H3IMG_TE_DIR を書いてください")
+            return {}
+    except OSError as e:
+        say(f"  テキストエンコーダを 1 つにするための確認に失敗したので、そのままにします({e})")
+        return {}
+    say(f"  画像のエンジンのテキストエンコーダ(約 17GB)を動画のエンジンの場所へ移して、1 つにします: {own} → {target}")
+    try:
+        os.replace(own, target)
+    except OSError as e:
+        say(f"  移せませんでした(使用中などです。エンジンとスタジオを止めてから、setup をもう一度実行してください)。そのままにします: {e}")
+        return {}
+    ok = False
+    try:
+        ok = write_local_env(local_toml, "h3image", "H3IMG_TE_DIR", str(target))
+    finally:
+        if not ok:
+            try:
+                os.replace(target, own)
+            except OSError:
+                say(f"  元に戻せませんでした。テキストエンコーダは {target} にあります。studio.local.toml の [components.h3image.env] に "
+                    "H3IMG_TE_DIR を書いてください")
+    if not ok:
+        say("  studio.local.toml の [components.h3image] に env = {...} があって書けないので、移すのをやめました")
+        return {}
+    say("  移しました。studio.local.toml の [components.h3image.env] に H3IMG_TE_DIR を書きました(動画のエンジンは最初の起動でこれを使い、約 67GB を取りません)")
+    return {"H3IMG_TE_DIR": str(target)}
 
 
 # ---- 動画のエンジンの準備で残った bf16 の原本 ----
@@ -570,15 +786,20 @@ def share_h3_te(cfg: Settings, h3_dir: Optional[Path], img_dir: Path, local_toml
 def sweep_h3_leftovers(h3_dir: Path, cfg: Settings, plat: str = None, total_mib: Optional[int] = None) -> float:
     """HF キャッシュ(models--MiniMaxAI--MiniMax-H3)の片づけ(studio/h3cache.py): 使っていない版のフォルダと、キャッシュが完成しているのに
     残っている bf16 の原本(Windows でシャードごとの削除に失敗した分。1 本 約 4.6GB)を消す。消した GB を返す。
-    text_encoder の原本は、画像のエンジンの量子化済みがあり、動画のエンジンが原本を読まない構成のときだけ。bf16 を直接読む構成では何もしない。"""
+    text_encoder の原本は、画像のエンジンが原本を要らず(量子化済みがある、または画像のエンジンを入れていない)、動画のエンジンも
+    原本を読まない構成のときだけ。bf16 を直接読む構成(96gb 級)では何もしない。"""
     if total_mib is None:
         info = gpu_info()
         total_mib = info[1] if info else None
     env = h3cache.engine_env(cfg)
-    te_ready = False
+    # 画像のエンジンが text_encoder の原本を要らないか: 入れていない(無効か、フォルダが無い)か、量子化済みがある。
+    # 画像のエンジンを入れないと、動画のエンジンは最初の起動で原本 66.7GB を丸ごと取って量子化するので、それを残さない(2026-12-12)。
+    # 外付けの倉庫に置いた画像のエンジンは、つながっていないだけかもしれないので、量子化済みが見えるときだけ
+    te_ready = True
     if "h3image" in cfg.component_names():
         img_dir = cfg.component_dir("h3image")
-        te_ready = img_dir.is_dir() and h3imgcache.te_ready(img_dir, h3imgcache.engine_env(cfg))
+        if img_dir.is_dir() or storage.is_external("h3image", cfg):
+            te_ready = img_dir.is_dir() and h3imgcache.te_ready(img_dir, h3imgcache.engine_env(cfg))
     stale = h3cache.stale_snapshots(env)
     found = h3cache.leftover_shards(h3_dir, env, plat, total_mib, te_ready)
     if not stale and not found:
@@ -587,7 +808,7 @@ def sweep_h3_leftovers(h3_dir: Path, cfg: Settings, plat: str = None, total_mib:
         say(f"  使っていない版のフォルダが {len(stale)} つあります(配布元の更新の前に取得したもの)。消します: {stale[0].parent}")
     if found:
         n = sum(len(v) for v in found.values())
-        say(f"  準備で残っていた bf16 の原本が {n} 本あります(量子化したキャッシュは完成しているので不要です)。消します: {h3cache.hf_hub_cache(env)}")
+        say(f"  使わなくなった bf16 の原本が {n} 本あります(量子化済みがあるので、動画のエンジンにも画像のエンジンにも要りません)。消します: {h3cache.hf_hub_cache(env)}")
     freed, failed = h3cache.sweep_leftovers(h3_dir, env, plat, total_mib, te_ready)
     if freed:
         say(f"  {freed:.1f}GB を空けました")
@@ -625,7 +846,7 @@ def plan_existing_h3image(img_dir: Path, steps: int = None, env: dict = None, pl
         return None
     if not te_ok:
         # 「既存を使う」と答えたが、モデルの準備がされていないエンジン(2026-11-26、Windows の実機。生成で text_encoder キャッシュが無いと失敗)
-        say(f"  MiniMax-H3-Image のテキストエンコーダ(約 17GB。作るときに 66.7GB を取得)がありません(場所: {h3imgcache.te_dir(img_dir, env)})。"
+        say(f"  MiniMax-H3-Image のテキストエンコーダ(約 17GB。作るときに約 57GB を取得)がありません(場所: {h3imgcache.te_dir(img_dir, env)})。"
             "このままでは画像を生成できません")
     if not st["ready"]:
         say(f"  MiniMax-H3-Image の本体のキャッシュ(ステップ数 {st['steps']}、約 11GB)がありません(場所: {st['dir']})。"
@@ -635,7 +856,7 @@ def plan_existing_h3image(img_dir: Path, steps: int = None, env: dict = None, pl
         say("  エンジンの venv がありません。環境を作ってから、次で作れます:")
         say("    " + command)
         return None
-    say("  いま作ると、ここで 1 時間ほど(テキストエンコーダも作るなら、さらに 67GB の取得)かかります"
+    say("  いま作ると、ここで 1 時間ほど(テキストエンコーダも作るなら、さらに約 57GB の取得)かかります"
         "(GPU を使います。取得した bf16 のシャードは 1 つずつ消すので、ディスクの空きは約 40GB で足ります)")
     if not ask_yes("  いま作りますか?"):
         say("  作らずに進みます。後で作るなら(スタジオを止めてから):")
@@ -1085,6 +1306,8 @@ def component_status(name: str, d: Path, plat: str = None, env: dict = None, cfg
     ext = storage.external_root(cfg) if cfg is not None and storage.is_external(name, cfg) else None
     if name == "h3":
         models = (ext / storage.H3_PREQUANT / storage.H3_BASE).exists() if ext else exists("models", "prequant", "transformer_int8")
+        if not models:          # 標準の構成の 4bit(最高画質の int8 を入れない人)も「モデルあり」
+            models = h3cache.w4a8_ready(d, h3cache.engine_env(cfg) if cfg is not None else None)
         return exists("venv", sub) or exists(".venv", sub), models
     if name == "h3image":
         return exists(".venv", sub) or exists("venv", sub), h3imgcache.te_ready(d, env or {})
@@ -1281,7 +1504,8 @@ def gpu_info() -> Optional[tuple]:
     return parse_gpu_query(out.stdout) if out.returncode == 0 else None
 
 
-def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool = True, external: bool = False) -> bool:
+def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool = True, external: bool = False,
+                        h3_4bit_only: bool = False, h3_best: bool = False) -> bool:
     """事前確認を表示する。続行できなければ False。"""
     say("== 事前確認 ==")
     ok = True
@@ -1303,7 +1527,7 @@ def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool
     free = shutil.disk_usage(free_path).free / 2**30
     say(f"  ディスクの空き({free_path}): {free:.0f}GB")
     # 重みを倉庫(外付け)に入れるときは、内蔵の空きをモデルの大きさと比べない(倉庫の空きは check_storage が見る)
-    for w in resource_warnings(ram, gpu[1] if gpu else None) + [x for x in [disk_warning(free, models and not external, ref)] if x]:
+    for w in resource_warnings(ram, gpu[1] if gpu else None) + [x for x in [disk_warning(free, models and not external, ref, h3_4bit_only, h3_best)] if x]:
         say(f"  ※ {w}")
     return ok
 
@@ -1873,7 +2097,14 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--components-dir", default="", help="エンジンを取り込むフォルダ(既定は studio.toml の components_dir)")
     p.add_argument("--clone-anyway", action="store_true", help="~/<エンジン名> があっても components/ に取り込み直す")
     p.add_argument("--ace-xl", action="store_true", help="音楽に XL モデルも入れる(約 45GB。既定は 2B のみで約 15GB)")
-    p.add_argument("--no-ref", action="store_true", help="h3 の参照モード用キャッシュ(transformer_ref、+約 32GB)を作らない")
+    p.add_argument("--no-ref", action="store_true", help="h3 の参照モード用キャッシュ(最高画質の int8 の transformer_ref、+約 32GB)を作らない"
+                                                        "(標準の構成の 4bit の 2 つには効かない)")
+    p.add_argument("--h3-4bit", action="store_true", dest="h3_4bit",
+                   help="動画(h3)の標準の構成の 4bit の重み 2 つ(Kijai の W4A8、約 25GB)を入れる。int8 で入れてあるエンジンには足す(int8 は消さない。"
+                        "足すと設定の既定が標準の構成になる)。VRAM 28GiB 以上のフル版が対象(オプション無しでも、足すかを 1 問聞く)。--no-ref でも 2 つ入れる")
+    p.add_argument("--h3-best", action="store_true", dest="h3_best",
+                   help="動画(h3)の最高画質の構成(int8 の重み 2 つ・投影のテキストエンコーダ・fp32 の VAE で、ディスク +約 87GB。元は取得しながら量子化して消す)も入れる(聞かずに)。4bit の 2 つも入り、"
+                        "studio.local.toml の [h3] config に best を書く。オプション無しの新規の入れ方は、4bit だけ(最高画質も入れるかを 1 問聞く。既定は入れない)")
     p.add_argument("--llm", action="store_true", help="同梱 LLM(llama-server と GGUF、約 5GB。画像・音声を読む投影ファイル 約 0.56GB を含む)も先に取得する")
     p.add_argument("--no-mv", action="store_true", help="MV の音声処理の道具(Demucs + librosa + CPU 版 torch、約 1.3GB。既定で入れる)を入れない")
     p.add_argument("--mv", action="store_true", help="以前の名残(道具は既定で入れるので、何も変わらない)")
@@ -2021,6 +2252,11 @@ def _main(argv: list = None) -> int:
     say(f"対象: {', '.join(selected + ([MV_NAME] if want_mv else []) + (['llm'] if want_llm else []) + [TOOL_LABELS[m] for m in ups])}"
         + ("   [環境だけ。モデルは取得しません]" if not models else ""))
 
+    # 動画のエンジン(h3)の置き場所を変える入れ直しは、前の置き場所に入っていたものと同じものを入れる(置き場所を変える前に確かめる)
+    h3_prior = None
+    if args.storage.strip() and "h3" in selected and models:
+        h3_prior = h3_presence(cfg.component_dir("h3"), h3cache.engine_env(cfg))
+
     # 重みの置き場所(--storage)。外付けは、確かめてから [storage] を書き、この実行で入れるものの準備を倉庫に向ける。local は終わってから書く
     local_toml = Path(cfg.root) / "studio.local.toml"
     storage_arg = args.storage.strip()
@@ -2045,10 +2281,31 @@ def _main(argv: list = None) -> int:
         return 130
     moved = set(ext_targets) | set(local_targets)       # 置き場所を変えたもの(既存のエンジンでも、新しい場所にキャッシュを作る)
 
+    # 動画のエンジン(h3)に入れるもの(VRAM 28GiB 以上のフル版だけ。標準の構成の 4bit / 最高画質の int8。問いは最大 1 つ)。ほかは今までどおり(None)
+    gpu = gpu_info()
+    vram_mib = gpu[1] if gpu else None
+    h3_tiers = {}
+
+    def h3_tier_for(src: Source) -> Optional[dict]:
+        if not (src.action in ("existing", "present", "clone") and h3_tier_eligible(models, lite, vram_mib, cfg)):
+            return None
+        key = str(src.path)
+        if key not in h3_tiers:
+            have = h3_presence(src.path, h3cache.engine_env(cfg))
+            tier = decide_h3_tier(have, h3_prior if "h3" in moved else None, args.h3_best, args.h3_4bit)
+            say(h3_tier_message(tier, have))
+            h3_tiers[key] = tier
+        return h3_tiers[key]
+
+    skip_reason = h3_tier_skip_reason(args, models, lite, vram_mib, selected)
+    if skip_reason:
+        say(skip_reason)
+    h3_early = h3_tier_for(decide_source("h3", cfg, Path.home(), args.clone_anyway)) if "h3" in selected else None
     try:
         external = any(storage.is_external(n, cfg) for n in selected)
         if selected and not check_prerequisites(selected, models, Path(cfg.root) / cfg.components_dir, ref=not args.no_ref,
-                                                external=external):
+                                                external=external, h3_4bit_only=bool(h3_early and not h3_early["int8"]),
+                                                h3_best=bool(h3_early and h3_early["int8"] and h3_early["w4a8"])):
             say("\n足りないものを入れてから、setup をもう一度実行してください。")
             return 1
     except KeyboardInterrupt:
@@ -2071,14 +2328,19 @@ def _main(argv: list = None) -> int:
                     src = Source("existing", src.path, f"既存を使います: {src.path}(studio.local.toml に書きました)", False)
             sources[name] = src
             say(f"[{name}] {src.message}")
+            tier = h3_tier_for(src) if name == "h3" else None
             if name == "h3" and src.action == "existing" and models:
-                h3_build = plan_existing_h3(src.path, want_ref=not args.no_ref, env=h3cache.engine_env(cfg), moved="h3" in moved)
-                if h3_build is not None:
-                    h3_build.env = {**storage_step_env("h3", cfg), **h3_build.env}
+                if tier is not None and not tier["int8"]:
+                    say("  最高画質の int8 のキャッシュは作りません(標準の構成の 4bit だけ。足すなら setup --h3-best)")
+                else:
+                    h3_build = plan_existing_h3(src.path, want_ref=not args.no_ref, env=h3cache.engine_env(cfg), moved="h3" in moved)
+                    if h3_build is not None:
+                        h3_build.env = {**storage_step_env("h3", cfg), **h3_build.env}
             if name == "h3image" and models and src.action in ("existing", "present", "clone"):
                 h3_src = sources.get("h3")
                 h3_dir = h3_src.path if h3_src is not None and h3_src.action in ("existing", "present") else cfg.component_dir("h3")
-                img_env = share_h3_te(cfg, h3_dir, src.path, Path(cfg.root) / "studio.local.toml")
+                gpu = gpu_info()
+                img_env = unify_te(cfg, h3_dir, src.path, Path(cfg.root) / "studio.local.toml", gpu[1] if gpu else None)
             if name == "h3image" and src.action == "existing" and models:
                 img_build = plan_existing_h3image(src.path, env=h3imgcache.engine_env(cfg),
                                                   extra_env={**storage.explicit_env("h3image", cfg), **img_env})
@@ -2112,8 +2374,10 @@ def _main(argv: list = None) -> int:
             # h3image の準備には、設定の [components.h3image.env](H3IMG_TE_DIR / H3IMG_STEPS など)も渡す(エンジンの起動と同じ環境で作る)
             extra_env = python312_env() if name == "h3" else {**storage.explicit_env("h3image", cfg), **img_env} if name == "h3image" else {}
             have_venv = (d / ".venv" / ("Scripts/python.exe" if is_win() else "bin/python")).exists()
+            tier = h3_tier_for(sources[name]) if name == "h3" else None
             for step in component_steps(name, models=models, ace_xl=args.ace_xl, h3_ref=not args.no_ref, have_venv=have_venv,
-                                        h3image_steps=h3imgcache.default_steps(h3imgcache.engine_env(cfg))):
+                                        h3image_steps=h3imgcache.default_steps(h3imgcache.engine_env(cfg)),
+                                        h3_int8=tier["int8"] if tier is not None else True):
                 step.env = {**storage_step_env(name, cfg), **step.env}       # 倉庫に置くエンジンは、取得もキャッシュ作りも倉庫に
                 step.env.update(extra_env)
                 if not run_step(step, d):
@@ -2122,6 +2386,24 @@ def _main(argv: list = None) -> int:
             say(f"\n[h3] {COMPS['h3'].label}(既存のエンジン: {sources['h3'].path})")
             say("  ※ 量子化キャッシュを作ります。数時間かかります(止めても、できあがったキャッシュは次に飛ばします。作りかけの分は最初から作り直します)")
             if not run_step(h3_build, sources["h3"].path):
+                return 1
+        h3_tier = h3_tier_for(sources["h3"]) if "h3" in sources else None
+        if h3_tier is not None and h3_tier["w4a8"]:
+            h3_dir = sources["h3"].path
+            h3_py = h3_venv_python(h3_dir)
+            if h3_py is None:
+                say("\n[h3] 標準の構成の 4bit を入れるには、先にエンジンの install が要ります(venv がありません)。終わってから setup をもう一度実行してください:")
+                say(f"    cd {h3_dir}")
+                say("    " + format_command(component_steps("h3", models=False)[0].argv))
+                return 1
+            # 最高画質を選んだ記録は 4bit の前に(4bit が失敗して再実行すると「4bit を足しますか」の経路になり、最初の選択が失われる)
+            if h3_tier["write_best"] and h3config.saved(cfg)["config"] is None:
+                if write_local_value(local_toml, "[h3]", "config", toml_string("best")):
+                    say("  最高画質を選んだので、[h3] config = \"best\" を studio.local.toml に書きました(設定の「構成」で標準の構成にも切り替えられます)")
+            if not lite_setup.install_h3_4bit(cfg, _lite_tools(), h3_dir, h3cache.prequant_dir(h3_dir, h3cache.engine_env(cfg)),
+                                              h3_4bit_step_env(cfg), str(h3_py), want_vae=True):
+                # fp16 の映像 VAE は 4bit を入れるときは常に(標準の構成はそれを読む。最高画質も入れる人・int8 に足す人も。--h3-best の非対話で
+                # int8 の準備が走らなかったとき、fp32 の VAE が無いまま標準の構成が起動して 10GB を取りに行くのも防ぐ。12-12 の監査)
                 return 1
         if "h3" in sources and models and sources["h3"].action in ("existing", "present", "clone"):
             sweep_h3_leftovers(sources["h3"].path, cfg)

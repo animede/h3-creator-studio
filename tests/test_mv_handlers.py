@@ -245,6 +245,9 @@ class FfmpegSpy:
 
 class HandlerBase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        smi = mock.patch("studio.gpu.smi_mib", return_value=None)      # GPU のある PC でも、総 VRAM は管理役の値だけから決める(h3config.total_mib は無ければ測る)
+        smi.start()
+        self.addCleanup(smi.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

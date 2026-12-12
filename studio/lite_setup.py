@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """ライト版の setup(docs/LITE.md)。scripts/setup.py から呼ばれる。
 
-- 判定: VRAM 16GB 未満・CPU メモリ 30GB 未満・ディスクの空き 145GB 未満のどれかならライト版をすすめる(`recommend`)。
+- 判定: VRAM 16GB 未満・CPU メモリ 30GB 未満・ディスクの空き(28GiB 以上の GPU は 110GB、未満・不明は 165GB)未満のどれかならライト版をすすめる(`recommend`)。
 - 入れるもの: sdcpp(stable-diffusion.cpp + FLUX 3 Klein の GGUF)、acecpp(acestep.cpp + ACE-Step 1.5 の GGUF)、
   h3(エンジンと venv、小物、Kijai の W4A8 → キャッシュ、unsloth の fp16 VAE → diffusers 形式)。
   読み上げ・同梱 LLM・MV の道具は今までの手順(setup.py)で入れる。
@@ -25,7 +25,12 @@ from .config import Settings
 
 LITE_VRAM_BELOW_GIB = 16.0
 LITE_RAM_BELOW_GIB = 30.0
-LITE_DISK_BELOW_GIB = 145.0
+# ディスクの空きがこれ未満ならライト版を勧める。フル版の setup が求める空き(scripts/setup.py の NEED_DISK_*)に合わせる:
+# 総 VRAM 28GiB 以上は動画を 4bit だけにする既定なので 4bit だけの NEED_DISK_4BIT_GIB(110。旧 145 は --no-ref の値)。
+# 28GiB 未満(と GPU 不明)は int8 の流れで 165(NEED_DISK_GIB)要るので、110 では足りないのにフル版を勧めてしまう。
+LITE_DISK_BELOW_GIB = 110.0
+LITE_DISK_BELOW_INT8_GIB = 165.0
+LITE_4BIT_VRAM_GIB = 28.0
 NEED_DISK_GIB, NEED_DISK_NO_REF_GIB = 61, 48        # ライト版に要るディスク(入れ終わった後の大きさ。変換の一時領域は山を越えない)
 
 HF = "https://huggingface.co"
@@ -72,6 +77,23 @@ H3_SMALL = {
     "NicoLab28/ClipProj-MiniMax-H3": ["mmh3-4b-ClipProj.safetensors"],
     "lightx2v/Minimax-h3-Turbo": ["minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors", "minimax_h3_ref2v_turbo_4step_v1.0_768p_bf16.safetensors"],
 }
+# 標準の構成の 4bit だけの新規の流れが先に取る MiniMaxAI の小物(prepare_lowvram.py の SMALL_PATTERNS から、fp32 の映像 VAE の
+# vae/* を除き vae/config.json だけにしたもの = ライト版の H3_SMALL と同じ)。映像 VAE は fp16 版(models/vae_fp16)を使うので、
+# 公式の fp32(約 10.4GB)と、その fp16 の写し(models/prequant/vae_decoder_fp16、約 4.6GiB)は作らない。
+H3_4BIT_SMALL_REPO = "MiniMaxAI/MiniMax-H3"
+H3_4BIT_SMALL_PATTERNS = H3_SMALL[H3_4BIT_SMALL_REPO]
+# フル版の標準の構成(H3_PROFILE=w4a8)に先に取っておく小物(エンジンが使うときに取るものを、setup で先に: 回線の切れ目が見えるように)。
+# 32B のテキストエンコーダ(約 67GB)は、今の setup も取らない(エンジンが最初の起動で取る)ので、ここにも入れない。
+# 4B + 投影のテキストエンコーダ(H3_TE_PROJ)は w4a8 の級では使わないので取らない
+H3_STANDARD_LORAS = ("minimax_h3_ref2v_turbo_8step_v1.0_768p_bf16.safetensors",       # くっきり(既定)
+                     "minimax_h3_ref2v_turbo_4step_v1.0_768p_bf16.safetensors",        # やわらか
+                     "minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors")         # 文章から動画・最初と最後の画
+H3_STANDARD_EXTRAS = {
+    "multimodalart/MiniMax-H3-Pruned": H3_SMALL["multimodalart/MiniMax-H3-Pruned"],
+    "lightx2v/Minimax-h3-Turbo": list(H3_STANDARD_LORAS),
+}
+H3_4BIT_NEED_GB = 25                  # 4bit の 2 つ(変換後)。取得は約 24GB(変換の途中は元と合わせて約 37GB)
+
 # Windows のビルド済み(2026-11-30 に確認)。zip / wheel から exe と dll を bin/ に取り出す。
 #   stable-diffusion.cpp: 上流のリリース(開発機で試した b3319c0 と同じ)。CUDA 12 のランタイム(cudart / cublas)は別の zip
 #   acestep.cpp: 作者の配布(GitHub にリリースが無い。版の印が無いので、取得した日付を source.txt に残す)。CUDA 13 の cuBLAS を
@@ -102,7 +124,8 @@ def recommend(vram_mib: Optional[int], ram_gib: Optional[float], free_gib: Optio
         reasons.append(f"VRAM {vram_mib / 1024:.1f}GB")
     if ram_gib is not None and ram_gib < LITE_RAM_BELOW_GIB:
         reasons.append(f"CPU メモリ {ram_gib:.0f}GB")
-    if free_gib is not None and free_gib < LITE_DISK_BELOW_GIB:
+    disk_below = LITE_DISK_BELOW_GIB if (vram_mib is not None and vram_mib / 1024 >= LITE_4BIT_VRAM_GIB) else LITE_DISK_BELOW_INT8_GIB
+    if free_gib is not None and free_gib < disk_below:
         reasons.append(f"ディスクの空き {free_gib:.0f}GB")
     if reasons:
         return "lite", "、".join(reasons)
@@ -266,6 +289,51 @@ def h3_python(d: Path) -> str:
     return str(d / ("venv\\Scripts\\python.exe" if sys.platform == "win32" else "venv/bin/python"))
 
 
+def install_w4a8_caches(d: Path, py: str, prequant: Path, tools, want_ref: bool = True, step_env: dict = None) -> bool:
+    """Kijai の W4A8(H3_BASE・H3_REF)を取って scripts/convert_kijai_w4a8.py で prequant/transformer_{base,ref}_pruned_ck_w4a8 に変換し、
+    元を消す(できているものは飛ばす)。ライト版と、フル版の標準の構成(install_h3_4bit)が使う。prequant は変換先の置き場所
+    (外付けの倉庫に置いたときは倉庫の中)、step_env は変換の手順に足す環境変数。"""
+    for dl, cache in ((H3_BASE, "transformer_base_pruned_ck_w4a8"),) + (((H3_REF, "transformer_ref_pruned_ck_w4a8"),) if want_ref else ()):
+        out = prequant / cache / "pruned_ck_w4a8_state.safetensors"
+        if out.is_file() and (out.parent / "config.json").is_file():       # 変換は state → config.json の順に書く(間で落ちたら作り直す。変換は上書きする)
+            tools.say(f"  {cache}: あります")
+            continue
+        src = fetch(dl, d, tools, f"{cache} の元(Kijai の W4A8、{dl.file})")
+        argv = [py, "scripts/convert_kijai_w4a8.py", "--src", str(src), "--dst", str(out.parent),
+                "--source-revision", dl.revision, "--sha256"]
+        step = tools.Step(f"h3: {cache} に変換(scripts/convert_kijai_w4a8.py)", argv, env=dict(step_env)) if step_env \
+            else tools.Step(f"h3: {cache} に変換(scripts/convert_kijai_w4a8.py)", argv)
+        if not tools.run_step(step, d):
+            return False
+        src.unlink(missing_ok=True)
+    return True
+
+
+def install_fp16_vae(d: Path, py: str, tools, step_env: dict = None) -> bool:
+    """映像 VAE の fp16(unsloth の 5.2GB)を取って scripts/convert_comfy_vae_fp16.py で models/vae_fp16 に diffusers 形式へ変換する
+    (できていれば飛ばす)。元(models/unsloth)は呼ぶ側が消す。エンジンは models/vae_fp16 があれば H3_VIDEO_VAE_DIR で読む(core/profile.py の
+    _fp16_vae_env)。ライト版(install_h3_lite)と、フル版の標準の構成だけの新規(install_h3_4bit)が使う。step_env は変換の手順に足す環境変数。"""
+    vae_out = d / "models" / "vae_fp16" / "diffusion_pytorch_model.safetensors"
+    if vae_out.is_file() and (vae_out.parent / "config.json").is_file():     # state → config.json の順に書くので、config も要る(無ければ作り直す。変換は上書きする)
+        tools.say("  映像 VAE(fp16): あります")
+        return True
+    src = fetch(H3_VAE, d, tools, "映像 VAE(unsloth の fp16、5.2GB)")
+    argv = [py, "scripts/convert_comfy_vae_fp16.py", "--src", str(src), "--dst", str(vae_out.parent),
+            "--source-revision", H3_VAE.revision, "--sha256"]
+    label = "h3: 映像 VAE を diffusers 形式に変換(scripts/convert_comfy_vae_fp16.py)"
+    if not tools.run_step(tools.Step(label, argv, env=dict(step_env)) if step_env else tools.Step(label, argv), d):
+        return False
+    src.unlink(missing_ok=True)
+    return True
+
+
+def h3_4bit_small_code() -> str:
+    """標準の構成の 4bit だけの新規で、MiniMaxAI の小物(H3_4BIT_SMALL_PATTERNS)を HF キャッシュへ取る Python の 1 行。エンジンの venv で動かす
+    (キャッシュの場所はエンジンと同じ環境変数に従う)。prepare_lowvram.py の代わり(あれは vae/* の fp32 を必ず取るので使わない)。"""
+    return ("from huggingface_hub import snapshot_download; "
+            f"snapshot_download({H3_4BIT_SMALL_REPO!r}, allow_patterns={list(H3_4BIT_SMALL_PATTERNS)!r})")
+
+
 def install_h3_lite(cfg: Settings, tools, want_ref: bool) -> bool:
     """エンジンの venv は setup.py 側で作ってあること(component_steps("h3", models=False))。ここは重みだけ。"""
     from huggingface_hub import hf_hub_download, snapshot_download
@@ -284,31 +352,50 @@ def install_h3_lite(cfg: Settings, tools, want_ref: bool) -> bool:
                 hf_hub_download(repo, p)
         else:
             snapshot_download(repo, allow_patterns=patterns)
-    for dl, cache in ((H3_BASE, "transformer_base_pruned_ck_w4a8"),) + (((H3_REF, "transformer_ref_pruned_ck_w4a8"),) if want_ref else ()):
-        out = d / "models" / "prequant" / cache / "pruned_ck_w4a8_state.safetensors"
-        if out.is_file():
-            tools.say(f"  {cache}: あります")
-            continue
-        src = fetch(dl, d, tools, f"{cache} の元(Kijai の W4A8、{dl.file})")
-        step = tools.Step(f"h3: {cache} に変換(scripts/convert_kijai_w4a8.py)",
-                          [py, "scripts/convert_kijai_w4a8.py", "--src", str(src), "--dst", str(out.parent),
-                           "--source-revision", dl.revision, "--sha256"])
-        if not tools.run_step(step, d):
-            return False
-        src.unlink(missing_ok=True)
-    vae_out = d / "models" / "vae_fp16" / "diffusion_pytorch_model.safetensors"
-    if vae_out.is_file():
-        tools.say("  映像 VAE(fp16): あります")
-    else:
-        src = fetch(H3_VAE, d, tools, "映像 VAE(unsloth の fp16、5.2GB)")
-        step = tools.Step("h3: 映像 VAE を diffusers 形式に変換(scripts/convert_comfy_vae_fp16.py)",
-                          [py, "scripts/convert_comfy_vae_fp16.py", "--src", str(src), "--dst", str(vae_out.parent),
-                           "--source-revision", H3_VAE.revision, "--sha256"])
-        if not tools.run_step(step, d):
-            return False
-        src.unlink(missing_ok=True)
+    if not install_w4a8_caches(d, py, d / "models" / "prequant", tools, want_ref):
+        return False
+    if not install_fp16_vae(d, py, tools):
+        return False
     shutil.rmtree(d / "models" / "kijai", ignore_errors=True)
     shutil.rmtree(d / "models" / "unsloth", ignore_errors=True)
+    return True
+
+
+def h3_extras_code() -> str:
+    """H3_STANDARD_EXTRAS(どれも名前を決めたファイル)を HF キャッシュへ取る Python の 1 行。エンジンの venv で動かす(キャッシュの場所はエンジンと同じ環境変数に従う)。"""
+    calls = [f"hf_hub_download({repo!r}, {name!r})" for repo, names in H3_STANDARD_EXTRAS.items() for name in names]
+    return "from huggingface_hub import hf_hub_download; " + "; ".join(calls)
+
+
+def install_h3_4bit(cfg: Settings, tools, d: Path, prequant: Path, step_env: dict = None, py: str = None, want_vae: bool = False) -> bool:
+    """フル版の標準の構成(H3_PROFILE=w4a8)に要る 4bit の 2 つ(transformer_base_pruned_ck_w4a8 と transformer_ref_pruned_ck_w4a8)を足す。
+    エンジンの venv は作ってあること(py はその python。無ければ d/venv)。int8 のキャッシュには触らない。小物(MiniMaxAI の設定など)は、
+    新規のときは setup.py の準備の手順(h3_4bit_small_code。prepare_lowvram.py は使わない)が先に取る。ここは 4bit の 2 つと、
+    pruned の設定・turbo LoRA(くっきり 8step、やわらか 4step、文章から動画の 4step)。
+    want_vae: 映像 VAE の fp16(models/vae_fp16、install_fp16_vae)も入れる。int8 の無い(公式の fp32 の VAE を取らない)4bit だけの人に。
+    int8 のある人には要らない(公式の fp32 で同じ出力になる)ので既定は False。"""
+    py = py or h3_python(d)
+    tools.say("\n[h3] 標準の構成の 4bit の重み(Kijai の W4A8 の 2 つ、約 24GB の取得)")
+    if not (d / "scripts" / "convert_kijai_w4a8.py").is_file():
+        tools.say("  このエンジンは古く、変換の scripts/convert_kijai_w4a8.py がありません。README の「エンジンの更新(git pull)」で"
+                  "更新してから、setup をもう一度実行してください")
+        return False
+    if want_vae and not (d / "scripts" / "convert_comfy_vae_fp16.py").is_file():
+        tools.say("  このエンジンは古く、映像 VAE の変換の scripts/convert_comfy_vae_fp16.py がありません。README の「エンジンの更新(git pull)」で"
+                  "更新してから、setup をもう一度実行してください")
+        return False
+    if not install_w4a8_caches(d, py, prequant, tools, True, step_env):
+        return False
+    if want_vae:
+        tools.say("  映像 VAE は fp16 版(unsloth、5.2GB)を取って変換します(公式の fp32 の約 10.4GB と、その写しの約 4.6GiB は作りません)")
+        if not install_fp16_vae(d, py, tools, step_env):
+            return False
+    step = tools.Step("h3: pruned の設定と turbo LoRA を取得", [py, "-c", h3_extras_code()], env=dict(step_env or {}))
+    if not tools.run_step(step, d):
+        return False
+    shutil.rmtree(d / "models" / "kijai", ignore_errors=True)
+    if want_vae:
+        shutil.rmtree(d / "models" / "unsloth", ignore_errors=True)
     return True
 
 
@@ -318,4 +405,4 @@ def finish(cfg: Settings, local_toml: Path, tools) -> None:
     write_toml_section(local_toml, "edition", {"lite": True, "image": "sdcpp", "music": "acecpp"})
     tools.write_local_env(local_toml, "h3", "H3_PROFILE", "lite")
     tools.say("\nライト版として設定しました(LITE の目印、studio.local.toml の [edition] と [components.h3.env] H3_PROFILE = 'lite')。"
-              "\nフル版に上げるには: setup --only h3image,ace(約 150GB)。画像・音楽の部品が切り替わり、名前が「YUZU Creator Studio」に戻ります。")
+              "\nフル版に上げるには: setup --only h3image,ace(取得 約 140GB、残るのは約 47GB)。画像・音楽の部品が切り替わり、名前が「YUZU Creator Studio」に戻ります。")

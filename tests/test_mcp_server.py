@@ -376,6 +376,57 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(v["state"], "running")
         self.assertEqual(len(self.studio.calls), 1)
 
+    def test_create_tools_send_finish(self):
+        self.use({("POST", "/api/mv"): {"id": "p9", "state": "analyzing"}, ("POST", "/api/short"): {"id": "s9", "state": "analyzing"}})
+        asyncio.run(ms.create_music_video("song", "img"))
+        asyncio.run(ms.create_music_video("song", "img", finish="fast"))
+        asyncio.run(ms.create_short_video(story="x", finish="FAST"))
+        self.assertEqual([c[2]["finish"] for c in self.studio.calls], ["standard", "fast", "fast"])
+        with self.assertRaises(ms.StudioError):
+            asyncio.run(ms.create_music_video("song", "img", finish="draft"))
+
+    def test_retry_scene_sends_finish_only_when_given(self):
+        self.use({("POST", "/api/mv/p1/scenes/2/retry"): {"id": "p1", "state": "running"}})
+        asyncio.run(ms.retry_scene("p1", 2, direction="x"))
+        asyncio.run(ms.retry_scene("p1", 2, direction="x", finish="fast"))
+        self.assertNotIn("finish", self.studio.calls[0][2])
+        self.assertEqual(self.studio.calls[1][2]["finish"], "fast")
+
+    def test_generate_video_finish_is_ref2va_only_and_checked_in_every_mode(self):
+        self.use({("POST", "/api/jobs"): {"id": "v1"}, ("GET", "/api/jobs/v1"): {"id": "v1", "status": "queued"},
+                  ("GET", "/api/status"): {"gpu": {"total_mib": 48935}}, ("GET", "/api/gallery"): []})
+        asyncio.run(ms.generate_video("<Picture 1> walks", mode="ref2va", reference_ids=["i1"], finish="fast", wait=False))
+        asyncio.run(ms.generate_video("<Picture 1> walks", mode="ref2va", reference_ids=["i1"], wait=False))
+        asyncio.run(ms.generate_video("rain", finish="fast", wait=False))
+        posts = [c[2] for c in self.studio.calls if c[0] == "POST"]
+        self.assertEqual(posts[0]["params"]["finish"], "fast")
+        self.assertNotIn("finish", posts[1]["params"])
+        self.assertNotIn("finish", posts[2]["params"])               # ref2va 以外には送らない
+        with self.assertRaises(ms.StudioError):
+            asyncio.run(ms.generate_video("rain", mode="t2va", finish="draft", wait=False))
+        self.assertEqual(len(self.studio.calls) and len([c for c in self.studio.calls if c[0] == "POST"]), 3)       # 断ったときは送っていない
+
+    def test_project_view_shows_finish_config_look_and_warnings(self):
+        p = {"id": "p1", "state": "completed", "scenes": [], "warnings": ["作ったときと設定が違います"],
+             "params": {"finish": "fast", "h3_config": "standard", "h3_look": "crisp", "aspect": "16:9"}}
+        self.use({("GET", "/api/mv/p1"): p})
+        v = asyncio.run(ms.get_project("p1"))
+        self.assertEqual({k: v["params"][k] for k in ("finish", "h3_config", "h3_look")}, {"finish": "fast", "h3_config": "standard", "h3_look": "crisp"})
+        self.assertEqual(v["warnings"], ["作ったときと設定が違います"])
+
+    def test_status_carries_the_h3_setup_when_the_api_has_it(self):
+        status = {"version": "1.0.0", "gpu": {"name": "RTX", "total_mib": 32607}, "components": {}}
+        h3s = {"available": True, "config": "standard", "look": "crisp", "look_applies": True, "finish_choices": ["standard", "fast"],
+               "size_cap": 15_500_000, "saved": True, "warning": ""}
+        self.use({("GET", "/api/status"): status, ("GET", "/api/jobs"): [], ("GET", "/api/h3/settings"): h3s})
+        s = asyncio.run(ms.studio_status())
+        self.assertEqual({k: s["h3"][k] for k in ("config", "look", "look_applies", "finish_choices", "size_cap")},
+                         {k: h3s[k] for k in ("config", "look", "look_applies", "finish_choices", "size_cap")})
+        self.assertIn("1344x768", s["h3"]["size_cap_note"])
+        self.assertNotIn("saved", s["h3"])
+        self.use({("GET", "/api/status"): status, ("GET", "/api/jobs"): []})          # 古いスタジオ(404)でも落ちない
+        self.assertNotIn("h3", asyncio.run(ms.studio_status()))
+
     def test_status_summarises(self):
         self.use({("GET", "/api/status"): {"version": "1.0.0", "gpu_mode": "share", "ram": {"used_mib": 1},
                                            "gpu": {"name": "RTX", "used_mib": 100, "total_mib": 8192, "temp": 50},

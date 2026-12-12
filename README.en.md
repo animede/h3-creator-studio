@@ -3,47 +3,31 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v2.5.9 (2026-12-08 JST)** — three fixes from an 8GB GPU: the engine is stopped and restarted after CUDA out of memory (otherwise every later generation failed), a clip whose pixels × seconds exceeds the GPU's budget is refused up front with what fits, and job ids passed as first/last frames or references are resolved.
+> **⚠ v3.0.0 is a preview release.** It has not been tested enough beyond the author's PC (RTX PRO 6000). In particular, the new setup and the upgrade steps have not yet been checked on a real 32GB GPU (RTX 5090 and the like), on Windows, on PCs under 28GiB of total VRAM, or with the lite edition. If you need stability, stay on v2.5.9.
 
-**v2.5.8 (2026-12-05 JST)** — continuing and joining videos from the conversation, the same way as on the page: the studio gains frame extraction (`/api/gallery/{id}/frame`) and join (`/api/edit/join`) endpoints, MCP gains `extract_frame` / `join_videos` (31 tools). Paste a media card's link to point at a gallery item. Finished outputs appear inline in the conversation. Degraded mode advises "one step at a time" and "a different task in a new chat"; no phrase-specific shortcuts.
+**Latest: v3.0.0 preview (2026-12-12 JST)** — the video engine (MiniMax-H3) gains a **standard setup**. Reference mode and music videos now run on 32GB GPUs (RTX 5090 and the like), and big GPUs get faster. A new install needs about 104GB of disk for the whole studio instead of about 157GB.
 
-**v2.5.1 (2026-12-05 JST)** — the creator agent drives the studio only through the MCP tools (no bundled-only side channel; 29 tools), the production memo is split into a code-written record and an LLM summary, the degraded tool set grows to 24, and a single clip's size follows the image's aspect and the GPU's VRAM. History: [GitHub commits](https://github.com/animede/h3-creator-studio/commits/main); release notes in [docs/release-notes/](docs/release-notes/).
+- **Video H3 now has three levels of speed and accuracy** (full edition with 28GiB+ total VRAM). The v2 setup is **Best quality**; the 3.0.0 **standard setup** makes it faster (the new default); the finish **Fast** is faster still and meant for previews. The faster it is, the more the face drifts from the reference image. The setup is chosen in the engine panel at the top (MiniMax-H3 row); the finish is chosen each time on the Video, Music Video and Short Video pages.
 
-- **v2.5.9** (2026-12-08): three findings from making videos on an 8GB GPU (laptop). (1) **After an OOM the engine kept its VRAM and every later generation failed** → when a failure mentions CUDA out of memory, that engine is stopped and restarted with the next generation (the message says so). (2) 768×768 for 10 s was accepted and ran out of memory mid-way → a pixels × seconds budget per VRAM class (measured: 8GB, 768×768 × 5 s peaks at 4.1GB) refuses the job up front and says what fits ("up to 5 s at 768×768, or about 544×544 for 10 s"); explicit sizes are never silently reduced. (3) A job id or an agent-page link id as first frame / reference gave 400 → the ledger's `resolve_output` (job id → its single output) is used for music videos and clips alike, and the agent translates page link ids inside tool arguments to studio media ids.
-- **v2.5.8** (2026-12-05): **continue and join videos from the conversation, the same way as on the page.** The studio gains "save a video frame as a gallery image" (`POST /api/gallery/{id}/frame`, the edit tab's frame capture) and "join videos in order and export" (`POST /api/edit/join`, create + export); MCP mirrors them thinly as `extract_frame` / `join_videos` (31 tools). `generate_video` infers the mode from its arguments (first_image_id → fl2va, reference_ids → ref2va; E4B had omitted the mode and the frame was dropped). **Pasting a media card's link (`/media/…`) into a message resolves it to the studio media id** (file names are long and hard to copy). Finished-output cards appear inline where the job completed; the pinned bottom section is gone. Listing images are not reviewed. The state message separates running from finished ids. **Degraded-mode policy (E4B / 12B)**: multi-step requests get "ask one step at a time", a one-time notice after a job says "a different task is safest in a new chat", and "Send in a new chat" next to the input box carries the text over. No phrase-specific shortcuts.
-- **v2.5.7** (2026-12-05): agent page. (1) "Show the latest video" made E4B answer "there is no video" from the memo alone (the video was made in another chat) → the prompt says show/display requests call `list_media` (kind, limit=1); writing the status in prose shows nothing. (2) `get_job` result images / videos were hidden inside the collapsed result → shown (progress watches and frame sheets stay collapsed). (3) A reply asking the user for input ("tell me the purpose… then I will draft a plan") was nudged into a pointless forced `studio_status` → replies that ask the user wait for the answer (26B's "shall I?" too). (4) Video players were black until played (`preload=none`) → first frame shown.
-- **v2.5.6** (2026-12-05): when setup enables the creator agent (yes, or already enabled), it also installs the face-check tool if missing (no question; CPU only, about 280MB, also with `--no-models`). The agent's automatic review leans on face-check numbers for the person's identity, especially when degraded (E4B), yet on the laptop the tool was absent (503) and nothing backed the verdicts. Manual install: `setup --only facecheck`.
-- **v2.5.5** (2026-12-05): **`compare_character` (the reference-image comparison in the music-video review), `inspect_video` and `finish_video` had failed every time since v2.5.1** (AttributeError). The `media_file` lookup that moved from HTTP to MCP in v2.5.1 did not know that FastMCP returns a list as one text block per item and read only the first. `mcp_json` now joins multiple blocks into a list (verified against the real MCP server). Unexpected exceptions leave a traceback in `logs/agent.log` (the page still shows only the type).
-- **v2.5.4** (2026-12-05): five fixes from a full music-video run (materials → production → auto review → scene redo) on a laptop (E4B). (1) With scenes 1 and 2 marked "revise", the LLM issued one retry_scene and the turn ended, leaving scene 2 behind → scenes still marked for revision with no redo started are listed in the post-completion review, the review continuation, the limit memo and the "started" message, to be proposed one at a time. (2) `/api/llm/ensure` during the pre-GPU LLM stop returned a dying child with an empty model and the review failed → the studio waits for the stop to finish, and the agent re-asks when the model is empty. (3) An empty concept / character in `create_music_video` let the song's caption alone write the direction ("Christmas" became "deep blue water") → filled from the memo. (4) Questions such as "shall I start?" are no longer nudged into forced calls (for 26B). (5) An explicit `generate_video` resolution is used as given.
-- **v2.5.3** (2026-12-05): **low-RAM PCs make the bundled LLM wait during GPU work**. Measured on 16GB RAM / 8GB VRAM: a CPU-only E4B (6.3GB RSS) started mid-image-generation for the agent's reply took sd-server's text-encoder RAM and the image failed with "RAM graph capacity exceeded". With the same rule as `[gpu] free_cpu_engines` (auto = less than 32GiB RAM), LLM calls from outside a job wait until the GPU work ends (up to 20 minutes; lyrics / script calls inside a job do not wait). The agent page shows "waiting for the studio to finish generating".
-- **v2.5.2** (2026-12-05): on a laptop (E4B) the agent ended with "I will do these checks." and went idle → "…を行います / …を進めます" phrasings are nudged into a tool call too. Completion notices now list the media id (the LLM had passed job ids as media ids; the studio-side fallback came in v2.5.1).
-- **v2.5.1** (2026-12-05): holes found while running degraded (E4B / 12B): the LLM's tool set grows 18 → 24 (`generate_video` / `generate_trial` / `recover_project` / `cancel_job` / `get_job` / `list_projects`), a job id passed as an image id resolves to its output, "I will check…" prose is nudged into a call too, a new request clears the last problem, a single clip's size is chosen from the image's aspect and the GPU's VRAM (oversized requests are reduced), and a spinner shows while the studio generates. The creator agent reaches the studio **only through the MCP tools** — the same door external AIs use; the HTTP side channel reserved for the bundled agent is gone. MCP gains `describe_image` / `upscale_media` / `create_edit` / `get_edit` / `export_edit` (29 tools), `get_project` returns the settings, `listen_song` takes `listen=false`. The one remaining HTTP call is `/api/llm/ensure`, which wakes the bundled LLM. The production memo is split into a **record** (stage, requests verbatim, materials, last problem — written by code from facts) and an **LLM summary**; the LLM cannot write the record.
-- **v2.5.0** (2026-12-04): **the creator agent ships inside the studio** (`creator_agent/`, imported with its history; github.com/animede/yuzu-creator-agent is frozen). No more pinned commit, separate 80MB Python environment or separate `mcp` install: on Windows too, `git pull` → `setup --no-models` updates everything. Whether it runs is `[components.agent] enabled` (written by setup's question; nothing extra is downloaded); overrides go under `[agent]` in `studio.local.toml` (the agent's `config.toml` is written by the supervisor on every start). Settings of a v2.4-or-earlier `components/agent` install are migrated by setup
-- **v2.4.4** (2026-12-04): the bundled LLM's default context grows from 16384 to **32768** (Gemma 4 uses sliding-window attention, so VRAM grows only by E4B +0.27GB / 26B A4B +0.34GB; 26B's fixed part alone is ~10k tokens, leaving only 6k of history at 16k). When a chat grows long and old turns are no longer sent to the LLM, the agent says so once and suggests a new chat
-- **v2.4.3** (2026-12-04): the creator agent's role is pinned down. **Its baseline LLM is Gemma 4 26B A4B**; PCs with less than 30GB RAM run degraded on E4B (or 12B) (advisory visual verdicts, coarser review records). The page is limited to "ask in natural language, see the results": the "One more", "Use as reference" and "take comparison" buttons only put words into the input box (you send, the LLM makes it). Setup says so when a PC will run degraded
-- **v2.4.2** (2026-12-04): before the bundled LLM is swapped (GPU ↔ CPU-only, a different tier, a supervisor restart) its KV cache is saved and restored once the new one is up (`[llm] save_kv`): reading the conversation on the CPU drops from 31.7 s to 0.17 s for E4B and from 69 s to 0.5 s for 26B A4B. In 26B A4B's expert-offload tiers, a larger prefill batch (`-ub 2048`, about half the read time) is used when VRAM has room. Measurements in docs/llm-26b-tiers-20261204.md
-- **v2.4.1** (2026-12-04): fixes the creator agent staying on "thinking" for over a minute after starting a generation: once a generation is accepted, the turn ends with a fixed reply instead of another LLM call (type again within 3 s). On PCs with 64GB+ VRAM the bundled LLM stays on the GPU during generation (`[llm] keep_gpu`), so reviews and replies are not slowed down by the CPU
-- **v2.4.0** (2026-12-04): a stronger creator-agent page: **"One more"** on finished outputs (new seed, no LLM) and **"Use as reference"**, **streamed replies**, an **English** page (the LLM replies in English too), **rename / delete** chats, elapsed seconds and completion notifications, per-chat **auto review** (Standard / All / Off). E4B's visual verdicts are advisory and never trigger automatic regeneration; a second music video while one is running in the same chat always asks
-- **v2.3.0** (2026-12-04): when installing the agent, setup **recommends the bundled LLM from RAM and VRAM** (30GB+ RAM → 26B A4B, 8GB-class VRAM with 23GB+ RAM → 12B, otherwise E4B), states the extra download, and remembers a "no". The agent page shows "同梱 LLM: Gemma 4 E4B · 文脈 16384 · 思考 ON" in its connection panel
-- **v2.2.7** (2026-12-03): the creator agent's "finished outputs" panel is easier to follow: it scrolls to and highlights a new result, shows "previous outputs (waiting for the new generation)" dimmed while something is generating, and prints the prompt each output came from
-- **v2.2.6** (2026-12-03): the creator agent serves its page files (JS / CSS / HTML) with content types fixed by extension instead of relying on Python's `mimetypes` (the robust form of the v2.2.5 fix)
-- **v2.2.5** (2026-12-03): fixes the creator agent page not reacting to any button on Windows (`.js` came back as `text/plain`, so the module script was refused; the server now pins MIME types)
-- **v2.2.4** (2026-12-03): `setup --agent` installs the MCP package (`mcp`) into the supervisor's venv (it did not, so on Windows the agent showed "MCP 未接続 · 0 tools"). The agent's connection error now names the cause and the fix
-- **v2.2.3** (2026-12-03): fixes the creator agent (E4B) replying "starting generation" without making the call: a reply that only announces an action is re-asked with a forced tool call, and "draw me …" goes straight to `generate_image`
-- **v2.2.2** (2026-12-03): the creator agent gets **"おまかせ" (auto)** per conversation (runs without approval cards; deletions and cancellations still ask; at most 6 generation starts per hour). Japanese image / video prompts are rewritten into MiniMax's official English form before generating (raw Japanese sometimes produced charts). Requests cut by an LLM swap are retried
-- **v2.2.1** (2026-12-03): the creator agent **runs on Windows** (a Linux-only call crashed it at startup; the studio MCP launch path too). Its header shows the name and the yuzu icon. When the agent is already installed, setup moves it to the pinned commit without asking
-- **v2.2.0** (2026-12-03): **the creator agent gets through a whole production on a 16GB-RAM PC** (still E4B): setup narrows the agent's tools to the 18 production ones, the agent turns thinking on per request, keeps its history within the context length the supervisor reports, and re-asks when a call is written as prose. New `[llm] model = "12b"` (Gemma 4 12B, for 8GB+ VRAM and 24GB+ RAM) and `[llm] ctx` (context length)
-- **v2.1.0** (2026-12-03): `[llm] model = "26b-a4b"` (Gemma 4 26B A4B, ~12.5GB) for the bundled LLM; setup offers it on PCs with 32GB+ RAM and picks the VRAM tier from the free VRAM (all-GPU above 12GB, cached experts at 8 / 6 / 4GB). Its thinking mode makes the agent's tool calls reliable. Smaller PCs keep E4B
-- **v2.0.0** (2026-12-03): [YUZU Creator Agent](https://github.com/animede/yuzu-creator-agent) (drives the studio through conversation) installs as a component with `setup --agent`, opens from the "Agent" button and shares the bundled LLM. Copyright headers in every file; NOTICE asks derived apps for credit
-- **v1.6.0** (2026-12-02): Face check (`setup --only facecheck`) — a gate before starting, per-scene labels on completion, `check_character` for agents
-- **v1.5.3** (2026-12-01): Fixed wide scenes coming out rotated 90° in vertical videos ([record](docs/portrait-rotation-20261201.md))
-- **v1.5.2** (2026-12-01): ▶ Listen for voices, "Adding voices" in the Help, engine fix for 15-second videos
-- **v1.5.1** (2026-12-01): MCP gains speech, cancel, delete, `retry_scene render=false`, and a "what you want → which tool" table
-- **v1.5.0** (2026-11-30): Lite edition (`setup --lite`) — images, music, video and lip-synced MVs on ~56GB disk / 8GB VRAM / 16GB RAM ([docs/LITE.md](docs/LITE.md))
-- **v1.4.x** (2026-11-29): SeedVR2 upscaling; fix for long videos running out of RAM
-- **v1.3.0** (2026-11-29): AI upscaling (Real-ESRGAN / RTX Video Super Resolution)
-- **v1.2.x** (2026-11-28): Scene take comparison and selection; engine switching on low-RAM PCs
-- **v1.0.0** (2026-11-26): First public release
+| Level | How to choose it | Accuracy | One music-video scene | Text to video |
+|---|---|---|---|---|
+| **Best quality** (the v2 setup, int8) | "Best quality" in the engine panel | Highest | about 60 s | about 46 s |
+| **Standard setup** × finish "Standard" (default in 3.0.0) | "Standard setup" in the engine panel | Slightly lower | about 33 s (about 1.8× faster) | about 30 s (about 1.5× faster) |
+| **Standard setup** × finish "Fast (for previews)" | Also choose Fast as the finish on the page where you make it | For checking | about 19 s (about 3.2× faster) | about 30 s (no reference image, so the same as Standard) |
+
+- Measured on an RTX PRO 6000 (96GB, 600W power limit) in the studio's shared mode (H3 allowance about 50GB; Best quality then runs the 32gb tier with the turbo LoRA at 4 steps). The music-video scene is 768×448 and 6.6 s, text to video 1024×576 and 7.3 s; both are the time for one clip when making them back to back.
+- A large clip (reference, 1344×768, 15 s) takes about 217 s with the standard setup and about 287 s with Best quality.
+- In exclusive mode on GPUs with 40GB or more, Best quality runs without the turbo LoRA at many more steps, so it is much slower than the table (not measured). Not measured on a real 32GB GPU (RTX 5090) either; its VRAM limit was simulated.
+
+- **Runs on 32GB-class GPUs**: the standard setup keeps 4-bit (W4A8) weights on the GPU, so reference mode, music videos and short videos run on an RTX 5090 and the like. A clip's pixels × seconds is capped at 15.5 million (15 s at 1344×768); a bigger request is refused with the size that fits and a note that Best quality can make it.
+- **Look** (Crisp / Soft, chosen in the engine panel): which turbo LoRA generations with reference images use. When it has no effect, the page says so. The Video, Music Video and Short Video pages show the current setup in one line.
+- **Each project records its setup**: music videos and short videos remember the setup they were made with, and redoing a scene with a different setup shows a warning. Projects made in v2 count as "Best quality / Soft".
+- **Less disk and download**: a new install puts only the 4-bit weights in the video engine (about 104GB for the whole studio, about 172GB downloaded; v2's int8 was about 157GB and 290GB). The video VAE is the fp16 version (same output). The 32B text encoder is shared by the video and image engines (saves the 17GB duplicate and a 66.7GB download).
+- **Clear inputs**: every tab except Edit has a button that puts all inputs back to their first values.
+- **Creator agent**: `studio_status` returns the H3 setup and the size cap, and videos can be given a finish (`finish`).
+- To move up from v2, follow "[Upgrading (v2.x to v3.0.0)](#upgrading-v2x-to-v300)". The only extra download is about 31GB, when you add the 4-bit weights.
+
+Changes in earlier versions are in [docs/release-notes/](docs/release-notes/) and the GitHub releases.
 
 The UI language can be switched between **日本語 / English** next to the Help button at the top right (the choice is remembered in the browser; by default it follows the browser language). Progress, error and engine-status messages from the server follow the chosen language too (a few untranslated messages and the engines' own logs stay as they are).
 
@@ -90,14 +74,14 @@ The GIFs show the first 14 seconds (click for the original video). The original 
 |---|---|
 | GPU | NVIDIA. There is no hard VRAM minimum. 6GB works with a narrowed aspect, but it is slow. **12GB or more recommended** |
 | CPU memory | **Assumes 32GB or more.** With less, video preparation (quantization) and the bundled LLM for music get tight |
-| Storage | **NVMe recommended.** About **175GB free** (models and Python environments for the four engines combined; breakdown below. About 145GB with `--no-ref`) |
+| Storage | **NVMe recommended.** Free space needed: with video on the standard setup's 4-bit weights only (the default for a new install on the full edition, 28GiB+ VRAM), **about 104GB** (setup asks for 110GB free); with Best quality too (4-bit + int8), about 191GB (195GB asked; about 159GB / 160GB with `--no-ref`); int8 only (the older flow, e.g. PCs under 28GiB of VRAM), **about 157GB** (165GB asked; about 125GB / 130GB with `--no-ref`). These are what stays on disk for the whole studio at the end of setup (models and Python environments for the four engines combined; breakdown below), measured on real installs on 2026-12-12. The download is larger: about 172GB (4-bit only), about 325GB (Best quality too; about 258GB with `--no-ref`), about 290GB (int8 only; about 224GB with `--no-ref`). Originals are quantized and deleted as they arrive, so only about one shard (about 5GB) is extra at any time |
 
 Storage breakdown (model sizes as installed through each engine's low-VRAM preparation path. Each file is quantized and the original deleted as it downloads, so usage never balloons temporarily):
 
 | Engine | Models | Python env |
 |---|---|---|
-| MiniMax-H3 (video) | About 60GB (quantized cache) + about 32GB for reference mode (Ref2VA / Vocal Lock; skip with `--no-ref`) | About 5GB |
-| MiniMax-H3-Image (image) | About 25GB (of which the text encoder is about 17GB) + main-model cache of about 11GB (per step count used; setup builds only the default, 6). The bf16 text encoder (about 67GB) and main model (about 62GB) they are built from are fetched and deleted one shard at a time, so they do not stay (about 130GB downloaded in total). If the video engine has already built the 32B text encoder (it does so when it ran in its 32gb / 48gb tier, i.e. on cards of roughly 20–48GB or in the studio's share mode; the unpruned encoder its 80gb / 96gb tiers build is not reused), setup uses it and skips the 67GB download | About 5GB |
+| MiniMax-H3 (video) | The standard setup (4-bit) alone: **about 35GB** (the two 4-bit weights about 25GB + turbo LoRAs about 4.1GB + the fp16 video VAE about 4.85GB and the audio VAE and other small files about 0.6GB; the official fp32 VAE and the bf16 transformer are not downloaded; about 34GB downloaded). This is the default for a new install on the full edition (28GiB+ VRAM). **With Best quality too (4-bit + int8): about 122GB** (about 90GB with `--no-ref`; about 185GB downloaded). The two int8 weights (+about 87GB) are installed only if you choose Best quality. **int8 only (the older flow, e.g. PCs under 28GiB of VRAM): about 88GB** (the int8 main weights 32GB + VAE and other files 15GB (fp32 VAE 9.8GB, its fp16 copy 4.6GB, audio VAE 0.6GB) + the projection text encoder 9GB, plus 32GB of int8 for reference mode (Ref2VA / Vocal Lock); about 56GB with `--no-ref`; the bf16 originals are fetched one shard at a time, quantized and deleted; about 152GB downloaded). The fp16 video VAE is always installed whenever the 4-bit weights are (also when you add them to an existing int8 install, or install Best quality too) | About 5GB |
+| MiniMax-H3-Image (image) | About 31.5GB (text encoder about 17GB, main-model cache about 11GB (per step count used; setup builds only the default, 6), LoRA about 1.3GB, HF cache about 2.2GB). The bf16 text encoder (about 57GB downloaded) and main model (about 62GB) they are built from are fetched and deleted one shard at a time, so they do not stay (about 123GB downloaded in total: text encoder about 57GB (the 12 of the 14 shards, 66.7GB, that are used) + main model about 62GB + small files about 2.2GB + LoRAs about 1.4GB; the "about 67GB" below is the first-start download of the video engine's own text encoder original, 14 shards, 66.7GB). If the video engine has already built the 32B text encoder (it does so when it ran in its 32gb / 48gb tier, i.e. on cards of roughly 20–48GB or in the studio's share mode; the unpruned encoder its 80gb / 96gb tiers build is not reused), setup uses it and skips the text encoder download and quantization (the 32B text encoder, about 17GB, is shared by the video and image engines as one copy, so it is counted only once, under the image engine; the video engine would otherwise fetch the 66.7GB original on its first start) | About 5GB |
 | ACE-Step (music) | About 15GB (2B models; +about 30GB with `--ace-xl`) | About 9GB |
 | AivisSpeech (TTS) | About 1.2GB (release build; includes its own runtime and the standard voice model. The download is about 0.3GB) | — (included in the release build) |
 | Bundled LLM / Music Video tools | About 5.6GB (Gemma 4 E4B + projector file) / about 1.3GB | — |
@@ -134,10 +118,26 @@ What the engines can't do on their own is **manage VRAM and CPU memory**, and th
 
 ## Installation
 
-The first run spends **several hours downloading models** (about 175GB). Even on a fast connection, plan for more than an hour.
-If you stop partway, run setup again and it picks up where it left off.
+- **Installing for the first time** → "[New install](#new-install)"
+- **Already on v2.x** → "[Upgrading (v2.x to v3.0.0)](#upgrading-v2x-to-v300)". No reinstall needed.
 
-### Windows (quick version)
+### New install
+
+The first run spends **several hours downloading models**. Even on a fast connection, plan for more than an hour. If you stop partway, run setup again and it picks up where it left off.
+
+What goes into the video engine (MiniMax-H3) depends on the GPU's total VRAM (setup measures it and decides). The figures are for the whole studio (models of the four engines plus Python environments), measured on 2026-12-12. Weights are quantized while downloading and the originals deleted, so the temporary extra is only about 5GB (one shard).
+
+| PC | Video engine gets | Stays on disk | Downloaded | Free space setup asks for |
+|---|---|---|---|---|
+| 28GiB+ total VRAM (default) | Standard setup (4-bit) only | about 104GB | about 172GB | 110GB |
+| 28GiB+ total VRAM, Best quality too | Standard (4-bit) + Best quality (int8) | about 191GB (`--no-ref` about 159GB) | about 325GB (`--no-ref` about 258GB) | 195GB (`--no-ref` 160GB) |
+| Under 28GiB total VRAM | int8 (same as v2) | about 157GB (`--no-ref` about 125GB) | about 290GB (`--no-ref` about 224GB) | 165GB (`--no-ref` 130GB) |
+| Lite edition (`setup --lite`) | Engines swapped for small weights | [docs/LITE.md](docs/LITE.md) | same | same |
+
+- On 28GiB+ PCs, setup asks one question: also install the Best quality setup (the two int8 weights)? The default is no. `--h3-best` installs it without asking, and you can add it later with `setup --h3-best`.
+- With Best quality installed, the default setting becomes Best quality. You can switch to the standard setup at any time in the engine panel (MiniMax-H3 row).
+
+#### Windows (quick version)
 
 1. Open **PowerShell** (type "PowerShell" in the Start menu), paste the line below and run it (installs Git, Python and ffmpeg).
 
@@ -159,7 +159,7 @@ If you stop partway, run setup again and it picks up where it left off.
 
 If you run into trouble, see "Windows (detailed)" and "Troubleshooting" below.
 
-### Windows (detailed)
+#### Windows (detailed)
 
 Open PowerShell (type "PowerShell" in the Start menu) and run the following in order.
 
@@ -185,7 +185,7 @@ cd C:\h3-creator-studio
 `setup.bat` installs uv (a Python tool), clones the engines into `components\`, and prepares the environments and models.
 If it tells you to reopen PowerShell and run it again right after installing uv, do just that (only uv has been installed at that point).
 
-### Linux
+#### Linux
 
 ```bash
 sudo apt install git ffmpeg curl      # Debian / Ubuntu example
@@ -194,7 +194,7 @@ cd h3-creator-studio
 ./setup.sh
 ```
 
-### Main setup options
+#### Main setup options
 
 | Option | Meaning |
 |---|---|
@@ -203,14 +203,16 @@ cd h3-creator-studio
 | `--llm` | Also download the bundled LLM (about 5GB) and the projector file that reads images and audio (about 0.56GB; used by "From image" and "From song" in Music Video) up front. Without it, they are downloaded on first use |
 | `--no-mv` | Skip the Music Video tab's audio processing (Demucs, librosa, CPU torch; about 0.3–0.4GB download, about 1.3GB on disk), which is installed into `components/mvtools/` by default. `--only mvtools` installs just this. `--mv` is still accepted but does nothing |
 | `--ace-xl` | Also install the XL models for music (about 45GB; the default is 2B only, about 15GB) |
-| `--no-ref` | Skip the cache (about 32GB) for video reference mode (from references, Vocal Lock). For people who won't use reference mode (on Windows and on PCs with less than 48GB of RAM, this also rules out music videos and short videos that use reference images (lip-syncing narration to a person image, or using scenery images); to build it later, see "Troubleshooting") |
+| `--h3-4bit` | Install the video engine's **standard setup weights** (Kijai's two W4A8 weights: about 24GB downloaded and converted, about 25GB on disk; the fp16 video VAE, about 5GB, and turbo LoRAs come with them). For the full edition (28GiB+ VRAM); a new install gets only the 4-bit weights without any option (one question asks whether to add Best quality; default no). If you already have int8, plain setup asks once "add the 4-bit weights?" (default no); with this option they are added without asking (int8 is not deleted). Adding them makes the standard setup the default (Best quality can be switched back in the settings). Both weights are installed even with `--no-ref` |
+| `--h3-best` | Also install the video engine's **Best quality setup** (the two int8 weights): +about 87GB on disk (int8 weights 64 + projection text encoder 9 + fp32 VAE and its fp16 copy 14), +about 150GB to download; originals are quantized and deleted as they arrive; hours. Installs without asking; the 4-bit weights come too, and `config = "best"` is written under `[h3]` in `studio.local.toml` (only if unset) |
+| `--no-ref` | Skip the int8 cache (about 32GB) for video reference mode (from references, Vocal Lock); it does not apply to the two 4-bit weights of the standard setup. For people who won't use reference mode (on Windows and on PCs with less than 48GB of RAM, this also rules out music videos and short videos that use reference images (lip-syncing narration to a person image, or using scenery images); to build it later, see "Troubleshooting") |
 | `--storage <folder>` / `--refresh-storage` | Put the model weights in a folder on an external SSD or similar (the warehouse), e.g. `.\setup.bat --storage D:\yuzu-models`. Only the weights read on every generation are copied to a work area on the internal SSD. setup checks that it is writable, the file system (exFAT gets a warning), free space, and speed before writing `[storage]`. Weights already on the internal SSD are not moved. `--storage local` makes later installs go to the internal SSD again. `--refresh-storage` rewrites the weights on the external SSD when old data has become slow to read. Details: "[Keeping model weights on an external SSD](docs/USAGE.en.md#keeping-model-weights-on-an-external-ssd)" in docs/USAGE.en.md |
 | `--components-dir <path>` | Change where engines are cloned |
 | `--clone-anyway` | Clone again even if the folders described in "Already have minimax-h3 etc." below exist |
 
-Rough sizes: MiniMax-H3 models about 60GB (takes the longest), MiniMax-H3-Image about 25GB + a main-model cache of about 11GB (quantized from the bf16 text encoder, about 67GB, and main model, about 62GB: about 130GB downloaded in total; uses the GPU), ACE-Step about 15GB, AivisSpeech about 0.3GB (download; about 1.2GB extracted).
+Rough sizes: MiniMax-H3 models about 88GB (int8 only, including reference mode; takes the longest; the bf16 originals are fetched one shard at a time, quantized and deleted, so about 152GB is downloaded) or, with the standard setup's 4-bit weights only, about 35GB (about 34GB downloaded; about 122GB with Best quality too, about 185GB downloaded), MiniMax-H3-Image about 25GB + a main-model cache of about 11GB (quantized from the bf16 text encoder, about 57GB, and main model, about 62GB, among others: about 123GB downloaded in total; uses the GPU), ACE-Step about 15GB, AivisSpeech about 0.3GB (download; about 1.2GB extracted).
 
-### Already have minimax-h3 etc. installed
+#### Already have minimax-h3 etc. installed
 
 You can use that location. Nothing is copied or downloaded again. Copy `studio.local.toml.example` to `studio.local.toml`, and
 put the folder in `dir` for each engine you want to use.
@@ -235,9 +237,89 @@ dir = "/home/you/ACE-Step-1.5-fast"
 
 - For engines with `dir` set, setup skips both cloning and model downloads. The environment and models in that folder are assumed to be ready.
 - Even without `dir`, setup looks for engines you already installed (your home folder and its `AI`, `Documents`, `github`, `src` subfolders; on Windows also each drive root and `\AI`; aliases such as `Diffusers_minimax-h3` included). When it finds one it asks "Use this? [Y/n]" — **press Enter (yes) and it writes the path into `studio.local.toml` for you**, skipping clone and model download. Answer n to leave the file alone and skip that engine (it never re-clones on its own; use `--clone-anyway` for that).
-- For an existing MiniMax-H3, setup checks its quantized caches (in the engine's `models\prequant`: the main `transformer_int8` and the reference-mode `transformer_ref_int8`). If both are there, it just prints "キャッシュ: 本体 ✓ 参照用 ✓" (caches: main ✓ reference ✓). On Windows and on PCs with less than 48GB of RAM, if any are missing it lists them (main about 60GB, reference mode about 32GB; building takes hours) and asks "いま作りますか? [Y/n]" (build them now?). **Press Enter (yes) and it runs the engine's `scripts\prepare_lowvram.py --ref`** (with `--no-ref`, without `--ref`, and the reference-mode cache isn't counted). If you answer n, or setup runs without a terminal, it only prints the command and moves on. If the engine has no venv, it asks you to run the engine's install first; if the engine is too old to have `prepare_lowvram.py`, it asks you to update it first (see "Updating engines"). On Linux with 48GB of RAM or more, the engine can build the caches itself at startup, so setup doesn't ask; it only prints the command with `--keep-source` (prepare deletes the bf16 weights it has quantized, which such a PC may still use).
-- For an existing MiniMax-H3-Image, setup checks its main-model cache (in the engine's `models\cache`, e.g. `ckw4a8_adaln_table`; default step count 6, or `H3IMG_STEPS` if you set it in `[components.h3image.env]`) and its text encoder (`models\te`). If either is missing, setup asks "いま作りますか? [Y/n]" (build it now?); Enter (yes) runs the engine's `scripts\prepare_models.py --build-cache 6` (about an hour, uses the GPU; another 67GB download if the text encoder is missing too). On n, or when not run from a terminal, it only prints the command.
-- If MiniMax-H3-Image has no text encoder and MiniMax-H3 has the 32B one (`models\prequant\te_bnb-4bit_prune1`, built when MiniMax-H3 ran in its 32gb / 48gb tier, i.e. on cards of roughly 20–48GB or in the studio's share mode, which gives it the 32gb tier even on 80–96GB cards; the unpruned encoder built by the 80gb / 96gb tiers is not reused), setup points the image engine at it by writing `H3IMG_TE_DIR` under `[components.h3image.env]` in `studio.local.toml` (the two engines use the same text encoder; this skips a 67GB download and the quantization).
+- For an existing MiniMax-H3, setup checks its quantized caches (in the engine's `models\prequant`: the main `transformer_int8` and the reference-mode `transformer_ref_int8`). If both are there, it just prints "キャッシュ: 本体 ✓ 参照用 ✓" (caches: main ✓ reference ✓). On Windows and on PCs with less than 48GB of RAM, if any are missing it lists them (main about 32GB, reference mode about 32GB; building takes hours) and asks "いま作りますか? [Y/n]" (build them now?). **Press Enter (yes) and it runs the engine's `scripts\prepare_lowvram.py --ref`** (with `--no-ref`, without `--ref`, and the reference-mode cache isn't counted). If you answer n, or setup runs without a terminal, it only prints the command and moves on. If the engine has no venv, it asks you to run the engine's install first; if the engine is too old to have `prepare_lowvram.py`, it asks you to update it first (see "Updating engines"). On Linux with 48GB of RAM or more, the engine can build the caches itself at startup, so setup doesn't ask; it only prints the command with `--keep-source` (prepare deletes the bf16 weights it has quantized, which such a PC may still use). On the full edition (28GiB+ total VRAM) it also checks the 4-bit weights (the standard setup: `transformer_base_pruned_ck_w4a8` and `transformer_ref_pruned_ck_w4a8`); if int8 is there and the 4-bit weights are not, it asks "add the two 4-bit weights of the standard setup (about 25GB)? [y/N]" (default no; adding them makes the standard setup the default; int8 is not deleted; `--h3-4bit` adds them without asking). It does not ask people who have only the 4-bit weights whether to build int8 (use `--h3-best` for Best quality).
+- For an existing MiniMax-H3-Image, setup checks its main-model cache (in the engine's `models\cache`, e.g. `ckw4a8_adaln_table`; default step count 6, or `H3IMG_STEPS` if you set it in `[components.h3image.env]`) and its text encoder (`models\te`). If either is missing, setup asks "いま作りますか? [Y/n]" (build it now?); Enter (yes) runs the engine's `scripts\prepare_models.py --build-cache 6` (about an hour, uses the GPU; another about 57GB download if the text encoder is missing too). On n, or when not run from a terminal, it only prints the command.
+- If MiniMax-H3-Image has no text encoder and MiniMax-H3 has the 32B one (`models\prequant\te_bnb-4bit_prune1`, built when MiniMax-H3 ran in its 32gb / 48gb tier, i.e. on cards of roughly 20–48GB or in the studio's share mode, which gives it the 32gb tier even on 80–96GB cards; the unpruned encoder built by the 80gb / 96gb tiers is not reused), setup points the image engine at it by writing `H3IMG_TE_DIR` under `[components.h3image.env]` in `studio.local.toml` (the two engines use the same text encoder; this skips the download and the quantization). `unify_te`: when both engines are installed, in the same place (not an external warehouse), with 20GB+ of total VRAM, setup makes the 32B text encoder a single copy: if neither has it, the image engine's preparation builds it at `<H3's te_prequant_dir>/te_bnb-4bit_prune1` (`H3IMG_TE_DIR`) and the video engine uses it on its first start; if only the image engine has it, setup moves it to the video engine's place (same file system only); if only the video engine has it, the image engine uses it; if both have separate copies, nothing is deleted and setup only says so.
+
+### Upgrading (v2.x to v3.0.0)
+
+Your outputs, settings and installed models carry over; no reinstall is needed. The standard setup of 3.0.0 is a feature of the video engine (MiniMax-H3), so **update both the studio and the video engine**.
+
+**About the preview**: 3.0.0 has not been tested enough beyond the author's PC. Before upgrading, note how to go back to the current version (v2.5.9). setup does not delete the int8 weights, so going back needs no new download (a PC newly installed with only the 4-bit weights has no int8, so v2 would have to download the video engine's weights).
+
+To go back (with the studio stopped):
+
+```powershell
+cd C:\h3-creator-studio
+git checkout v2.5.9
+cd components\minimax-h3
+git checkout 6cedc6e
+.\scripts\install.bat
+```
+
+To return to the latest, run `git checkout main` and then `git pull` in each.
+
+**Steps** (Windows; on Linux read `.bat` as `.sh` and `\` as `/`):
+
+1. Stop the studio (`Ctrl+C` in the `run.bat` window).
+2. Update the studio.
+
+   ```powershell
+   cd C:\h3-creator-studio
+   git pull
+   ```
+
+3. Update the video engine (if `dir` in `studio.local.toml` points elsewhere, do it there).
+
+   ```powershell
+   cd components\minimax-h3
+   git pull
+   .\scripts\install.bat
+   cd ..\..
+   ```
+
+   On Linux, `bash scripts/install.sh`.
+
+4. Run setup. On a 28GiB+ PC, add `--h3-4bit` to use the standard setup (without it setup asks once whether to add it; the default is no).
+
+   ```powershell
+   .\setup.bat --h3-4bit
+   ```
+
+   On PCs under 28GiB and the lite edition, plain `.\setup.bat` is enough (nothing extra is downloaded).
+
+**What is downloaded on top**
+
+| PC | Added | Download | Disk |
+|---|---|---|---|
+| 28GiB+ and adding the 4-bit weights (`--h3-4bit`, or y to the question) | The three below plus the pruned model's config files (a few MB) | about 31GB | +about 31GB |
+| 28GiB+ without adding them | Nothing; it keeps running Best quality (int8) as in v2 | 0 | 0 |
+| Under 28GiB, lite edition | Nothing | 0 | 0 |
+
+Weights added with the 4-bit setup (inside the video engine's folder):
+
+| Weight | Source | Download | Disk | Location |
+|---|---|---|---|---|
+| 4-bit (W4A8) base (text to video, first/last frames) | `minimax_h3_fl2va_pruned_w4a8_mixed.safetensors` from Kijai/MiniMax-H3-experimental | about 12GB | about 12.5GB | `models\prequant\transformer_base_pruned_ck_w4a8` (converted) |
+| 4-bit (W4A8) reference model (reference mode, music videos, short videos) | `minimax_h3_ref2va_pruned_w4a8_mixed.safetensors` from the same repository | about 12GB | about 12.5GB | `models\prequant\transformer_ref_pruned_ck_w4a8` (converted) |
+| fp16 video VAE | `vae/minimax_h3_video_vae_fp16.safetensors` from unsloth/MiniMax-H3-GGUF | about 5.2GB | about 5.2GB | `models\vae_fp16` (converted) |
+| turbo LoRA (look "Crisp") | `minimax_h3_ref2v_turbo_8step_v1.0_768p_bf16.safetensors` from lightx2v/Minimax-h3-Turbo | about 1.4GB | about 1.4GB | Hugging Face cache |
+
+- The downloaded originals are deleted after conversion. During conversion, the original and the converted file take about 12GB extra for a while.
+- The turbo LoRAs for "Soft" and for text to video (4-step) are already there from v2; if not, they are fetched too (about 1.4GB each).
+- The int8 weights are not deleted. Choosing Best quality in the engine panel runs the same setup as v2.
+- Adding the 4-bit weights makes the standard setup the default. Switch back to Best quality in the engine panel, MiniMax-H3 row.
+- You can add the 4-bit weights later as well (`setup --h3-4bit`).
+
+**What setup also does**
+
+- In the video engine's Hugging Face cache, it deletes bf16 originals left behind although the quantized version exists, and folders of unused revisions (it prints how much it freed).
+- If the 32B text encoder (about 17GB) exists only in the image engine, it moves it to the video engine's location so both use one copy (no download or copy; the video engine then skips a 66.7GB download on its first start). If each engine has its own copy, it only tells you that one can be deleted; setup deletes nothing.
+
+**After upgrading**
+
+- Music videos and short videos made in v2 count as made with "Best quality / Soft". Redoing a scene with the standard setup can change the look, so a warning is shown.
+- In the standard setup on 32GB-class GPUs, a clip's pixels × seconds is capped at 15.5 million. Resuming a project that exceeds it is refused; switch to Best quality in the engine panel first, then resume.
 
 ## Starting and using it
 
@@ -525,6 +607,8 @@ git pull
 
 `--no-models` updates the supervisor's environment (`.venv`), clones any missing engines, and checks each engine's environment (quick if already done). Engine models are left alone.
 
+To move from v2.x to v3.0.0, the video engine is updated too and the standard setup's weights are added, so follow "[Upgrading (v2.x to v3.0.0)](#upgrading-v2x-to-v300)".
+
 **To reinstall an engine**, delete its folder and run `setup` again (only the deleted folder is set up from cloning onward). setup never deletes folders pointed to by `dir` in `studio.local.toml`; delete those yourself.
 
 ## Using it from an AI agent (optional)
@@ -597,8 +681,8 @@ Engine names are `h3` / `h3image` / `ace` / `aivis`.
   4. When it's done, start the studio with `run.bat` and press **Resume** on the failed project. The song analysis and direction are kept; only the scenes are redone (if it was refused before it started, just make it again).
   5. Alternatively, run `.\setup.bat --only h3` (`./setup.sh --only h3` on Linux). It checks the caches, asks "いま作りますか?" (build them now?), and runs the same command.
 - **Music Video / Short Video / "From reference" fails with "CUDA out of memory. Tried to allocate 6.87 GiB … 6.88 GiB allowed"** (Windows; reported on 8GB, 12GB and 16GB cards): by default the video engine reads reference images upscaled to a 2048px short edge, and on Windows that attention step allocates about 6.9GB at once (Windows builds of PyTorch appear to lack the memory-saving path the Linux builds use; on Linux the same work peaks at 7GB even under a 16GB Windows-like cap). The studio now sets `H3_REF_IMAGE_SHORT_EDGE=768` on cards under 14GB (any OS) and `1024` on Windows cards of 14GB and up, so this no longer happens after updating (768 is what ran the Music Video on an RTX 4060 Laptop 8GB; memory falls with the square of the upscale, so 1024 needs about 1/16). If it still happens, write `H3_REF_IMAGE_SHORT_EDGE = "768"` under `[components.h3.env]` in `studio.local.toml` (slightly less reference detail; smaller is faster). 6GB cards are untested on real hardware (a Linux emulation with a 6GB cap passed, but it cannot reproduce the heavier Windows attention step).
-- **Setup printed 「原本を削除できません…」 (cannot delete the source) / the disk shrank more than expected**: the video engine's preparation fetches the bf16 shards (about 4.6GB each) one at a time, quantizes them and deletes each one, but on Windows a Defender scan or the search indexer can hold the file so the delete fails and the shard is left behind (the cache itself is fine). A current engine deletes them again at the end, and setup, on its next run, removes snapshot folders of versions no longer in use (`snapshots\\<hash>` fetched before the publisher updated the model; not the one named in `refs\\main`) and the shards whose int8 cache is complete (`%USERPROFILE%\.cache\huggingface\hub\models--MiniMaxAI--MiniMax-H3\snapshots\...\transformer` and `transformer_ref`, files named `diffusion_pytorch_model-*.safetensors`), printing how many GB it freed. If you delete them by hand, delete only those files, with the engine and the studio stopped (keep the small `.json`, `vae` etc.).
-- **Image generation fails with "The image engine (MiniMax-H3-Image) has not finished preparing its models (the text encoder is missing)"** (the Image tab shows the same note): setup was stopped midway, or an engine that was already there was accepted without its models being prepared. Stop the studio, then run `.\setup.bat --only h3image` (Linux: `./setup.sh --only h3image`) to the end (preparing the text encoder downloads about 67GB).
+- **Setup printed 「原本を削除できません…」 (cannot delete the source) / the disk shrank more than expected**: the video engine's preparation fetches the bf16 shards (about 4.6GB each) one at a time, quantizes them and deletes each one, but on Windows a Defender scan or the search indexer can hold the file so the delete fails and the shard is left behind (the cache itself is fine). A current engine deletes them again at the end, and setup, on its next run, removes snapshot folders of versions no longer in use (`snapshots\\<hash>` fetched before the publisher updated the model; not the one named in `refs\\main`) and the shards whose int8 cache is complete (`%USERPROFILE%\.cache\huggingface\hub\models--MiniMaxAI--MiniMax-H3\snapshots\...\transformer` and `transformer_ref`, files named `diffusion_pytorch_model-*.safetensors`), printing how many GB it freed. The original text encoder (the `model-*-of-00014.safetensors` files under `text_encoder` in the same place, 14 files, 66.7GB; the video engine fetches all of it on its first start if the image engine is absent) is deleted too, on any OS, when the video engine has the quantized one (`models\prequant\te_bnb-4bit_prune1`) and the image engine does not need it (it has the quantized one, or is not installed). On PCs with 70GB (decimal) or more of total VRAM (the 80gb / 96gb tiers), which build the text encoder from the bf16 original without pruning it, setup does not offer to delete the original and keeps it. If you delete them by hand, delete only those files, with the engine and the studio stopped (keep the small `.json`, `vae` etc.).
+- **Image generation fails with "The image engine (MiniMax-H3-Image) has not finished preparing its models (the text encoder is missing)"** (the Image tab shows the same note): setup was stopped midway, or an engine that was already there was accepted without its models being prepared. Stop the studio, then run `.\setup.bat --only h3image` (Linux: `./setup.sh --only h3image`) to the end (preparing the text encoder downloads about 57GB).
 - **The first image takes over an hour / downloads keep going** (RAM fills up repeatedly): MiniMax-H3-Image's main-model cache (per step count, about 11GB) is missing, so the first generation fetches the bf16 model (about 62GB) one shard at a time and quantizes it. Earlier versions of setup did not build this cache. If you wait, it is fast afterwards (the job shows "Building the main-model cache (first time only)"). To build it ahead, stop the studio and run in PowerShell `cd <h3image folder>; .\.venv\Scripts\python.exe scripts\prepare_models.py --build-cache 6` (Linux: `cd <h3image folder> && .venv/bin/python scripts/prepare_models.py --build-cache 6`; uses the GPU). `.\setup.bat --only h3image` also checks and builds it. If you use 2 or 6 steps, list those too.
 - **A job says "GPU の空きを待っています"** (waiting for free GPU): another engine is generating and the next one can't load until it finishes. It starts automatically when that's done (you can also cancel).
 - **setup failed partway**: the failed step and a command to redo just that step are shown on screen. Fix the cause and run setup again to continue from there.

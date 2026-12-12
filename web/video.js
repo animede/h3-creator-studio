@@ -9,6 +9,7 @@
   const refs = [];                  // 参照(生成物のレコード)。順番が意味を持つ
   const frames = { first: null, last: null };
   let mode = "t2va";
+  let clears = 0;                   // 「入力をクリア」を押した回数(待っている答えが、消したあとの欄に入らないように)
 
   const vd = (id) => $("vd-" + id);
   const hasRefs = () => mode === "ref2va" || mode === "still";
@@ -49,9 +50,12 @@
     render();
   }
   studio.on.tab.push((tab) => { if (tab === "video") loadRefHint(); });
+  H3SET.onChange(() => render());      // 構成が変わったら、仕上がりの欄を出し入れする
+  wireH3Line(vd("h3line"));
 
   function render() {
     const refMode = mode === "ref2va" || (mode === "still" && refs.length > 0);      // still は参照があれば Ref2I
+    vd("finish-fld").hidden = !(refMode && H3SET.info && H3SET.info.finish_choices);      // 仕上がり(標準 / 高速)は、参照モードで、標準の構成のときだけ
     vd("refcache").hidden = !(refHint && refMode);
     vd("refcache").textContent = refHint;
     vd("frames").hidden = mode !== "fl2va";
@@ -235,6 +239,7 @@
     if (!text) { note.textContent = t("読み上げる文を入れてください"); return; }
     if (!speakersLoaded) { loadSpeakers(); return; }      // 話者を読めていない: 読み直す(結果は下の案内に出る)
     if (!vd("tts-speaker").value) { note.textContent = t("話者を選んでください"); return; }
+    const gen = clears;                      // 待っている間に「入力をクリア」を押されたら、欄には反映しない(音声はギャラリーに残る)
     vd("tts-go").disabled = true;
     note.textContent = t("音声を作っています…");
     try {
@@ -243,6 +248,7 @@
       const js = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof js.detail === "string" ? js.detail : t("入力を確認してください"));
       await loadGallery();                       // 先に台帳へ載せる(載っていない参照は外される)
+      if (gen !== clears) return;
       vd("tts-audio").src = js.url;
       vd("tts-audio").hidden = false;
       note.textContent = mode === "ref2va" && addRef(js) ? t("音声を作って、参照に加えました") : t("音声を作りました(ギャラリーにあります)");
@@ -273,6 +279,7 @@
     if (mode === "still") {
       kind = refs.length ? "h3.ref2i" : "h3.t2i";
       if (refs.length) params.references = refs.map((r) => r.id);
+      if (refs.length && !vd("finish-fld").hidden) params.finish = vd("finish").value;
     } else {
       params.seconds = +vd("secs").value;
       if (mode === "t2va") kind = "h3.t2va";
@@ -287,6 +294,7 @@
         params.references = refs.map((r) => r.id);
         if (!vd("match-fld").hidden && vd("match").checked) params.seconds = 0;
         params.vocal_lock = !vd("vocal-fld").hidden && vd("vocal").checked;
+        if (!vd("finish-fld").hidden) params.finish = vd("finish").value;
       }
     }
     showMsg("");
@@ -299,7 +307,38 @@
   vd("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !vd("go").disabled) generate(); });
 
   wireEnhance({ tab: "video", ta: vd("prompt"), btn: vd("enh"), undo: vd("enh-undo"), note: vd("enh-note"), showMsg,
-    body: () => ({ task: mode === "still" ? "t2va" : mode, seconds: +vd("secs").value }) });
+    body: () => ({ task: mode === "still" ? "t2va" : mode, seconds: +vd("secs").value }),
+    epoch: () => clears });               // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
+
+  // ---- 入力をクリア: プロンプト・フレーム・参照・読み上げの文を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
+  // 作ったもの(ギャラリー・生成中のジョブ)は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
+  const CLEAR_SKIP = { "tts-speaker": "画像・音楽タブ等と共通の好み(localStorage の tts-style)" };   // i18n-skip
+
+  function resetField(f) {
+    if (f.type === "checkbox") f.checked = f.defaultChecked;
+    else if (f.tagName === "SELECT") { const o = [...f.options].find((x) => x.defaultSelected) || f.options[0]; if (o) f.value = o.value; }
+    else f.value = f.defaultValue;
+  }
+
+  function clearInputs() {
+    const typed = vd("prompt").value.trim() || vd("tts-text").value.trim() || frames.first || frames.last || refs.length;
+    if (typed && !confirm(t("入力をすべて消して、最初の状態に戻しますか?(作ったものはギャラリーにそのまま残ります)"))) return;
+    clears++;
+    refs.length = 0;
+    frames.first = frames.last = null;
+    for (const id of ["prompt", "style", "res", "finish", "secs", "match", "vocal", "seed", "random", "tts-text", "tts-speed"]) resetField(vd(id));
+    vd("seed").disabled = vd("random").checked;
+    vd("style").dispatchEvent(new Event("change"));          // 画風の案内を合わせる
+    vd("tts-speed").dispatchEvent(new Event("input"));       // 話速の表示を合わせる
+    vd("tts-note").textContent = "";
+    vd("tts-audio").hidden = true;                           // 作った音声はギャラリーに残る。ここの再生欄だけ閉じる
+    vd("tts-audio").removeAttribute("src");
+    vd("enh-undo").hidden = true;                            // 強化の「元に戻す」と注記も消す(通信中なら、答えは wireEnhance が捨てる)
+    vd("enh-note").textContent = "";
+    setMode("t2va");                                         // 作り方を最初に戻す(showMsg("") と render も走る)
+    showMsg(t("入力をクリアしました"));
+  }
+  vd("clear").onclick = clearInputs;
 
   // ---- プリセット(入力欄の値だけ。参照・フレーム・読み上げ(TTS)は含めない) ----
 

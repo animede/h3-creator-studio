@@ -33,12 +33,12 @@ MARKERS = ("transformer_adaln_table.safetensors", "transformer_int8wo_adaln_tabl
 CACHE_GB = {"ck-w4a8": 11, "int8wo": 19}                                         # ディスク上の大きさの目安(1 ステップ数あたり)
 
 
-# エンジンの量子化済みテキストエンコーダ(models/te、約 17GB)。prepare_models.py が 66.7GB を取得して作る。無いまま生成すると、エンジンは
+# エンジンの量子化済みテキストエンコーダ(models/te、約 17GB)。prepare_models.py が使う 51 層分のシャード 12 本(約 57GB)を 1 本ずつ取得して作る。無いまま生成すると、エンジンは
 # 「text_encoder キャッシュが見つかりません: <場所>(H3IMG_TE_DIR)」で失敗する(app/engine.py _load_te。2026-11-26、Windows の実機)
 TE_MISSING = "text_encoder キャッシュが見つかりません"
 TE_MISSING_MESSAGE = ("画像のエンジン(MiniMax-H3-Image)のモデルの準備が終わっていません(テキストエンコーダがありません)。"
                       "スタジオを止めてから setup.bat --only h3image(Linux は ./setup.sh --only h3image)を最後まで実行してください"
-                      "(テキストエンコーダの準備で約 67GB を取得します)")
+                      "(テキストエンコーダの準備で約 57GB を取得します)")
 
 
 def _is_win(plat: str = None) -> bool:
@@ -136,7 +136,7 @@ PREPARE_ENV_KEYS = ("H3IMG_MODELS_DIR", "H3IMG_TE_DIR", "H3IMG_CACHE_DIR")     #
 
 def prepare_command(img_dir, steps, plat: str = None, env: dict = None) -> str:
     """画面・setup に出す 1 行(Windows は PowerShell 向けに cd; で続ける)。env に置き場所の環境変数(H3IMG_TE_DIR など)があれば前置する
-    (無いと、動画のエンジンのテキストエンコーダを使う設定で 67GB の取得が始まる)。"""
+    (無いと、動画のエンジンのテキストエンコーダを使う設定で 約 57GB の取得が始まる)。"""
     argv = " ".join(prepare_argv(steps, plat))
     extra = {k: str(env.get(k)).strip() for k in PREPARE_ENV_KEYS if env and str(env.get(k) or "").strip()}
     if _is_win(plat):

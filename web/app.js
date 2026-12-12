@@ -39,12 +39,105 @@ async function post(url) {
   return r.json();
 }
 
+// H3 の構成・画の傾向・仕上がり(/api/h3/settings。docs/SPEC.md「H3 の構成と仕上がり」)。info.available が false の PC(総 VRAM 28GiB 未満・ライト版)は
+// どれも出さない。finish_choices は、標準の構成で動くとき(= 高速・標準の仕上がりを選べる)
+const H3SET = {
+  info: null, subs: [],
+  onChange(fn) { this.subs.push(fn); },
+  set(info) { this.info = info; this.subs.forEach((fn) => { try { fn(info); } catch (e) { console.error(e); } }); },
+  async load() {
+    try {
+      const r = await fetch("/api/h3/settings", { headers: langHeaders() });
+      if (r.ok) this.set(await r.json());
+    } catch (e) { /* 読めなければ、いまのまま */ }
+  },
+};
+
+// 仕上がり(標準 / 高速)の欄を、標準の構成のときだけ出す。欄が出ていなければ標準を送る(最高画質のときはサーバが使わない)。送る値を返す関数を返す
+function wireFinish(fld, select, extra) {
+  // extra: 画面側の追加の条件(参照画像が無いショート動画では効かないので隠す)。戻り値の関数の .apply で出し入れを更新できる
+  const apply = () => { fld.hidden = !(H3SET.info && H3SET.info.finish_choices && (!extra || extra())); };
+  H3SET.onChange(apply);
+  apply();
+  const value = () => (fld.hidden ? "standard" : select.value);
+  value.apply = apply;
+  return value;
+}
+
+// 作成の画面の 1 行: いまの H3 の構成・画の傾向と、変える場所(構成は作品ごとではなく、エンジンの欄で全体に選ぶ。仕上がりの欄は参照モード × 標準の構成のときだけ)
+function wireH3Line(span) {
+  const apply = () => {
+    const i = H3SET.info;
+    span.hidden = !(i && i.available);
+    if (span.hidden) return;
+    const config = i.config === "standard" ? t("標準の構成") : t("最高画質");
+    const look = i.look_applies === false ? t("画の傾向は効きません") : i.look === "crisp" ? t("くっきり") : i.look === "soft" ? t("やわらか") : t("書いた LoRA");
+    span.textContent = t("動画の H3: {config}・{look}(最高画質 / 標準の構成と画の傾向は、エンジンの欄の MiniMax-H3 の行で変えます)", { config, look });
+  };
+  H3SET.onChange(apply);
+  apply();
+}
+
+// エンジンの欄の H3 の行の下: 構成(標準の構成 / 最高画質)と画の傾向(くっきり / やわらか)。変えると保存し、H3 が載っていれば止める(次の生成で読み直す)
+function buildH3Box() {
+  const b = { box: el("div", "h3box"), cfg: el("select"), look: el("select"), note: el("span", "h3note"), err: el("span", "storeerr") };
+  b.box.hidden = true;
+  for (const [v, ja] of [["standard", t("標準の構成")], ["best", t("最高画質")]]) b.cfg.append(new Option(ja, v));
+  for (const [v, ja] of [["crisp", t("くっきり")], ["soft", t("やわらか")]]) b.look.append(new Option(ja, v));
+  b.cfg.title = t("標準の構成: 4bit のモデルを常駐させて速く動かします(32GB のカードでも動きます)。最高画質: これまでの構成です");
+  b.look.title = t("画の傾向: 参照モード(MV・ショート・動画の参照)の turbo LoRA を替えます。どの仕上がりにも効きますが、文章から動画は常に 4step です");
+  const lab = (text, sel) => { const l = el("label", "h3sel", text + " "); l.append(sel); return l; };
+  b.box.append(lab(t("H3 の構成"), b.cfg), lab(t("画の傾向"), b.look), b.note, b.err);
+  const save = async (which) => {
+    // 触った欄だけ送る(両方送ると、未設定の構成が「いまの実効値」で書かれて固定され、あとで 4bit を入れても標準の構成に上がらない)
+    b.cfg.disabled = b.look.disabled = true;
+    b.err.textContent = "";
+    try {
+      const r = await fetch("/api/h3/settings", { method: "PUT", headers: langHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(which === "look" ? { look: b.look.value } : { config: b.cfg.value }) });
+      const js = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(js.detail || r.statusText);
+      b.saved = js.restarting ? t("保存しました。H3 を止めました(次の生成で、新しい設定で起動し直します)") : t("保存しました。次に H3 を起動するときから効きます");
+      b.savedState = js.state;          // H3 の状態が変わったら(起動し直した)、この知らせは消す
+      H3SET.set(js);
+    } catch (e) {
+      b.err.textContent = t("失敗: {error}", { error: e.message || e });
+      b.saved = "";
+      renderH3Box(b);      // 選択を、いまの設定に戻す
+    }
+    b.cfg.disabled = b.look.disabled = false;
+  };
+  b.cfg.onchange = () => save("config");
+  b.look.onchange = () => save("look");
+  H3SET.onChange(() => renderH3Box(b));
+  return b;
+}
+
+function renderH3Box(b) {
+  const i = H3SET.info;
+  b.box.hidden = !(i && i.available);
+  if (b.box.hidden) return;
+  if (b.saved && b.savedState !== undefined && i.state !== b.savedState) b.saved = "";      // 起動し直したので「保存しました…」は役目を終えた
+  b.cfg.value = i.saved.config || i.config;
+  b.look.value = i.saved.look;
+  const manual = Object.keys(i.manual || {});
+  const lines = [];
+  if (manual.length) lines.push(t("studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config}・{look} で動きます)",
+    { keys: manual.join(" / "), config: i.config === "standard" ? t("標準の構成") : t("最高画質"), look: i.look === "crisp" ? t("くっきり") : i.look === "soft" ? t("やわらか") : t("書いた LoRA") }));
+  if (i.warning) lines.push(i.warning);
+  if (i.look_applies === false) lines.push(t("この最高画質の構成(占有モードで総 VRAM 40GB 以上、または共有の利用枠 48GiB 以上の級)は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効きません"));
+  if (i.size_cap) lines.push(t("標準の構成の動画の大きさは「画素 × 秒」{n} 万まで(1344×768 で 15 秒)。超える組は、設定で最高画質に切り替えれば作れます", { n: Math.round(i.size_cap / 1e4) }));
+  if (b.saved) lines.push(b.saved);
+  b.note.textContent = lines.join(" / ");
+  b.box.classList.toggle("warn", !!i.warning);
+}
+
 function buildRow(name, c) {
   const row = el("div", "row");
   const parts = {
     label: el("span", "label", c.label), badge: el("span", "badge"), tag: el("span", "tag", "GPU"),
     ext: el("span", "tag ext", t("外部")), port: el("span", "meta"), rss: el("span", "meta"),
-    btns: el("span", "btns"), log: el("pre", "log"), store: buildStoreBox(name),
+    btns: el("span", "btns"), log: el("pre", "log"), store: buildStoreBox(name), h3: name === "h3" ? buildH3Box() : null,
   };
   parts.log.hidden = true;
   const mk = (text, fn) => { const b = el("button", "", text); b.onclick = fn; parts.btns.append(b); return b; };
@@ -55,7 +148,7 @@ function buildRow(name, c) {
     if (openLogs.has(name)) { openLogs.delete(name); parts.log.hidden = true; }
     else { openLogs.add(name); parts.log.hidden = false; await refreshLog(name); }
   });
-  row.append(parts.label, parts.badge, parts.tag, parts.ext, parts.port, parts.rss, parts.btns, parts.store.box, parts.log);
+  row.append(parts.label, parts.badge, parts.tag, parts.ext, parts.port, parts.rss, parts.btns, parts.store.box, ...(parts.h3 ? [parts.h3.box] : []), parts.log);
   $("rows").append(row);
   rows[name] = parts;
 }
@@ -227,6 +320,7 @@ function render(s) {
     const r = rows[name];
     r.badge.textContent = STATE_LABEL[c.state] || c.state;
     r.badge.className = "badge " + c.state;
+    if (name === "h3" && r.h3state !== c.state) { r.h3state = c.state; H3SET.load(); }      // 起動・停止のあと、4bit の有無や効いている値を読み直す
     r.tag.hidden = !c.gpu_resident;
     r.tag.textContent = c.budget_mib ? `GPU ${gib(c.budget_mib)} GiB` : "GPU";      // share のときは利用枠つき
     r.ext.hidden = !c.external;

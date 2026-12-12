@@ -304,6 +304,13 @@ const I18N_EN = {
   "ショート": "Short",
   "ショート動画": "Short Video",
   "ショート動画を作る": "Make short video",
+  "入力をクリア": "Clear inputs",
+  "物語・曲・セリフ・参照画像・人物の説明を外し、ほかの欄も最初の値に戻します(話者の選びと、作った制作はそのまま)":
+    "Removes the story, song, lines, reference images and character description, and puts the other fields back to their first values (the chosen speaker and the projects you made stay)",
+  "入力をすべて消して、最初の状態に戻しますか?(作った制作はそのままです)": "Clear all inputs and go back to the first state? (The projects you made stay.)",
+  "入力をクリアしました": "Cleared the inputs",
+  "入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)": "Puts every input back to its first value (what you made stays in the gallery)",
+  "入力をすべて消して、最初の状態に戻しますか?(作ったものはギャラリーにそのまま残ります)": "Clear all inputs and go back to the first state? (What you made stays in the gallery.)",
   "ショート動画を作ると、ここに進み具合とシーンが並びます": "Create a short video to see its progress and scenes here",
   "ショート動画を始められませんでした: {error}": "Could not start the short video: {error}",
   "シード": "Seed",
@@ -542,7 +549,7 @@ const I18N_EN = {
   "左へパン": "Pan left",
   "幅": "Width",
   "幅(px)": "Width (px)",
-  "幅・高さを直接指定(256〜1344、32 の倍数に丸めます)。画質の欄は使いません": "Set width and height directly (256–1344, rounded to multiples of 32). Quality is not used.",
+  "幅・高さを直接指定(256〜1344、32 の倍数に丸めます)。解像度の欄は使いません": "Set width and height directly (256–1344, rounded to multiples of 32). Resolution is not used.",
   "強化しています…(エンジンや LLM を起こすので、数分かかることがあります)": "Enhancing... (this wakes up the engine or LLM, so it may take a few minutes)",
   "ダウンロード中": "Downloading",
   "LLM の実行ファイル(llama-server)": "the LLM program (llama-server)",
@@ -946,6 +953,36 @@ const I18N_EN = {
     "Download the {label} weights again onto the internal SSD? This can take a long time depending on your connection.",
   "内蔵の SSD に入れ直しています…": "Reinstalling onto the internal SSD…",
   "{label} を内蔵の SSD に入れ直しています…": "Reinstalling {label} onto the internal SSD…",
+  // H3 の構成・画の傾向・仕上がり(web/app.js・mv.js・short.js・video.js。docs/SPEC.md)
+  "(低 VRAM)": " (low VRAM)",
+  "動画の H3: {config}・{look}(最高画質 / 標準の構成と画の傾向は、エンジンの欄の MiniMax-H3 の行で変えます)":
+    "Video H3: {config} / {look} (change Best quality / Standard setup and the Look in the MiniMax-H3 row of the Engines panel)",
+  "画の傾向: 参照モード(MV・ショート・動画の参照)の turbo LoRA を替えます。どの仕上がりにも効きますが、文章から動画は常に 4step です":
+    "Look: swaps the turbo LoRA for reference mode (Music Video, Short Video, Video with a reference). Applies to every finish; text-to-video is always 4-step",
+  "この最高画質の構成(占有モードで総 VRAM 40GB 以上、または共有の利用枠 48GiB 以上の級)は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効きません":
+    "This Best-quality setup (exclusive mode with 40GB+ total VRAM, or a shared H3 budget of 48GiB+) runs 30 steps without a turbo LoRA, so the Look has no effect",
+  "画の傾向は効きません": "Look has no effect",
+  "標準の構成": "Standard setup",
+  "最高画質": "Best quality",
+  "くっきり": "Crisp",
+  "やわらか": "Soft",
+  "H3 の構成": "H3 setup",
+  "画の傾向": "Look",
+  "標準の構成: 4bit のモデルを常駐させて速く動かします(32GB のカードでも動きます)。最高画質: これまでの構成です":
+    "Standard setup: keeps the 4-bit model resident so it runs fast (works on 32GB cards). Best quality: the setup used until now",
+  "保存しました。H3 を止めました(次の生成で、新しい設定で起動し直します)": "Saved. H3 was stopped (it restarts with the new setting on the next generation)",
+  "保存しました。次に H3 を起動するときから効きます": "Saved. It takes effect the next time H3 starts",
+  "書いた LoRA": "the LoRA you wrote",
+  "studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config}・{look} で動きます)":
+    "{keys} is written in [components.h3.env] of studio.local.toml, so that value wins (H3 currently runs as {config} / {look})",
+  "標準の構成の動画の大きさは「画素 × 秒」{n} 万まで(1344×768 で 15 秒)。超える組は、設定で最高画質に切り替えれば作れます":
+    "With the standard setup, a video can be up to {n} ten-thousand pixel-seconds (1344×768 for 15 s). A larger one can be made by switching to Best quality in the settings",
+  "仕上がり": "Finish",
+  "高速(プレビュー向け)": "Fast (for previews)",
+  "高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます":
+    "Fast is for previews (the reference images are read smaller, so faces drift a little from the reference; the video still goes to the gallery). Selectable only with the standard setup",
+  "参照モードの仕上がり。高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます":
+    "Finish for reference mode. Fast is for previews (the reference images are read smaller, so faces drift a little from the reference; the video still goes to the gallery). Selectable only with the standard setup",
 };
 
 // 読み込んだら、すぐ画面の文字を訳す(スクリプトは body の最後にあるので、要素はもうある)。上の「日本語 / English」の切り替えもつなぐ

@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import angles, edition, editclip, facecheck, genres, h3cache, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import angles, edition, editclip, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -153,6 +153,77 @@ def api_status():
             "llm": app.state.llm.panel() if getattr(app.state, "llm", None) is not None else None,
             "version": __version__,          # 同梱 LLM(llama-server)の状態。エンジンの欄に出す(止めるのは /api/llm/stop)
             "edition": edition.info()}       # 版(フル / ライト)と、画像・音楽を作る部品。画面の題名もこれで変わる
+
+
+# ---- H3 の構成と画の傾向(設定。studio/h3config.py) ----
+
+def _total_mib() -> Optional[int]:
+    """管理する GPU の総 VRAM(MiB)。管理役が起動時に測った値、無ければ監視の値、無ければ nvidia-smi。"""
+    sched = app.state.sched
+    if getattr(sched, "total_mib", None):
+        return sched.total_mib
+    gpu_info = app.state.monitor.snapshot().get("gpu") if getattr(app.state, "monitor", None) is not None else None
+    return (gpu_info or {}).get("total_mib") or h3config.total_mib(sched)
+
+
+FINAL_PROJECT_STATES = ("completed", "failed", "cancelled", "paused")
+
+
+def _project_in_progress() -> bool:
+    """MV・ショート動画の制作が進んでいるか(シーンのジョブの合間も含む)。進んでいる間に H3 の構成を変えると、1 つの作品の中で構成が混ざる。"""
+    for director in (getattr(app.state, "mv", None), getattr(app.state, "short", None)):
+        if director is not None and any(p.get("state") not in FINAL_PROJECT_STATES for p in director.list(200)):
+            return True
+    return False
+
+
+class H3SettingsIn(BaseModel):
+    config: Optional[str] = None     # standard(標準の構成)/ best(最高画質)
+    look: Optional[str] = None       # crisp(くっきり)/ soft(やわらか)
+
+
+def _h3_view() -> dict:
+    sched = app.state.sched
+    comp = sched.comps.get("h3")
+    return {**h3config.view(settings, _total_mib(), getattr(sched, "mode", None)), "state": comp.state if comp else None, "external": bool(comp and comp.external)}
+
+
+@app.get("/api/h3/settings")
+def api_h3_settings():
+    """H3 の構成(標準の構成 / 最高画質)・画の傾向(くっきり / やわらか)・4bit の重みの有無・効いている値(書いた env が勝っているか)。
+    available が false の PC(総 VRAM 28GiB 未満・ライト版)は、画面に出さない。"""
+    return _h3_view()
+
+
+@app.put("/api/h3/settings")
+async def api_h3_settings_put(body: H3SettingsIn):
+    """構成・画の傾向を保存する(studio.local.toml の [h3])。H3 が載っていれば、生成中でなければ止める(次の生成で新しい設定で起動し直す。
+    他のエンジンは止めない)。生成中は 409 で断る。"""
+    sched, total = app.state.sched, _total_mib()
+    if not h3config.available(settings, total):
+        raise HTTPException(400, "この PC では設定できません(総 VRAM 28GiB 以上のフル版だけです)")
+    before = h3config.saved(settings)
+    after = {"config": body.config if body.config is not None else before["config"], "look": body.look if body.look is not None else before["look"]}
+    # 実効の構成・画の傾向(未設定 → 4bit があれば標準の構成、など)が変わるときだけ H3 を止める。保存の値が変わっても実効が同じなら止めない
+    effective = lambda sv: (lambda r: (r["config"], r["look"]))(h3config.resolve(settings, total, saved_override=sv))
+    changed = effective(after) != effective(before)
+    comp = sched.comps.get("h3")
+    loaded = comp is not None and comp.state in ("starting", "ready", "unloaded")
+    if changed:
+        lane = app.state.jobs.lane_status().get("h3") or {}
+        if loaded and ("h3" in getattr(sched, "_busy", {}) or lane.get("running_jobs") or lane.get("queued") or sched.is_busy()):
+            raise HTTPException(409, "H3 が生成中(または順番待ち)なので、設定は変えられません。終わってからもう一度試してください")
+        if _project_in_progress():          # シーンのジョブの合間(lane が空の一瞬)でも、作品の途中で構成を変えない
+            raise HTTPException(409, "MV・ショート動画の制作が進んでいるので、設定は変えられません(作品の中で構成が混ざります)。終わるか一時停止してからもう一度試してください")
+    try:
+        h3config.save(settings, body.config, body.look)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    restarting = False
+    if changed and loaded and not comp.external:
+        sched.launch("stop", "h3")          # H3 のエンジンだけ。次の生成のときに、新しい設定で起動し直す
+        restarting = True
+    return {**_h3_view(), "restarting": restarting}
 
 
 @app.post("/api/components/{name}/{action}")
@@ -518,6 +589,7 @@ class MvIn(BaseModel):
     seed: Optional[int] = None
     background_text: str = "auto"  # 背景の文字の扱い: auto / large / none(画面には出さない)
     style: str = "none"            # 画風(studio/styles.py の id。none は足さない)
+    finish: str = "standard"       # 仕上がり: standard / fast(プレビュー向け)。標準の構成のときだけ効く(studio/h3config.py)
     lipsync: bool = True           # 歌わせる(リップシンク)か、歌わせない(イメージ MV。H3 に音声を渡さない)か
     face_check: bool = True        # 始める前に参照人物画像に顔があるか確かめる(顔照合の道具があるとき)。無ければ 409 で断る。画面は確認のうえ false で再送
 
@@ -527,6 +599,7 @@ class MvRetryIn(BaseModel):
     seed: Optional[int] = None
     direction: Optional[str] = None  # 演出の文(LLM が書く部分)だけを書き換えるとき。公式の形と口・構図の規則は管理役が組み立て直す
     render: bool = True            # False なら書き換えて未生成に戻すだけ(生成は resume で。エージェントが複数シーンをまとめて直す用)
+    finish: Optional[str] = None   # 渡せば、作品の仕上がり(standard / fast)を変えてから作り直す
 
 
 @contextlib.contextmanager
@@ -572,7 +645,8 @@ def api_mv_tools():
 
 def _ref_cache_view() -> dict:
     """{needed: この PC で要るか, ready: あるか, hint: 要るのに無いときの案内(作るコマンドつき)か null}。画面はフォームの上に hint を出す。"""
-    st = h3cache.ref_cache_state()
+    total = _total_mib()
+    st = h3cache.ref_cache_state(total_mib=total)
     return {"needed": st["needed"], "ready": st["ready"], "hint": h3cache.ref_cache_hint(st)}
 
 
@@ -888,7 +962,7 @@ async def api_facecheck_image(body: FaceImageIn):
 @app.post("/api/mv")
 async def api_mv_create(body: MvIn):
     with _mv_errors():
-        h3cache.check_ref_cache()       # MV のシーンは全部 Ref2VA。キャッシュが要るのに無ければ、曲の分離と演出に数分かける前に断る
+        h3cache.check_ref_cache(total_mib=_total_mib())       # MV のシーンは全部 Ref2VA。キャッシュが要るのに無ければ、曲の分離と演出に数分かける前に断る
     await _face_gate(body.image_id, body.face_check)
     with _mv_errors():
         return _mv_public(app.state.mv.create(body.model_dump(exclude={"face_check"})))
@@ -991,7 +1065,7 @@ async def api_mv_select_take(pid: str, index: int, take_id: str):
 async def api_mv_retry_scene(pid: str, index: int, body: Optional[MvRetryIn] = None):
     body = body or MvRetryIn()
     with _mv_errors():
-        return _mv_public(app.state.mv.retry_scene(pid, index, body.prompt, body.seed, body.direction, body.render))
+        return _mv_public(app.state.mv.retry_scene(pid, index, body.prompt, body.seed, body.direction, body.render, body.finish))
 
 
 @app.delete("/api/mv/{pid}")
@@ -1029,6 +1103,7 @@ class ShortIn(BaseModel):
     background_text: str = "auto"
     face_check: bool = True        # MvIn と同じ(役割「人物」の画像)
     style: str = "none"            # 画風(studio/styles.py の id)
+    finish: str = "standard"       # 仕上がり(MvIn と同じ)
     final_audio: str = "auto"      # auto / none(映像だけ)
     subtitles: bool = False        # セリフのテロップ(字幕)を焼き込む(セリフがあるときだけ意味がある)
     character: str = ""            # 人物の説明(空なら、画像のプロンプト → 画像を見て作る)
@@ -1068,7 +1143,7 @@ def api_short_list(limit: int = 100):
 async def api_short_create(body: ShortIn):
     with _mv_errors():
         if body.images:       # 参照画像があると、シーンを Ref2VA で作る(画像が無ければ、セリフがあっても画面の外の声なので T2VA だけ)
-            h3cache.check_ref_cache()
+            h3cache.check_ref_cache(total_mib=_total_mib())
     await _face_gate(next((im.id for im in body.images if im.role == "person"), None), body.face_check)
     with _mv_errors():
         return _mv_public(app.state.short.create(body.model_dump(exclude={"face_check"})))
@@ -1123,7 +1198,7 @@ async def api_short_select_take(pid: str, index: int, take_id: str):
 async def api_short_retry_scene(pid: str, index: int, body: Optional[MvRetryIn] = None):
     body = body or MvRetryIn()
     with _mv_errors():
-        return _mv_public(app.state.short.retry_scene(pid, index, body.prompt, body.seed, body.direction, body.render))
+        return _mv_public(app.state.short.retry_scene(pid, index, body.prompt, body.seed, body.direction, body.render, body.finish))
 
 
 @app.delete("/api/short/{pid}")

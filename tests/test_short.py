@@ -363,6 +363,9 @@ class ShortBase(unittest.IsolatedAsyncioTestCase):
     """台帳(実物)・JobRunner(実物)の上に、short.* のジョブの代わり(偽のハンドラ)を載せて ShortDirector を動かす。"""
 
     def setUp(self):
+        smi = mock.patch("studio.gpu.smi_mib", return_value=None)      # GPU のある PC でも、総 VRAM は管理役の値だけから決める(h3config.total_mib は無ければ測る)
+        smi.start()
+        self.addCleanup(smi.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

@@ -290,6 +290,7 @@ async def run_scene(job: Job, ctx: Ctx) -> None:
         data["mute"] = "true"
     if scene.get("seed") is not None:
         data["seed"] = str(scene["seed"])
+    data.update(h3.reference_edge_field(ctx, p.get("finish")))        # 仕上がり(標準 / 高速)。標準の構成のときだけ送る
     res, frames = await generate_clip(job, ctx, h3.ENDPOINTS["ref2va"], data, files, tag=tag, scene=scene, p=p, raw=raw, clip=clip)
     await record_scene(job, ctx, "MV", proj["id"], scene, res, clip, thumb, started, frames, tag)
 

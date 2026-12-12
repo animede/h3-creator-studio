@@ -534,7 +534,7 @@ class Scheduler:
         spec = c.spec
         if spec.vram_budget_gb:
             return int(spec.vram_budget_gb * 1024)
-        gb = default_budget_gb(spec.name, self.total_mib) if self.total_mib else None
+        gb = (spec.budget_default(self.total_mib) if getattr(spec, "budget_default", None) else default_budget_gb(spec.name, self.total_mib)) if self.total_mib else None
         return int(gb * 1024) if gb else spec.vram_need_mib
 
     def _budget_of(self, c: Component) -> int:
@@ -825,6 +825,10 @@ class Scheduler:
                     c.budget_mib = self._budget_of(c)
                     budget_env, note = spec.budget_env(c.budget_mib), f"VRAM の利用枠 {c.budget_mib / 1024:.1f}GiB。"
                 # 外付けに置いたエンジン: 外付けを確かめ、要るなら作業場へ写してから、置き場所の環境変数を足して起動する
+                warn = (getattr(spec, "start_note", None) or (lambda: None))()        # 設定どおりには起動できないときの知らせ(黙って変えない)
+                if warn:
+                    log.warning("%s: %s", spec.label, warn)
+                    op.add(warn)
                 env = {**(await self._storage_start(c, op, budget_env)), **budget_env}
                 try:
                     c.proc, c.external = (procman.start(spec, extra_env=env) if env else procman.start(spec)), False

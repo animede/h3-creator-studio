@@ -25,7 +25,7 @@ LANG = contextvars.ContextVar("studio_lang", default="ja")      # いまの要�
 
 # 応答の JSON で、訳す項目の名前(値が文字か、文字の配列のもの)。それ以外(題・プロンプト・歌詞など、利用者のデータ)は訳さない
 MESSAGE_KEYS = frozenset({"detail", "message", "error", "note", "hint", "warning", "wait_reason", "reason", "steps",
-                          "character_note", "label"})
+                          "character_note", "label", "warnings", "h3_warning"})
 
 _JP = re.compile(r"[぀-ヿ一-鿿]")
 _FMT = string.Formatter()
@@ -143,8 +143,8 @@ EN = {
     "{} の Python 環境が不完全です(モジュール {} がありません)。スタジオを止めてから setup.bat --only {}(Linux は ./setup.sh --only {})を実行してください":
         "The Python environment of {0} is incomplete (module {1} is missing). Stop the studio, then run setup.bat --only {2} (Linux: ./setup.sh --only {3})",
     "{} が {} 秒以内に準備できませんでした": "{0} did not become ready within {1} seconds",
-    "画像のエンジン(MiniMax-H3-Image)のモデルの準備が終わっていません(テキストエンコーダがありません)。スタジオを止めてから setup.bat --only h3image(Linux は ./setup.sh --only h3image)を最後まで実行してください(テキストエンコーダの準備で約 67GB を取得します)":
-        "The image engine (MiniMax-H3-Image) has not finished preparing its models (the text encoder is missing). Stop the studio, then run setup.bat --only h3image (Linux: ./setup.sh --only h3image) to the end (preparing the text encoder downloads about 67GB)",
+    "画像のエンジン(MiniMax-H3-Image)のモデルの準備が終わっていません(テキストエンコーダがありません)。スタジオを止めてから setup.bat --only h3image(Linux は ./setup.sh --only h3image)を最後まで実行してください(テキストエンコーダの準備で約 57GB を取得します)":
+        "The image engine (MiniMax-H3-Image) has not finished preparing its models (the text encoder is missing). Stop the studio, then run setup.bat --only h3image (Linux: ./setup.sh --only h3image) to the end (preparing the text encoder downloads about 57GB)",
     "別のエンジン": "another engine",
     "{} は GPU から降ろせませんでした: {}": "{0} could not be unloaded from the GPU: {1}",
     "{} を起動できません({})。終わってからもう一度押してください": "Cannot start {0} ({1}). Press again when it is done",
@@ -395,7 +395,23 @@ EN = {
     "{}には{}を使ってください": "Use {1} for {0}",
     "{}のファイルが見つかりません(削除されたかもしれません)": "The {0} file was not found (it may have been deleted)",
     "コマを抜き出せるのは動画だけです": "Frames can be extracted from videos only",
-    "この GPU({}GB)では {}×{}・{} 秒の動画は生成の途中でメモリ不足になります({})": "On this GPU ({0}GB) a {1}×{2}, {3}-second video runs out of memory while generating ({4})",
+    "この GPU({}GB)では {}×{}・{} 秒の動画は生成の途中でメモリ不足になります({}){}": "On this GPU ({0}GB) a {1}×{2}, {3}-second video runs out of memory while generating ({4}){5}",
+    "。設定で最高画質に切り替えれば作れます": ". It can be made by switching to Best quality in the settings",
+    "{} は {} のいずれかです": "{0} must be one of {1}",
+    "finish は {} のいずれかです": "finish must be one of {0}",
+    "studio.local.toml に [h3] を書けませんでした(h3 が別の形で書かれています)": "Could not write [h3] to studio.local.toml (h3 is written in another form there)",
+    "この PC では設定できません(総 VRAM 28GiB 以上のフル版だけです)": "Not available on this PC (only the full edition with 28GiB or more of VRAM)",
+    "H3 が生成中(または順番待ち)なので、設定は変えられません。終わってからもう一度試してください": "H3 is generating (or has jobs waiting), so the setting cannot be changed. Try again when it has finished",
+    "標準の構成の 4bit の重み(models/prequant/ の transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8)が見つからないので、最高画質で起動します。標準の構成を使うには、4bit の重みを取ってください(setup)":
+        "The 4-bit weights for the standard setup (transformer_base_pruned_ck_w4a8 and transformer_ref_pruned_ck_w4a8 in models/prequant) were not found, so H3 starts in Best quality. Get the 4-bit weights (setup) to use the standard setup",
+    "この作品は {} で作りました。今の設定({})で作り直すと見た目が変わることがあります": "This project was made with {0}. Rebuilding it with the current settings ({1}) may change how it looks",
+    "標準の構成・くっきり": "Standard setup / Crisp", "標準の構成・やわらか": "Standard setup / Soft",
+    "最高画質・くっきり": "Best quality / Crisp", "最高画質・やわらか": "Best quality / Soft",
+    "標準の構成・書いた LoRA": "Standard setup / the LoRA you wrote", "最高画質・書いた LoRA": "Best quality / the LoRA you wrote",
+    "仕上がり「高速」は、この構成(最高画質・総 VRAM 28GiB 未満・ライト版)では効きません(参照画像の短い辺は変えません)":
+        "The Fast finish has no effect in this setup (Best quality, under 28GiB of VRAM, or the lite edition): the reference image short edge is unchanged",
+    "MV・ショート動画の制作が進んでいるので、設定は変えられません(作品の中で構成が混ざります)。終わるか一時停止してからもう一度試してください":
+        "A music video or short video is in progress, so the settings cannot be changed (the setup would change mid-project). Wait for it to finish or pause it, then try again",
     "{}×{} なら {} 秒まで": "up to {2} seconds at {0}×{1}",
     "{}×{} は {} 秒でも大きすぎます": "{0}×{1} is too large even for {2} seconds",
     "、{} 秒なら {}×{} 程度まで": ", or about {1}×{2} for {0} seconds",
@@ -514,6 +530,13 @@ EN = {
         "The MiniMax-H3 cache for the reference modes (Lite edition, transformer_ref_pruned_ck_w4a8, about 12.5GB) is missing. "
         "Music videos, short videos with reference images and the Video tab's reference modes need it. Stop the studio, then run "
         "setup.bat --lite (./setup.sh --lite on Linux) to add it (it fetches Kijai's published 11.8GB weights and converts them)",
+    # 標準の構成の 4bit の重み(h3cache.py STANDARD_MISSING_TEMPLATE)
+    "MiniMax-H3 の標準の構成に要る 4bit の重み(transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8、"
+    "約 25GB)がありません。スタジオを止めてから、setup.bat --h3-4bit(Linux は ./setup.sh --h3-4bit)を実行すると足せます"
+    "(Kijai の公開済みの重み 約 24GB を取得して変換します)。または、設定で最高画質に切り替えてください":
+        "The 4-bit weights the MiniMax-H3 standard setup needs (transformer_base_pruned_ck_w4a8 and transformer_ref_pruned_ck_w4a8, "
+        "about 25GB) are missing. Stop the studio, then run setup.bat --h3-4bit (./setup.sh --h3-4bit on Linux) to add them "
+        "(it fetches Kijai's published weights, about 24GB, and converts them). Or switch to Best quality in the settings",
     # 参照モード用の H3 のキャッシュ(h3cache.py。{} は作るコマンドで、訳さずにそのまま入る)
     "MiniMax-H3 の参照モード用のキャッシュ(transformer_ref_int8、約 32GB)がありません。MV・参照画像を使うショート動画・"
     "動画タブの参照モードに要ります。スタジオを止めてから、次を実行して作ってください(数時間。途中で止めると、作りかけの分は"

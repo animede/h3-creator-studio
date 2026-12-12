@@ -111,13 +111,15 @@ function createTracker(tab, { setBusy, showMsg, onJob = () => {} }) {
 
 // プロンプト強化: textarea の中身を /api/enhance の結果に置き換える。元の文は「元に戻す」(と、そのリンクの吹き出し)に残す。
 //   opts: tab, ta(textarea), btn, undo(リンク), note(説明の文字), body()(tab 固有の追加項目), showMsg
-function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg }) {
+// epoch: タブの「入力をクリア」の回数を返す関数。待っている間に変わったら(クリアされたら)、答えは欄に入れない
+function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg, epoch = () => 0 }) {
   let orig = null;
   undo.onclick = (e) => { e.preventDefault(); if (orig !== null) ta.value = orig; undo.hidden = true; note.textContent = ""; };
   btn.onclick = async () => {
     const text = ta.value.trim();
     if (!text) { showMsg(t("プロンプトを入力してください")); ta.focus(); return; }
     showMsg("");
+    const e0 = epoch();
     btn.disabled = true;
     undo.hidden = true;
     const waiting = t("強化しています…(エンジンや LLM を起こすので、数分かかることがあります)");
@@ -130,6 +132,7 @@ function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg }) {
     try {
       const r = await fetch("/api/enhance", { method: "POST", headers: langHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ tab, text, ...body() }) });
       const js = await r.json().catch(() => ({}));
+      if (epoch() !== e0) { note.textContent = ""; return; }      // 待っている間に入力をクリアされた: 消したあとの欄(新しく書いた文)を上書きしない
       if (!r.ok) throw new Error(typeof js.detail === "string" ? js.detail : t("強化できませんでした"));
       orig = ta.value;
       ta.value = js.text;

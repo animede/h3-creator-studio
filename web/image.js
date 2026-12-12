@@ -4,6 +4,7 @@
 (() => {   // 動画タブと名前がぶつからないよう、タブごとに閉じる
 const MAX_REFS = 16;
 const refs = [];                // 参照画像(生成物のレコード)。並び順が <Picture N> の N
+let clears = 0;                 // 「入力をクリア」を押した回数(待っているプロンプト強化の答えが、消したあとの欄に入らないように)
 
 const im = (id) => $("im-" + id);
 
@@ -157,7 +158,37 @@ im("stop").onclick = () => { im("stop").disabled = true; tracker.stop(); };
 im("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !im("go").disabled) generate(); });
 
 wireEnhance({ tab: "image", ta: im("prompt"), btn: im("enh"), undo: im("enh-undo"), note: im("enh-note"), showMsg,
-  body: () => ({ references: mode === "edit" ? refs.map((r) => r.id) : [] }) });      // edit なら参照付きの強化
+  body: () => ({ references: mode === "edit" ? refs.map((r) => r.id) : [] }),       // edit なら参照付きの強化
+  epoch: () => clears });                 // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
+
+// ---- 入力をクリア: プロンプト・参照画像を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
+// 右側のギャラリー・実行中の生成は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
+const CLEAR_SKIP = {};
+
+function resetField(f) {
+  if (f.type === "checkbox") f.checked = f.defaultChecked;
+  else if (f.tagName === "SELECT") { const o = [...f.options].find((x) => x.defaultSelected) || f.options[0]; if (o) f.value = o.value; }
+  else f.value = f.defaultValue;
+}
+
+function clearInputs() {
+  const typed = im("prompt").value.trim() || refs.length;
+  if (typed && !confirm(t("入力をすべて消して、最初の状態に戻しますか?(作ったものはギャラリーにそのまま残ります)"))) return;
+  clears++;
+  refs.length = 0;
+  for (const id of ["prompt", "style", "angle", "size", "w", "h", "steps", "seed", "random"]) resetField(im(id));
+  im("seed").disabled = im("random").checked;
+  im("enh-undo").hidden = true;                           // 強化の「元に戻す」と注記も消す
+  im("enh-note").textContent = "";
+  syncSizeSelect();
+  im("style").dispatchEvent(new Event("change"));         // 画風・アングルの案内を合わせる
+  im("angle").dispatchEvent(new Event("change"));
+  setMode("t2i");                                         // 作り方も最初の T2I へ(アングル欄・参照欄・注記も合う)
+  renderRefs();
+  renderStepsNote();
+  showMsg(t("入力をクリアしました"));
+}
+im("clear").onclick = clearInputs;
 
 // ---- プリセット(入力欄の値だけ。参照画像は含めない) ----
 
