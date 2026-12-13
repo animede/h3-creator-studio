@@ -636,6 +636,38 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.uri_image(payload), ("image/png", png))                                  # 小さな PNG は、そのまま
         self.assertEqual(llm._users, 0)
 
+    async def test_chat_sampling_overrides_only_the_given_keys(self):
+        seen = []
+        llm = Llm(make_cfg(self.root), transport=self.recorder(seen), poll_s=0.01, settle_s=0)
+        await llm.chat("sys", "user")                                                                   # 上書きなし: 今までの既定のまま
+        await llm.chat("sys", "user", max_tokens=3584, temperature=0.0, sampling={"top_k": 20, "presence_penalty": 1.5, "repeat_penalty": 1.0})
+        default, over = seen
+        self.assertEqual((default["top_k"], default["repeat_penalty"], default["top_p"], default["temperature"]), (64, 1.1, 0.95, 0.8))
+        self.assertNotIn("presence_penalty", default)
+        self.assertEqual((over["top_k"], over["repeat_penalty"], over["presence_penalty"], over["top_p"]), (20, 1.0, 1.5, 0.95))
+        self.assertEqual((over["max_tokens"], over["temperature"]), (3584, 0.0))
+        self.assertEqual(over["messages"][1], {"role": "user", "content": "user"})                     # 文字だけの要求は、投影ファイルを要さない
+
+    async def test_chat_sampling_keeps_thinking_off(self):
+        seen = []
+        llm = Llm(make_cfg(self.root, reasoning="on"), transport=self.recorder(seen), poll_s=0.01, settle_s=0)
+        await llm.chat("sys", "user", sampling={"top_k": 20})
+        self.assertEqual(seen[0]["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(seen[0]["top_k"], 20)
+
+    async def test_chat_parts_sends_several_images_with_the_sampling(self):
+        seen = []
+        llm = Llm(make_cfg(self.root), transport=self.recorder(seen), poll_s=0.01, settle_s=0)
+        parts = [{"type": "text", "text": "User request: x"}] + [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{i}"}} for i in "AB"]
+        with mock.patch.object(llm_mod, "download_mmproj") as download:
+            answer = await llm.chat_parts("sys", parts, max_tokens=3584, temperature=0.0, sampling={"top_k": 20, "presence_penalty": 0.0})
+        self.assertEqual(answer, "見た答え")
+        download.assert_not_called()
+        (payload,) = seen
+        self.assertEqual(payload["messages"][1]["content"], parts)                                      # 文が先、画像が後。そのまま渡す(縮めない)
+        self.assertEqual((payload["top_k"], payload["presence_penalty"], payload["max_tokens"], payload["temperature"]), (20, 0.0, 3584, 0.0))
+        self.assertEqual(llm._users, 0)
+
     async def test_chat_image_shrinks_large_images_and_converts_unreadable_formats(self):
         seen = []
         llm = Llm(make_cfg(self.root), transport=self.recorder(seen), poll_s=0.01, settle_s=0)

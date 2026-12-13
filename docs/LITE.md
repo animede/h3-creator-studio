@@ -37,7 +37,9 @@ MV とショート動画まで作れるようにする。フル版の機能(画�
   目安: VRAM 16GB 未満、RAM 32GB 未満、空き 250GB 未満のどれかならライト。`--lite` / `--full` は上書き用。
 - **目印ファイル。** リポジトリ直下の `LITE`(空ファイル)があれば、setup はライトを既定にし、管理役は「ライト版」として動く(名前の表示、
   エンジンの選択)。別配布の zip はこの目印入り。
-- **ライト → フル** は `setup --only h3image,ace`(+ 必要なら `--only upscale`)。目印を消すか `setup --full` で名前と既定のエンジンが戻る。
+- **ライト → フル** は `setup --full`(Windows は `setup.bat --full`、Linux は `./setup.sh --full`)か `setup --only h3image,ace`(+ 必要なら `--only upscale`)。
+  どちらも、画像・音楽のエンジンが入ったあとに LITE の目印と setup が書いた `[edition]`・`H3_PROFILE` を外して、名前と既定のエンジンが戻る。
+  フル版が入っている PC には、更新の setup はライト版を聞かない(版は今のまま。ライト版にするなら `--lite`)。
   ギャラリー・台帳・設定はそのまま。
 - **外付け SSD(docs/STORAGE.md)とは同時に使わない。** ライト版は内蔵だけ(毎回読む重みは H3 の 12.5GB だけなので足りる)。
 
@@ -79,10 +81,23 @@ H3_TURBO_LORA_FILE_BASE=<fl2v 4step> H3_TURBO_LORA_FILE=<ref2v 4step>`。実験�
 
 | 仕事 | フル版 | ライト版の変換役 |
 |---|---|---|
-| 画像を作る(`t2i`、参照画像つき) | H3-Image の `/api/jobs` | `sdcpp.py`: sd-server の生成 API(txt2img / 参照画像は `-r` 相当)。大きさ・step(16)・seed・参照画像(最大 10)を対応させる。H3 の公式プロンプト形式は使わず、FLUX 向けの短い英文に(管理役の LLM のプロンプト作りに FLUX 用の型を足す) |
+| 画像を作る(`t2i`、参照画像つき) | H3-Image の `/api/jobs` | `sdcpp.py`: sd-server の生成 API(txt2img / 参照画像は `-r` 相当)。大きさ・step(16)・seed・参照画像(最大 10)を対応させる。H3 の公式プロンプト形式は使わない(プロンプト強化は FLUX 向けのキャプション。下の「プロンプト強化」) |
 | 画像を直す(`edit`) | H3-Image | 同じ sd-server(参照画像 + 指示文。FLUX 3 Klein の編集) |
 | 曲を作る(`simple` / `omakase`) | ACE-Step の `/release_task` → `/query_result` | `acecpp.py`: `/lm`(`lm_mode`: generate = thinking / inspire = おまかせ / format = BPM の事前推定)→ `/synth` → `/job`。中止は `/job` の cancel。複数曲は `synth_batch_size`。モデル名は `.gguf` まで書く。結果の multipart から音声を取り出す |
 | 動画(通常・参照・リップシンク) | H3 | **同じ**(エンジン内の級が違うだけ) |
+
+#### プロンプト強化(画像タブ。`studio/fluxprompt.py`、2026-12-13)
+
+FLUX 3 Klein は 200 語ほどの情景のキャプションで学習されていて、短い指示のままだと平凡な絵になる(モデルカードもアップサンプラーを求める)。
+ライト版の画像タブの「プロンプト強化」は、エンジン(scheduler)に触れず、**同梱 LLM だけ**で書き直す(`enhance.py` が、画像の部品が `sdcpp` のときに分岐する)。
+
+- システムプロンプトは Black Forest Labs が外部の視覚言語モデル向けに公開しているもの(`flux-3-image-klein` の `src/flux3/pup_prompts_external_vlm.json`、Apache-2.0、
+  固定したコミット)の `t2i` / `i2i`。リポジトリには入れず、初回に 1 回取得して `<LLM の tools_dir>/flux3/` に写す(既定は `components/llm/flux3/`、git の管理外)。
+  取得できなければ短い内蔵の指示で書き直し、応答の `note` で画面に知らせる(黙って変えない)。
+- t2i は文のみ(画像タブの幅・高さが分かれば先頭に `TARGET CANVAS: 幅:高さ`)。参照画像があれば i2i で、`User request: …` の文のあとに画像を並べる
+  (公式の大きさの枠に縮めた JPEG。1 枚 1MP、2 枚 724²、3 枚以上 512² ずつ。投影ファイルが要る)。
+- 復号は公式に合わせる: 温度 0、top_p 0.95、top_k 20、presence_penalty は t2i 1.5 / i2i 0.0、最大 3584 トークン。8000 文字を超える答え(ハンドラの上限)は失敗にする。
+- 長いシステムプロンプト(約 46KB。N_CTX 32768 に収まる)を読むので、CPU の LLM では初回に数分。
 
 VRAM の取り合い(scheduler): 2 つの C++ エンジンは `uses_gpu=True` の部品として今の仕組みに乗せる(`vram_need_mib`: sdcpp 7000、acecpp 6000)。
 sd-server は `--max-vram` に利用枠を渡せる。acestep.cpp は VRAM 節約の既定(使う部品だけ GPU に置く)で 5.6GB。
@@ -112,11 +127,16 @@ sd-server は `--max-vram` に利用枠を渡せる。acestep.cpp は VRAM 節�
 
 ### 5. ライト → フル
 
-- `setup --only h3image,ace`: H3-Image と ACE-Step(Python)を足す。`[edition]` を `h3image` / `ace` に書き換え、目印を消す。
+- `setup --full` か `setup --only h3image,ace`: H3-Image と ACE-Step(Python)を足す(入っているエンジンと重みは使い、無いものだけ入れる)。
+  終わりに、LITE の目印を消し、`[edition]` の `lite` を false にして `image = 'sdcpp'` / `music = 'acecpp'` の行を外し、
+  `--full` は `[components.h3.env]` の `H3_PROFILE = 'lite'` も外す(利用者が自分で書いた別の値は残す)。`--only h3image,ace` は画像・音楽だけで、
+  動画は `H3_PROFILE = 'lite'` のまま。`--no-models` の実行や、両方のエンジンが揃わなかった実行では、ライト版のまま。
+  `--full` の実行の間は、読み込んだ設定をフル版として扱う(ファイルは終わりに変える)。ライト版の級のままだと、動画の重みが 4bit で足りていると見えて
+  フル版の重み(int8)を確かめないため。
   終わると管理役が設定を読み直し、名前が「YUZU Creator Studio」に戻る。ライト版の部品は残る(消すなら `setup --remove sdcpp,acecpp`。要検討)。
-- 動画は上げる必要がない(小さな GPU では W4A8 のほうが速くて小さい)。48GB 以上の GPU で int8 / bf16 を載せ切りたいときだけ、
-  `setup --only h3 --full` で int8 キャッシュを足す(今の `prepare_lowvram.py`)。
-- 画面の「エンジン」の欄に、版と「フル版に上げる(`setup --only h3image,ace`。取得 約 140GB、残るのは約 47GB)」の案内を出す。
+- 動画は上げる必要がない(小さな GPU では W4A8 のほうが速くて小さい)。動画もフル版の構成(int8)にしたいとき、もとがフル版だった PC を戻すときは
+  `setup --full`(int8 が入っていればそのまま使い、無ければ取得する)。
+- 画面の「エンジン」の欄に、版と「フル版に上げる(`setup --only h3image,ace`。取得 約 140GB、残るのは約 47GB。動画も戻すなら `setup --full`)」の案内を出す。
 
 ### 6. 別配布(zip)
 
@@ -137,7 +157,7 @@ sd-server は `--max-vram` に利用枠を渡せる。acestep.cpp は VRAM 節�
   (省メモリ版のブロック処理が枝刈り版に未対応。6GB の実機で大きな解像度を試す)。
 - 実機: 8GB / 6GB の GPU(今日の試験は割り当て上限 5GB の模擬)、Windows(C++ エンジンのビルド済みの入手、H3 の file モードは実績あり)。
 - sd-server / ace-server の API の細部(ジョブの待ち行列、中止、進み具合の取り方)と、使わないときの重みの解放。
-- FLUX 向けのプロンプト作り(管理役の LLM の型)と、MV の絵の一貫性(同じ人物を場面ごとに描くときの参照画像の渡し方)。
+- MV の絵の一貫性(同じ人物を場面ごとに描くときの参照画像の渡し方)。
 - 音楽の BPM の事前推定(`lm_mode: format`)が今の `/format_input` と同じ使い方でよいか。
 
 ## 範囲外(今回はしない)

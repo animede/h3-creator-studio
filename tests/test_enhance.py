@@ -7,11 +7,14 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs
 
 import httpx
 from PIL import Image
 
+from studio import fluxprompt
+from studio.config import Settings
 from studio.enhance import EnhanceError, enhance_prompt
 from studio.i18n import tr
 from studio.jobs import Ctx
@@ -20,9 +23,13 @@ from studio.llm import LlmError
 from studio.scheduler import SwitchError
 
 
+FULL_CFG = Settings({"edition": {"lite": False}}, Path("."))       # この PC の studio.local.toml に左右されないよう、版を決めて渡す
+
+
 class FakeLlm:
     def __init__(self, error=None):
         self.error, self.events = error, []
+        self.cfg = FULL_CFG
 
     @contextlib.asynccontextmanager
     async def session(self):
@@ -246,6 +253,151 @@ class EnhanceTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(EnhanceError) as cm:
             await enhance_prompt(runner, "video", "猫")
         self.assertIn("LLM に接続できません", cm.exception.message)
+
+
+OFFICIAL = {"t2i": "T2I SYSTEM", "i2i": "I2I SYSTEM"}
+
+
+class NoSched:
+    """ライト版の画像の強化は、scheduler に一切触れない(触れたら落ちる)。"""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"scheduler の {name} に触れた")
+
+
+class LiteLlm:
+    def __init__(self, cfg, answer="A caption.", error=None):
+        self.cfg, self.answer, self.error, self.calls, self.events = cfg, answer, error, [], []
+
+    @contextlib.asynccontextmanager
+    async def session(self):
+        raise AssertionError("session は fluxprompt(Llm.chat)の中で入る。ここでは使わない")
+        yield
+
+    async def release_before_gpu(self):
+        raise AssertionError("エンジンを載せないので、LLM の VRAM を返さない")
+
+    async def chat(self, system, user, max_tokens=2000, temperature=0.8, sampling=None):
+        self.calls.append(("chat", system, user, sampling))
+        if self.error:
+            raise self.error
+        return self.answer
+
+    async def chat_parts(self, system, parts, max_tokens=2000, temperature=0.0, sampling=None):
+        self.calls.append(("parts", system, parts, sampling))
+        if self.error:
+            raise self.error
+        return self.answer
+
+
+class LiteEnhanceTest(unittest.IsolatedAsyncioTestCase):
+    """ライト版(画像が sdcpp)の画像タブの強化は、管理役の LLM だけで FLUX 3 向けに書き直す。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ledger = Ledger(self.root / "outputs")
+        self.addCleanup(self.ledger.close)
+        self.cfg = Settings({"edition": {"lite": True}, "llm": {"tools_dir": str(self.root / "tools")}}, self.root)
+        self.fetches = []
+
+    def fetch(self, text=None):
+        def f(url):
+            self.fetches.append(url)
+            return json.dumps(OFFICIAL) if text is None else text
+        return mock.patch.object(fluxprompt, "_http_fetch", f)
+
+    def runner(self, llm):
+        ctx = Ctx(NoSched(), self.ledger, Path("."), llm=llm)
+        return types.SimpleNamespace(ctx=ctx)
+
+    def add_image(self, name="r.png"):
+        p = Path(self.ledger.root) / "uploads" / name
+        p.parent.mkdir(exist_ok=True)
+        Image.new("RGB", (64, 48)).save(p, "PNG")
+        return self.ledger.add_output("image", p, "upload")
+
+    async def test_t2i_goes_to_the_llm_and_never_touches_the_scheduler(self):
+        llm = LiteLlm(self.cfg)
+        with self.fetch():
+            out = await enhance_prompt(self.runner(llm), "image", " 猫 ", width=1344, height=768)
+        self.assertEqual(out, {"text": "A caption."})                       # 公式のシステムプロンプトが取れたので note は無い
+        (kind, system, user, sampling), = llm.calls
+        self.assertEqual((kind, system, user), ("chat", "T2I SYSTEM", "TARGET CANVAS: 1344:768\n猫"))
+        self.assertEqual(self.fetches, [fluxprompt.PROMPTS_URL])
+
+    async def test_references_are_shown_to_the_llm_as_i2i(self):
+        rec = self.add_image()
+        llm = LiteLlm(self.cfg)
+        with self.fetch():
+            out = await enhance_prompt(self.runner(llm), "image", "赤くして", references=[rec["id"]])
+        self.assertEqual(out["text"], "A caption.")
+        (kind, system, parts, sampling), = llm.calls
+        self.assertEqual((kind, system, [p["type"] for p in parts]), ("parts", "I2I SYSTEM", ["text", "image_url"]))
+        self.assertEqual(parts[0]["text"], "User request: 赤くして")
+
+    async def test_unknown_or_non_image_reference_is_400(self):
+        llm = LiteLlm(self.cfg)
+        with self.fetch(), self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(self.runner(llm), "image", "x", references=["nope"])
+        self.assertEqual(cm.exception.status, 400)
+        p = Path(self.ledger.root) / "uploads" / "v.mp4"
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(b"x")
+        video = self.ledger.add_output("video", p, "upload")
+        with self.fetch(), self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(self.runner(llm), "image", "x", references=[video["id"]])
+        self.assertEqual(cm.exception.status, 400)
+        self.assertEqual(llm.calls, [])
+
+    async def test_too_many_references_is_400(self):
+        rec = self.add_image()
+        with self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(self.runner(LiteLlm(self.cfg)), "image", "x", references=[rec["id"]] * 11)
+        self.assertEqual(cm.exception.status, 400)
+
+    async def test_llm_error_is_503(self):
+        with self.fetch(), self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(self.runner(LiteLlm(self.cfg, error=LlmError("起動できません"))), "image", "猫")
+        self.assertEqual(cm.exception.status, 503)
+        self.assertIn("起動できません", cm.exception.message)
+        self.assertEqual(tr(cm.exception.message, "en").startswith("The LLM could not rewrite the prompt"), True)
+
+    async def test_an_empty_answer_is_503_too(self):
+        with self.fetch(), self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(self.runner(LiteLlm(self.cfg, answer="")), "image", "猫")
+        self.assertEqual(cm.exception.status, 503)
+
+    async def test_note_when_the_official_prompts_could_not_be_fetched(self):
+        with self.fetch("not json"):
+            out = await enhance_prompt(self.runner(LiteLlm(self.cfg)), "image", "猫")
+        self.assertEqual(out["text"], "A caption.")
+        self.assertIn("公式のシステムプロンプトを取得できなかった", out["note"])
+        self.assertNotEqual(tr(out["note"], "en"), out["note"])         # 英語の訳がある
+
+    async def test_empty_prompt_is_still_400(self):
+        with self.assertRaises(EnhanceError) as cm:
+            await enhance_prompt(self.runner(LiteLlm(self.cfg)), "image", "  ")
+        self.assertEqual(cm.exception.status, 400)
+
+    async def test_video_in_the_lite_edition_still_goes_to_h3(self):
+        llm = FakeLlm()
+        llm.cfg = self.cfg
+        sched = FakeSched(llm)
+        ctx = Ctx(sched, self.ledger, Path("."), transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"result": "v"})), llm=llm)
+        out = await enhance_prompt(types.SimpleNamespace(ctx=ctx), "video", "猫")
+        self.assertEqual(out, {"text": "v"})
+        self.assertIn("ensure h3", llm.events)
+
+    async def test_full_edition_image_keeps_using_the_engine(self):
+        """[edition] image = "h3image" を明示すれば、ライト版でもエンジン側の強化(これまでと同じ)。"""
+        cfg = Settings({"edition": {"lite": True, "image": "h3image"}}, self.root)
+        llm = FakeLlm()
+        llm.cfg = cfg
+        ctx = Ctx(FakeSched(llm), self.ledger, Path("."), transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"prompt": "A cat."})), llm=llm)
+        out = await enhance_prompt(types.SimpleNamespace(ctx=ctx), "image", "猫", width=512, height=512)
+        self.assertEqual(out, {"text": "A cat."})
 
 
 if __name__ == "__main__":

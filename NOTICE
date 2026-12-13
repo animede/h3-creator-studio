@@ -171,6 +171,14 @@ Python packages of the supervisor (.venv, from requirements.txt)
 Optional, only for the MCP server in agent/ (agent/requirements.txt)
   mcp (MCP Python SDK)  MIT
 
+FLUX 3 prompt-enhancement system prompts (Lite edition, studio/fluxprompt.py)
+The system prompts for the image tab's prompt enhancement are Black Forest Labs'
+"external vision-language model" prompts, src/flux3/pup_prompts_external_vlm.json in
+https://github.com/black-forest-labs/flux-3-image-klein (Apache-2.0, pinned commit
+458dcc00e4719f65be0d9a611d52d9cf86ba980d). They are downloaded at run time on first use into
+components/llm/flux3/ (not tracked by git) and are not redistributed in this repository.
+The request format and decoding follow the same author's flux3-klein-studio (upsampler.py).
+
 creator_agent/skills/ (the creator agent's production know-how) is NOT under the Apache License.
 It is licensed under CC BY-NC-SA 4.0 with an additional permission for natural persons
 (including sole proprietors); see creator_agent/skills/LICENSE.md. The rest of creator_agent/ is Apache-2.0.

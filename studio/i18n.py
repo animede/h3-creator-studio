@@ -346,6 +346,16 @@ EN = {
     "mode は {}、task は {} のいずれかです": "mode must be one of {0}, and task one of {1}",
     "tab は image か video です": "tab must be image or video",
     "プロンプトを入力してください": "Enter a prompt",
+    # ライト版の画像のプロンプト強化(FLUX 3 向けのキャプション。同梱 LLM だけで書き直す。studio/fluxprompt.py)
+    "LLM を使えません": "The LLM is not available",
+    "参照画像は {} 枚までです": "Up to {0} reference images are allowed",
+    "FLUX 3 の公式のシステムプロンプトを取得できなかったので、簡易の指示で書き直しました(ネットワークを確かめてください)":
+        "Could not fetch FLUX 3's official system prompt, so the prompt was rewritten with a simple built-in instruction (check the network)",
+    "LLM でプロンプトを書き直せませんでした: {}": "The LLM could not rewrite the prompt: {0}",
+    "参照画像を読めませんでした: {}": "Could not read the reference image: {0}",
+    "LLM が空の答えを返しました。もう一度試してください": "The LLM returned an empty answer. Please try again",
+    "書き直した文が長すぎます({} 文字。上限は {} 文字)。もう一度試すか、指示を短くしてください":
+        "The rewritten text is too long ({0} characters; the limit is {1}). Try again or shorten the instruction",
     "{} が無効になっています(studio.toml の [components.{}] enabled を確認してください)":
         "{0} is disabled (check enabled in [components.{1}] of studio.toml)",
     "{} を準備できませんでした: {}": "Could not prepare {0}: {1}",

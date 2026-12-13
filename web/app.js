@@ -517,6 +517,11 @@ async function poll() {
       document.title = s.edition.app_name;
       $("brand-edition").textContent = s.edition.name === "lite" ? " Lite" : "";
     }
+    if (s.edition && s.edition.engines && s.edition.engines.image === "sdcpp") {       // 画像が FLUX 3 のとき、強化の説明は H3-Image の公式ルールではない
+      const enh = $("im-enh");
+      const tip = t("FLUX 3 向けの詳しいキャプションに書き直します(管理役の LLM を使います。初回は公式のシステムプロンプトを取得します)");
+      if (enh && enh.title !== tip) enh.title = tip;
+    }
     {
       // 制作エージェント(components.agent)が動いていれば、右上に「エージェント」(新しいタブで 8710 を開く)
       const ag = (s.components || {}).agent;

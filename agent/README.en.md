@@ -77,7 +77,7 @@ If `mcp` is not installed, the server stops and the agent's MCP log shows the co
 |---|---|
 | `studio_status` | Version, GPU and memory use, engine states, running / waiting jobs |
 | `list_media` / `upload_media` / `delete_media` | List the gallery (ids and the local file paths) / add a file from the PC to the gallery / delete gallery items (with their files; there is no trash; items in use are kept with the reason) |
-| `enhance_prompt` | Rewrites a short idea into a prompt with the engine's official rules (images: MiniMax-H3-Image's rules, videos: the official h3-prompt-writing; same as Enhance in the UI) |
+| `enhance_prompt` | Rewrites a short idea into a prompt with the engine's official rules (images: MiniMax-H3-Image's rules, videos: the official h3-prompt-writing; same as Enhance in the UI. In the Lite edition an image prompt becomes a FLUX 3 caption written by the bundled LLM) |
 | `generate_image` | An image (MiniMax-H3-Image; with reference image ids it edits). Also returns the image itself, so the agent can look at it |
 | `generate_video` | One 5-15 second clip (MiniMax-H3; from text / from first and last frames / from references). Also returns 4 frames |
 | `generate_music` | A song (ACE-Step; a theme is enough, the LLM writes the lyrics and caption). Returns the lyrics, caption, BPM and key used |

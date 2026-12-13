@@ -561,6 +561,7 @@ const I18N_EN = {
   "画像・音声を読む投影ファイル(約 0.56GB)": "the image/audio projector file (about 0.56GB)",
   "{what}をダウンロードしています(初回だけ): {done} / {total} GB({pct}%)": "Downloading {what} (first time only): {done} / {total} GB ({pct}%)",
   "{what}をダウンロードしています(初回だけ): {done} GB": "Downloading {what} (first time only): {done} GB",
+  "FLUX 3 向けの詳しいキャプションに書き直します(管理役の LLM を使います。初回は公式のシステムプロンプトを取得します)": "Rewrites it as a detailed caption for FLUX 3 (uses the manager's LLM; the first time it downloads the official system prompt)",
   "強化できませんでした": "Could not enhance",
   "強化できませんでした: {error}": "Could not enhance: {error}",
   "彩度": "Saturation",

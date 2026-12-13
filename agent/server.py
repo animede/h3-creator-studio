@@ -58,7 +58,8 @@ music (ACE-Step), narrated short videos and simple edits on the user's own GPU.
 
 Single pieces: generate_image (MiniMax-H3-Image), generate_video (one 5-15 s MiniMax-H3 clip), generate_music (ACE-Step),
 generate_speech (AivisSpeech text-to-speech). cancel_job stops one of these; delete_media removes gallery items (permanently).
-enhance_prompt rewrites a short idea into MiniMax's official prompt form for images or videos; show the user the result first.
+enhance_prompt rewrites a short idea into MiniMax's official prompt form for images or videos (in the Lite edition, whose images are FLUX 3,
+an image prompt becomes a detailed FLUX 3 caption written by the bundled LLM); show the user the result first.
 Finished images and videos come back as pictures you can look at; songs cannot be heard, so use listen_song to check one.
 There are no editing tools: to trim or join, edit the files yourself (for example with ffmpeg) into new files, never overwriting the
 studio's outputs, then add the result with upload_media so the user sees it in the gallery.
@@ -357,7 +358,7 @@ async def generate_image(prompt: str, width: int = 1024, height: int = 1024, ref
                          wait: bool = True, timeout_s: int = 600) -> list[Union[str, Image]]:
     """Make an image with MiniMax-H3-Image. With reference_ids (gallery image ids, up to 16) it edits / combines those images
     following the prompt; without, it draws from text. width/height 256-4096 (rounded to 32). steps: 2, 3 or 6 (default 6, best quality).
-    For a better prompt, run enhance_prompt tab="image" first (MiniMax's official rules). With wait=true it waits up to
+    For a better prompt, run enhance_prompt tab="image" first (MiniMax's official rules; in the Lite edition the bundled LLM writes a FLUX 3 caption instead). With wait=true it waits up to
     timeout_s seconds and returns the job (JSON) and the finished image itself, so you can look at it (the first run may also
     load the engine). For a music video character, keep the face clearly visible (front or three-quarter, upper body)."""
     params = {"prompt": prompt, "width": width, "height": height, "style": style}
@@ -437,12 +438,15 @@ async def generate_speech(text: str, speaker: Optional[Union[int, str]] = None, 
 
 
 async def enhance_prompt(text: str, tab: str = "image", task: str = "t2va", reference_ids: Optional[list[str]] = None,
-                         seconds: Optional[float] = None) -> dict:
+                         seconds: Optional[float] = None, width: Optional[int] = None, height: Optional[int] = None) -> dict:
     """Rewrite a short idea (any language) into MiniMax's official prompt form, using the engine's own rules: for tab="image",
     the MiniMax-H3-Image prompt-enhancement rules (with reference_ids, the edit rules; also suggests an aspect ratio); for
     tab="video", the official h3-prompt-writing skill (task "t2va", "fl2va" or "ref2va"; seconds = clip length). Returns
-    {"prompt": ...}. Show it to the user and adjust it with them before generating. Starts the engine if needed (can take
-    a few minutes the first time)."""
+    {"prompt": ...}. In the Lite edition (images are FLUX 3 Klein) an image prompt is instead rewritten as a detailed FLUX 3
+    caption by the bundled LLM only (no engine is started; the first call downloads BFL's published system prompt and can take
+    minutes on a CPU); width/height (the size you will generate at) are passed to it as the canvas, and a "note" is returned
+    when it had to fall back to a simple built-in instruction. Show it to the user and adjust it with them before generating.
+    Starts the engine if needed (can take a few minutes the first time)."""
     tab = str(tab or "").strip().lower()
     if tab not in ("image", "video"):
         raise StudioError('tab must be "image" or "video"')
@@ -453,9 +457,11 @@ async def enhance_prompt(text: str, tab: str = "image", task: str = "t2va", refe
         body.update(mode="h3-official", task=task, lang="en", seconds=seconds)
     else:
         body["references"] = list(reference_ids or [])
+        if width and height:
+            body.update(width=int(width), height=int(height))
     r = await client.call("POST", "/api/enhance", json=body, timeout=900.0)
     out = {"prompt": r.get("text")}
-    for key in ("aspect_ratio", "suggested_width", "suggested_height"):
+    for key in ("aspect_ratio", "suggested_width", "suggested_height", "note"):
         if r.get(key):
             out[key] = r[key]
     return out

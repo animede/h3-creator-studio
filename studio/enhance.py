@@ -4,11 +4,15 @@
 
 プロンプトの作り込み自体はエンジンの側にある。エンジンは環境変数(H3_LLM_URL / H3IMG_LLM_BASE_URL)で
 管理役の LLM(llama-server)を指しているので、ここでは「LLM を起こす」「エンジンを準備する」「エンジンに頼む」の順に進めるだけ。
+ただしライト版の画像(FLUX 3 Klein。sdcpp)にはエンジン側の強化が無いので、エンジンには一切触れず、管理役の LLM だけで
+FLUX 3 向けのキャプションに書き直す(studio/fluxprompt.py)。
 """
 import logging
 
 import httpx
 
+from . import config, edition, fluxprompt
+from .handlers import sdcpp
 from .handlers.common import error_text
 from .handlers.h3image import _upload as _upload_asset
 from .jobs import JobFailed
@@ -72,8 +76,32 @@ async def _enhance_image(c: httpx.AsyncClient, ledger, text: str, references: li
                 pass
 
 
+FALLBACK_NOTE = "FLUX 3 の公式のシステムプロンプトを取得できなかったので、簡易の指示で書き直しました(ネットワークを確かめてください)"
+
+
+async def _enhance_flux(ctx, text: str, references: list, width, height) -> dict:
+    """ライト版の画像: 管理役の LLM だけで、FLUX 3 向けのキャプションに書き直す(エンジンの scheduler には触れない)。
+    参照画像(編集)は、台帳の画像を LLM に見せる(投影ファイルが要る)。"""
+    if ctx.llm is None:
+        raise EnhanceError(503, "LLM を使えません")
+    if len(references) > sdcpp.MAX_REFS:
+        raise EnhanceError(400, f"参照画像は {sdcpp.MAX_REFS} 枚までです")
+    paths = []
+    for oid in references:
+        rec = ctx.ledger.get_output(oid)
+        if rec is None or rec["kind"] != "image":
+            raise EnhanceError(400, f"参照画像が見つかりません: {oid}")
+        paths.append(ctx.ledger.abs_path(rec["path"]))
+    cfg = getattr(ctx.llm, "cfg", None) or config.settings
+    try:
+        out = await fluxprompt.enhance(ctx.llm, cfg, text, paths, width, height)
+    except LlmError as e:
+        raise EnhanceError(503, f"LLM でプロンプトを書き直せませんでした: {e}")
+    return {"text": out["text"], **({"note": FALLBACK_NOTE} if out["fallback"] else {})}
+
+
 async def enhance_prompt(runner, tab: str, text: str, mode: str = None, seconds: float = None, task: str = None,
-                         lang: str = None, references: list = ()) -> dict:
+                         lang: str = None, references: list = (), width: int = None, height: int = None) -> dict:
     """{"text": 強化したプロンプト, ...}。失敗は EnhanceError。"""
     ctx = runner.ctx
     text = (text or "").strip()
@@ -81,6 +109,8 @@ async def enhance_prompt(runner, tab: str, text: str, mode: str = None, seconds:
         raise EnhanceError(400, "tab は image か video です")
     if not text:
         raise EnhanceError(400, "プロンプトを入力してください")
+    if tab == "image" and edition.engine("image", getattr(ctx.llm, "cfg", None) or config.settings) == "sdcpp":
+        return await _enhance_flux(ctx, text, list(references), width, height)
     name = COMPONENTS[tab]
     if name not in ctx.sched.comps:
         raise EnhanceError(409, f"{name} が無効になっています(studio.toml の [components.{name}] enabled を確認してください)")

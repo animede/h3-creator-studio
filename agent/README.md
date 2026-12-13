@@ -77,7 +77,7 @@ Windows(PowerShell):
 |---|---|
 | `studio_status` | 版・GPU とメモリ・エンジンの状態・動いている / 待っているジョブ |
 | `list_media` / `upload_media` / `delete_media` | ギャラリーの一覧(id と、この PC のファイルの場所)/ PC のファイルをギャラリーに足す / ギャラリーから消す(ファイルごと。ゴミ箱は無い。使用中のものは消さずに理由を返す) |
-| `enhance_prompt` | 短い思いつきを、エンジンの公式ルールでプロンプトに書き直す(画像: MiniMax-H3-Image の公式ルール、動画: 公式の h3-prompt-writing。画面の「強化」と同じ) |
+| `enhance_prompt` | 短い思いつきを、エンジンの公式ルールでプロンプトに書き直す(画像: MiniMax-H3-Image の公式ルール、動画: 公式の h3-prompt-writing。画面の「強化」と同じ。ライト版の画像は、同梱 LLM が FLUX 3 向けのキャプションに書き直す) |
 | `generate_image` | 画像(MiniMax-H3-Image。参照画像の id があれば edit)。できた画像そのものも返し、エージェントが見て確かめられる |
 | `generate_video` | 5〜15 秒の動画 1 本(MiniMax-H3。文章から / 最初と最後のコマから / 参照から)。4 コマの画像も返す |
 | `generate_music` | 曲(ACE-Step。テーマだけでも、歌詞とキャプションは LLM が書く)。使った歌詞・キャプション・BPM・調を返す |

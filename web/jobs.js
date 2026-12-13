@@ -138,7 +138,8 @@ function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg, epo
       ta.value = js.text;
       undo.hidden = false;
       undo.title = t("元の文: {text}", { text: orig });
-      note.textContent = js.suggested_width ? t("推奨サイズ: {w}×{h}", { w: js.suggested_width, h: js.suggested_height }) : "";
+      const size = js.suggested_width ? t("推奨サイズ: {w}×{h}", { w: js.suggested_width, h: js.suggested_height }) : "";
+      note.textContent = [size, js.note].filter(Boolean).join(" / ");      // 版による注意(ライト版: 公式のシステムプロンプトを取れなかったとき)も出す
     } catch (e) {
       note.textContent = "";
       showMsg(t("強化できませんでした: {error}", { error: e.message || e }));

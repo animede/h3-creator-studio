@@ -198,6 +198,14 @@ Pressing **Enhance prompt** (プロンプト強化) rewrites a short instruction
 - In edit mode, it also looks at the reference images when rewriting.
 - It wakes up the engine and the LLM, so it can take a few minutes.
 
+In the **Lite edition** (images by FLUX 3 Klein) the H3-Image engine is not used: **only the bundled LLM** rewrites the instruction as a detailed FLUX 3 caption (a scene description of about 200 words), and no engine is started.
+
+- It uses the system prompts Black Forest Labs publishes for external LLMs (Apache-2.0). The first time you press the button they are downloaded once from a pinned commit into `components/llm/flux3/pup_prompts_external_vlm.json` (under the LLM folder's `flux3/` if you moved it) and never downloaded again.
+  If the download fails, the prompt is rewritten with a short built-in instruction and the screen says the official system prompt could not be fetched (check the network and press again).
+- The width and height set in the Image tab are passed to the LLM as the canvas.
+- In edit mode the reference images (up to 10) are shown to the LLM, which needs the projector file (mmproj, about 0.56GB; fetched on first use if missing).
+- The system prompt is long (about 46KB), so on a CPU-only LLM the first call can take several minutes.
+
 ### Visual style
 
 Choosing a **Visual style** (画風: None / Realistic / Cinematic / TV drama / Anime / Illustration / Sketch / Watercolor / Oil painting / 3D CG) appends an English style instruction to the prompt at generation. It is not written into the prompt box (a note such as "Visual style: Anime (an instruction is added at generation)" appears under it) and prompt enhancement does not include it. In edit mode the reference's look is kept and the background, lighting and materials follow the style. The sentences are in the table under "Video tab". Presets store it too.

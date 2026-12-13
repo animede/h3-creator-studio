@@ -158,7 +158,7 @@ im("stop").onclick = () => { im("stop").disabled = true; tracker.stop(); };
 im("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !im("go").disabled) generate(); });
 
 wireEnhance({ tab: "image", ta: im("prompt"), btn: im("enh"), undo: im("enh-undo"), note: im("enh-note"), showMsg,
-  body: () => ({ references: mode === "edit" ? refs.map((r) => r.id) : [] }),       // edit なら参照付きの強化
+  body: () => ({ references: mode === "edit" ? refs.map((r) => r.id) : [], width: Math.round(+im("w").value) || null, height: Math.round(+im("h").value) || null }),       // edit なら参照付きの強化
   epoch: () => clears });                 // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
 
 // ---- 入力をクリア: プロンプト・参照画像を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----

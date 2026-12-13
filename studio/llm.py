@@ -793,16 +793,18 @@ class Llm:
         finally:
             self._users -= 1
 
-    async def chat(self, system: str, user: str, max_tokens: int = 2000, temperature: float = 0.8) -> str:
+    async def chat(self, system: str, user: str, max_tokens: int = 2000, temperature: float = 0.8, sampling: Optional[dict] = None) -> str:
+        """sampling: この要求だけ、サンプリングの値を上書きする(top_k・presence_penalty・repeat_penalty など。FLUX 向けのプロンプト作りが公式の復号に合わせる)。"""
         async with self.session():
             base = await self.ensure_running()
-            return await self._complete(base, [{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens, temperature)
+            return await self._complete(base, [{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens, temperature, sampling)
 
-    def _payload(self, messages: list, max_tokens: int, temperature: float) -> dict:
+    def _payload(self, messages: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None) -> dict:
         """管理役自身の呼び出し(プロンプト強化・作詞・画像の説明・曲の聞き取り)は思考を使わない。思考 ON で起動したモデル(26B など)でも、
         要求ごとに enable_thinking = false を渡す(思考が max_tokens を食いつぶして content が空になる。2026-12-03、E4B 思考 ON の曲の聞き取りで実際に起きた)。
         制作エージェントは自分の要求で思考を使う(サーバの既定が ON)。"""
         payload = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature, "top_p": 0.95, "top_k": 64, "repeat_penalty": 1.1}
+        payload.update(sampling or {})
         try:
             if model_of(self.cfg).get("reasoning"):
                 payload["chat_template_kwargs"] = {"enable_thinking": False}
@@ -810,8 +812,8 @@ class Llm:
             pass
         return payload
 
-    async def _complete(self, base: str, messages: list, max_tokens: int, temperature: float) -> str:
-        payload = self._payload(messages, max_tokens, temperature)
+    async def _complete(self, base: str, messages: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None) -> str:
+        payload = self._payload(messages, max_tokens, temperature, sampling)
         try:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S, transport=self.transport) as c:
                 r = await c.post(base + "/v1/chat/completions", json=payload)
@@ -845,13 +847,18 @@ class Llm:
         uri = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
         return await self._chat_media("画像", system, [{"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": uri}}], max_tokens, temperature)
 
+    async def chat_parts(self, system: str, parts: list, max_tokens: int = 2000, temperature: float = 0.0, sampling: Optional[dict] = None) -> str:
+        """文と画像(OpenAI 互換の content の並び。画像は data URI)を何枚でも 1 回の要求で渡して答えを得る。画像の縮小は呼ぶ側の仕事
+        (chat_image と違い、ここでは縮めない)。投影ファイルが無ければ、まず 1 回取得を試みる。画像が無い要求は chat を使う(投影ファイルは要らない)。"""
+        return await self._chat_media("画像", system, parts, max_tokens, temperature, sampling)
+
     async def chat_audio(self, system: str, user: str, clips: list, max_tokens: int = 400, temperature: float = 0.0) -> str:
         """音声を聞いて答える(MV の曲の聞き取り)。clips は WAV(16kHz モノラル、1 つ 30 秒まで)のバイト列の並びで、OpenAI 互換の input_audio で渡す。
         投影ファイルは画像と同じもの(Gemma 4 E4B の mmproj が音声の入力も持つ。llama.cpp では実験段階)。"""
         parts = [{"type": "text", "text": user}] + [{"type": "input_audio", "input_audio": {"data": base64.b64encode(c).decode("ascii"), "format": "wav"}} for c in clips]
         return await self._chat_media("音声", system, parts, max_tokens, temperature)
 
-    async def _chat_media(self, what: str, system: str, parts: list, max_tokens: int, temperature: float) -> str:
+    async def _chat_media(self, what: str, system: str, parts: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None) -> str:
         """画像・音声つきの chat(what は「画像」か「音声」)。投影ファイルを用意し、投影ファイルつきの子プロセスで頼む。"""
         async with self.session():
             await self._ensure_projector()
@@ -860,7 +867,7 @@ class Llm:
                 raise LlmError(f"この LLM は{what}を読めません(投影ファイルを読み込めなかったので、画像・音声なしで起動しています)。"
                                "logs/llm.log を確かめて、投影ファイルを取得し直す(`setup --llm`)か、[llm] mmproj を直してから、管理役を再起動してください")
             try:
-                return await self._complete(base, [{"role": "system", "content": system}, {"role": "user", "content": parts}], max_tokens, temperature)
+                return await self._complete(base, [{"role": "system", "content": system}, {"role": "user", "content": parts}], max_tokens, temperature, sampling)
             except LlmError as e:
                 if any(w in e.message.lower() for w in ("mmproj", "image input", "audio input", "multimodal")):      # 投影ファイル無しで動いている llama-server
                     raise LlmError(f"この LLM は{what}を読めません(投影ファイル mmproj が読み込まれていません)。他の仕事が終わってからもう一度試すか、"

@@ -413,6 +413,8 @@ class EnhanceIn(BaseModel):
     task: Optional[str] = None            # 動画: t2va / fl2va / ref2va(h3-official)
     lang: Optional[str] = None            # 動画: en / ja(h3-official)
     references: list[str] = []            # 画像: 参照画像の生成物 ID(あれば編集用の強化)
+    width: Optional[int] = None           # 画像(ライト版): 生成する大きさ(FLUX 向けのキャプションに、画角として伝える)
+    height: Optional[int] = None
 
 
 @app.post("/api/enhance")
