@@ -315,6 +315,14 @@ class DeadPorts(Fake):
         return None if url.split(":")[2].split("/")[0] in self.dead else code
 
 
+class ClosedThenStarted(DeadPorts):
+    """閉じられていたエンジンは、管理役が起動し直すと応答するようになる。"""
+
+    def start(self, sp):
+        self.dead.discard(str(sp.port))
+        return super().start(sp)
+
+
 class ClosedExternalTest(unittest.IsolatedAsyncioTestCase):
     """外部で動いていたエンジン(取り込んで常駐の記録にあるもの)が閉じられたとき、unload が届かないまま他のエンジンの仕事を失敗させ続けない。"""
 
@@ -341,6 +349,27 @@ class ClosedExternalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fake.calls, [("post", "unload", "11"), ("start", "h3image")])
         h3 = s.comps["h3"]
         self.assertEqual((h3.state, h3.external, h3.proc, s.gpu_resident), ("stopped", False, None, "h3image"))
+
+    async def test_a_closed_external_engine_is_started_again_when_it_is_needed(self):
+        # 外で動かしていたエンジンを取り込んだあと、そのエンジンが閉じられた。次にそのエンジンを使うとき、ready の記録を信じて
+        # 「通信できません」で失敗させず、管理役が起動し直す(exclusive / share の両方)
+        for mode in ("exclusive", "share"):
+            with self.subTest(mode=mode):
+                fake = ClosedThenStarted({"11"})
+                s = self.make(fake, mode=mode)
+                if mode == "share":
+                    s.residents["h3"] = S.Resident(budget_mib=1)
+                await s.ensure("h3")
+                self.assertEqual([c for c in fake.calls if c[0] == "start"], [("start", "h3")])
+                h3 = s.comps["h3"]
+                self.assertEqual((h3.state, h3.external), ("ready", False))
+
+    async def test_a_live_external_engine_is_used_as_it_is(self):
+        fake = Fake()
+        s = self.make(fake)
+        await s.ensure("h3")
+        self.assertEqual([c for c in fake.calls if c[0] == "start"], [])
+        self.assertEqual((s.comps["h3"].state, s.comps["h3"].external), ("ready", True))
 
     async def test_a_live_external_that_does_not_unload_still_fails(self):
         fake = Fake(unload_code=500)                               # 応答はある(動いている)が unload に失敗: 今までどおり失敗にする

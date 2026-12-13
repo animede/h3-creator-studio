@@ -406,6 +406,10 @@ class Scheduler:
 
     async def _ensure_impl(self, c: Component, op: Operation) -> None:
         name = c.spec.name
+        if c.external and c.state in ("ready", "unloaded") and await self._gone(c):
+            # 外部で動いていたエンジン(取り込んだもの)が閉じられていた: 記録だけ ready のままだと、このエンジンの仕事がすべて
+            # 「通信できません(ConnectError)」で失敗し続ける(2026-12-13、外で動かした H3 を止めたあとのショート動画)。止まったものとして扱い、下で管理役が起動し直す
+            self._forget(c, op)
         if self.mode == "share" and c.spec.uses_gpu:
             await self._ensure_share(c, op)
             return
