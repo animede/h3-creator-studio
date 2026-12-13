@@ -569,6 +569,19 @@ class DirectorFlowTest(ShortBase):
         self.assertEqual(len(self.director.output_ids(pid)), 4)                                       # 結合し直しても、前の動画は残る
         self.assertTrue(any(p.name == f"short_{pid}_4.mp4" for p in (self.root / "video").iterdir()))
 
+    async def test_rewriting_a_repeated_direction_clears_the_warning(self):
+        self.start()
+        pid = self.create("music")["id"]
+        await self.until_state(pid, "completed")
+        same = "The open sea under a vibrant sunset, with gentle evening swells rolling toward the shore and gulls calling far away"
+        scenes = self.ledger.get_mv_project(pid)["scenes"]
+        self.ledger.update_mv_project(pid, scene_patches={s["index"]: {"direction": same} for s in scenes[:2]},
+                                      params_patch={"script_warning": "演出が前のシーンと同じです"})
+        self.assertEqual(self.director.view(pid)["warnings"], ["演出が前のシーンと同じです"])
+        view = self.director.retry_scene(pid, scenes[1]["index"], direction="A gull lands on a wet mooring post in the harbor at dusk.",
+                                         render=False)
+        self.assertEqual((view["warnings"], self.ledger.get_mv_project(pid)["params"]["script_warning"]), ([], ""))
+
     async def test_reassemble_refuses_before_the_scenes_are_done_without_touching_the_setting(self):
         self.start()
         pid = self.create("music")["id"]

@@ -445,6 +445,8 @@ class Director:
         params_patch = {"assembled": False}
         if finish not in (None, ""):
             params_patch["finish"] = h3config.check_finish(finish)      # 作品の仕上がりを変える(これから作るシーンに効く)
+        if prompt is not None and proj["params"].get("script_warning"):     # 演出を直した: 同じ演出の警告を作り直す(直っていれば消える)
+            params_patch["script_warning"] = self.script_warning([{**s, **patch} if s["index"] == scene["index"] else s for s in scenes])
         self.ledger.update_mv_project(pid, params_patch=params_patch, scene_patches={scene["index"]: patch})
         self._note_h3(pid)
         if not render:
@@ -452,6 +454,10 @@ class Director:
                 self._set(pid, "paused", f"シーン {scene['index']} を直しました(再開すると生成します)")
             return self.view(pid)
         return self._start(pid)
+
+    def script_warning(self, scenes: list) -> str:
+        """台本についての警告(同じ演出が続く、など)を今のシーンから作り直す。種類ごとに決める(MV には無い)。"""
+        return ""
 
     def _take_scene(self, pid: str, index: int) -> dict:
         number = _int(index, "シーンの番号")
@@ -536,7 +542,7 @@ class Director:
                 "params": self._params_view(params), "analysis": params.get("analysis"), "script": params.get("script"),
                 "sources": {"character": params.get("character_source") or "", "concept": params.get("concept_source") or ""},
                 "source_notes": {"character": params.get("character_note") or "", "concept": params.get("listen_error") or ""},
-                "warnings": [params["h3_warning"]] if params.get("h3_warning") else [],
+                "warnings": [params[k] for k in ("h3_warning", "script_warning") if params.get(k)],
                 "assembled": bool(params.get("assembled")), "scenes": [self._scene_view(pid, s, job) for s in proj["scenes"]],
                 "job_id": job.id if job else None, "job_status": job.status if job else None,
                 "progress": self._progress(proj, job), "output": out}

@@ -1,9 +1,11 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
+import hashlib
 import json
 import re
 import unittest
 
+from studio import i18n
 from studio import mvscript as M
 from studio import shortscript as S
 from studio.llm import LlmError
@@ -42,6 +44,16 @@ def item(i, refs=(), prompt="A quiet shot", **kw):
 
 def expected_of(user: str) -> list:
     return json.loads(re.search(r"with indexes (\[[^\]]*\])", user).group(1))
+
+
+SEA = ("The composition is dominated by the expansive ocean meeting a vibrant sunset. The water reflects these warm tones as gentle "
+       "evening swells roll toward the shore")
+HARBOR = ("A small rugged harbor under an overcast sky, with fishing nets fluttering against wooden pilings and whitecaps on the "
+          "choppy gray water")
+
+def uniq(i) -> str:
+    """ほかと似ていない演出(番号ごとに別の語)。"""
+    return " ".join(hashlib.md5(f"{i}-{k}".encode()).hexdigest()[:8] for k in range(12))
 
 
 SECTIONS = ["subject_definitions:", "summary:", "retention_analysis:", "detailed_description:", "overall_soundscape:", "non_diegetic_music:"]
@@ -362,6 +374,59 @@ class GenerateScenarioTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("番号が合いません", cm.exception.message)
         with self.assertRaises(LlmError):
             await self.gen(FakeChat([LlmError("down")]), [scene(1)], timeline="free")
+
+    async def test_wide_landscape_rule_reaches_the_llm(self):
+        chat = FakeChat([[item(1)]])
+        await self.gen(chat, [scene(1)], timeline="free", roles=[], descs=[], character={})
+        self.assertIn(S.WIDE_LANDSCAPE_RULE, chat.calls[0]["user"])
+        self.assertIn("never repeat another scene's prompt", chat.calls[0]["user"])
+
+    async def test_repeated_direction_is_rewritten_once(self):
+        # 2026-12-13: 同梱 LLM が、続く 2 シーンに一字一句同じ演出を返した(夕日の海のシーン 5・6)
+        chat = FakeChat([[item(1, prompt=SEA), {**item(2), "prompt": SEA + " 1"}], [item(1, prompt=SEA), item(2, prompt=HARBOR)]])
+        result = await self.gen(chat, [scene(1), scene(2)], timeline="free", roles=[], descs=[], character={})
+        self.assertEqual(len(chat.calls), 2)
+        self.assertIn("CORRECTION: The previous answer repeated prompts (scene 2 repeats scene 1)", chat.calls[1]["user"])
+        self.assertEqual(result["duplicates"], [])
+        self.assertEqual([it["direction"] for it in result["scenes"]], [SEA + " 1", HARBOR + " 2"])
+
+    async def test_repeat_that_survives_the_rewrite_is_reported(self):
+        same = [item(1, prompt=SEA), {**item(2), "prompt": SEA + " 1"}]
+        chat = FakeChat([same, same])
+        result = await self.gen(chat, [scene(1), scene(2)], timeline="free", roles=[], descs=[], character={})
+        self.assertEqual((len(chat.calls), result["duplicates"]), (2, [(2, 1)]))
+        chat = FakeChat([same, [item(7), item(8)]])                      # 書き直しの番号が違う: 元の答えを使い、重複は報告する
+        result = await self.gen(chat, [scene(1), scene(2)], timeline="free", roles=[], descs=[], character={})
+        self.assertEqual(result["duplicates"], [(2, 1)])
+        self.assertEqual([it["index"] for it in result["scenes"]], [1, 2])
+
+    async def test_repeat_of_a_scene_in_an_earlier_batch_shows_that_prompt(self):
+        first = [item(i, prompt=uniq(i)) for i in range(1, 6)]
+        first[2] = {**item(3), "prompt": SEA}
+        chat = FakeChat([first, [{**item(6), "prompt": SEA}, item(7, prompt=HARBOR)], [item(6, prompt="A gull lands on a wet mooring post " * 3), item(7, prompt=HARBOR)]])
+        result = await self.gen(chat, [scene(i) for i in range(1, 8)], timeline="free", roles=[], descs=[], character={})
+        self.assertEqual(len(chat.calls), 3)
+        self.assertIn("scene 6 repeats scene 3", chat.calls[2]["user"])
+        self.assertIn(json.dumps({3: SEA}), chat.calls[2]["user"])
+        self.assertEqual(result["duplicates"], [])
+
+    def test_duplicate_directions(self):
+        near = SEA.replace("vibrant", "vivid")
+        self.assertEqual(S.duplicate_directions([{"index": 2, "prompt": near.upper() + "!!"}], [(1, SEA)]), [(2, 1)])     # 語を 1 つ替えただけ・大文字・記号
+        self.assertEqual(S.duplicate_directions([{"index": 2, "prompt": HARBOR}], [(1, SEA)]), [])
+        self.assertEqual(S.duplicate_directions([{"index": 1, "prompt": "A quiet shot"}, {"index": 2, "prompt": "A quiet shot"}], []), [])   # 短い文は比べない
+        items = [{"index": i, "prompt": SEA if i in (1, 20) else uniq(i)} for i in range(1, 21)]
+        self.assertEqual(S.duplicate_directions(items, []), [(20, 1)])          # 一字一句同じものは、離れていても見つける
+        self.assertEqual(S.duplicate_directions([{"index": 3, "prompt": SEA}, {"index": 4, "prompt": SEA}], [(1, HARBOR)]), [(4, 3)])
+
+    def test_duplicate_warning(self):
+        self.assertEqual(S.duplicate_warning([]), "")
+        text = S.duplicate_warning([(6, 5), (8, 5)])
+        self.assertIn("6 = 5, 8 = 5", text)
+        self.assertNotRegex(i18n.tr(text, "en"), "[\u3040-\u30ff\u4e00-\u9fff]")
+        scenes = [{"index": 1, "direction": SEA, "prompt": "x"}, {"index": 2, "direction": "", "prompt": SEA}, {"index": 3, "direction": HARBOR}]
+        self.assertIn("2 = 1", S.scenes_duplicate_warning(scenes))
+        self.assertEqual(S.scenes_duplicate_warning([scenes[0], scenes[2]]), "")
 
     async def test_frame_and_background_rules_reach_the_llm_and_prompt(self):
         chat = FakeChat([[item(1, refs=[1]), item(2, no_person=True)]])

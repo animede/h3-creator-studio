@@ -250,7 +250,10 @@ async def _script(job: Job, ctx: Ctx) -> None:
         patches[s["index"]] = {"prompt": str(it["prompt"]).strip(), "direction": str(it.get("direction") or ""),
                                "emotion": str(it.get("emotion") or ""), "place": str(it.get("place") or s.get("place") or ""),
                                "refs": refs, "seed": mvclip.scene_seed(seed_base, s["index"])}
-    ctx.ledger.update_mv_project(pid, scene_patches=patches, params_patch={"script": result["overview"]})
+    warning = shortscript.duplicate_warning(result.get("duplicates") or [])
+    if warning:                              # 書き直させても前のシーンと同じ演出が残った: 画面の警告に出す(黙って通さない)
+        log.warning("ショート動画 %s: %s", pid, warning)
+    ctx.ledger.update_mv_project(pid, scene_patches=patches, params_patch={"script": result["overview"], "script_warning": warning})
     log.info("ショート動画 %s: %d シーンの演出を書きました", pid, len(scenes))
 
 

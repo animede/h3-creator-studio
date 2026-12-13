@@ -202,6 +202,7 @@ class FakeScript:
         self.calls = {"story_outline": [], "plan_scenes": [], "generate_scenario": []}
         self.outline, self.plan, self.error = dict(OUTLINE), None, {}
         self.refs = {}                 # シーン番号 -> refs(無ければ []、speech は [0])
+        self.duplicates = []           # 書き直させても残った同じ演出 [(番号, 前のシーンの番号)]
 
     async def story_outline(self, chat, story, **kw):
         self.calls["story_outline"].append((chat, story, kw))
@@ -226,7 +227,7 @@ class FakeScript:
             kw["on_progress"](len(scenes), len(scenes))
         return {"overview": outline, "character": character, "scenes": [
             {"index": s["index"], "emotion": f"emo{s['index']}", "place": f"loc{s['index']}", "refs": self.refs.get(s["index"], [0] if kw["timeline"] == "speech" else []),
-             "prompt": f"prompt {s['index']}"} for s in scenes]}
+             "prompt": f"prompt {s['index']}"} for s in scenes], "duplicates": self.duplicates}
 
     def patch(self, test):
         for name in self.calls:
@@ -622,6 +623,16 @@ class ScriptTest(HandlerBase):
         self.script.refs = {1: [0, 5, -1, "x", True], 2: [3]}
         await sh.run_script(self.job("short.script"), self.ctx())
         self.assertEqual([s["refs"] for s in self.proj()["scenes"]], [[0], [], []])
+
+    async def test_repeated_directions_become_a_project_warning(self):
+        self.project("free", images=[{"id": self.garden["id"], "role": "scenery"}])
+        self.ledger.update_mv_project("proj1", scenes=self.scenes("free"))
+        self.script.duplicates = [(2, 1)]
+        await sh.run_script(self.job("short.script"), self.ctx())
+        self.assertIn("2 = 1", self.proj()["params"]["script_warning"])
+        self.script.duplicates = []                                   # 書き直して重複が無くなれば、警告も消える
+        await sh.run_script(self.job("short.script"), self.ctx())
+        self.assertEqual(self.proj()["params"]["script_warning"], "")
 
     async def test_no_person_script_uses_empty_character(self):
         self.project("free", images=[{"id": self.garden["id"], "role": "scenery"}])

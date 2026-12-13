@@ -18,9 +18,11 @@ H3 公式のプロンプトの形(backends/minimax-h3/skills_cache/h3-prompt-wri
   - 参照あり(ref2va): ref-en.txt の 6 セクション。景色・物は公式の §2.1 のとおり <Subject k>(「scenes, backgrounds, or environments」)として
     <Picture k> を引いて定義し(§2.2: 画像が場所の定義にだけ使われるときは独立の <Picture> 項目を作らない)、保持は partially_preserved。
 """
+import difflib
 import json
 import logging
 import math
+import re
 from typing import Any, Callable, Optional
 
 from studio import mvscript as M
@@ -331,6 +333,68 @@ RULE_VOICEOVER = (
     "weather and atmosphere; no people, faces, hands or human figures appear in any scene. ")
 
 
+# 水平線のある広い風景(海・湖・平原)の書き方。2026-12-13: 「夕日の海」の演出が、H3 で 90 度横倒しになった(同じ文で 7 本中 6 本。
+# 水平線が縦になり、左に波打ち際の泡の帯が並ぶ)。句を 1 つ替えても直らず(「ocean meeting a sunset」を外して 7 本中 5 本、
+# 「level camera angle」を足して 4 本中 3 本)、カメラを固定し、空を水平線の上と書き、streaks をやめた文で 6 本中 1 本になった
+# (1024x576・7 秒・標準の構成、計 44 本。seed によっては、どの文でも横倒しになる)。H3 の癖なので、LLM に書かせる段で避ける
+WIDE_LANDSCAPE_RULE = (
+    "A wide view of open water or open land with a horizon (sea, lake, river mouth, plain, desert) follows its own rules, because "
+    "H3 otherwise often renders such a picture turned on its side: the camera is fixed at eye level and looks straight ahead "
+    "(for example 'The camera stays at eye level, looking straight out to sea, and barely moves'), never pulling back, zooming "
+    "out, rising or flying; the sky is described as above the horizon and the water or land as below it; sunlight on water is "
+    "a reflection of the sun, never streaks or lines; and nothing is said to run, stretch or change across the horizon. ")
+
+DUPLICATE_RATIO = 0.95               # 演出がこれ以上似ていれば「同じ演出」(一字一句同じか、語を 1〜2 個替えただけ)
+DUPLICATE_MIN_CHARS = 40             # これより短い演出は比べない(短い文は偶然似る)
+DUPLICATE_LOOKBACK = 12              # 似ているかを比べる直前のシーンの数(一字一句同じものは、すべてのシーンと比べる)
+
+
+def _norm_direction(text: Any) -> str:
+    """比べるための形(小文字・英数字だけ・空白 1 つ)。"""
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def duplicate_directions(items: list, earlier: list) -> list:
+    """items(LLM の答え。index と prompt)のうち、前のシーンと同じ演出のものを [(番号, 同じだった前のシーンの番号), ...] で返す。
+    earlier は、それより前のシーンの (番号, 演出) の並び。2026-12-13: 同梱 LLM(E4B)が、続く 2 シーンに一字一句同じ演出を返した。"""
+    seen = [(int(i), _norm_direction(t)) for i, t in earlier]
+    seen = [(i, t) for i, t in seen if len(t) >= DUPLICATE_MIN_CHARS]
+    exact = {}
+    for i, t in seen:
+        exact.setdefault(t, i)
+    out = []
+    for it in items:
+        index, text = _index_of(it), _norm_direction(it.get("prompt") if isinstance(it, dict) else "")
+        if len(text) < DUPLICATE_MIN_CHARS:
+            continue
+        hit = exact.get(text)
+        if hit is None:
+            for i, t in seen[-DUPLICATE_LOOKBACK:]:
+                m = difflib.SequenceMatcher(None, t, text, autojunk=False)
+                if m.real_quick_ratio() >= DUPLICATE_RATIO and m.quick_ratio() >= DUPLICATE_RATIO and m.ratio() >= DUPLICATE_RATIO:
+                    hit = i
+                    break
+        if hit is not None:
+            out.append((index, hit))
+        seen.append((index, text))
+        exact.setdefault(text, index)
+    return out
+
+
+def duplicate_warning(pairs: list) -> str:
+    """書き直させても残った同じ演出の、画面に出す警告(無ければ "")。"""
+    if not pairs:
+        return ""
+    said = ", ".join(f"{i} = {j}" for i, j in pairs)
+    return f"演出が前のシーンと同じです(シーン = 同じだった前のシーン): {said}。そのシーンの演出を書き直して作り直してください"
+
+
+def scenes_duplicate_warning(scenes: list) -> str:
+    """作品のシーン(direction。全文を直したシーンは prompt)から、同じ演出の警告を作り直す(シーンをやり直したあとに使う)。"""
+    items = [{"index": s["index"], "prompt": s.get("direction") or s.get("prompt") or ""} for s in scenes]
+    return duplicate_warning(duplicate_directions(items, []))
+
+
 def _brief(scene: dict, spoken: Optional[list]) -> dict:
     """LLM に見せるシーンの項目(番号・時刻・尺・あれば場面と要約。読み上げの文)。"""
     out = {"index": int(scene["index"])}
@@ -419,6 +483,8 @@ async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: 
                             on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
     """シーンごとの演出を BATCH_SIZE 個ずつ頼み、使う参照(refs)と整形した最終プロンプトを返す。概要は渡された outline(追加の呼び出しは無い)。
     番号と個数が合わなければ 1 回だけ頼み直し、それでも合わなければ ScenarioError。on_progress(終わったシーン数, 全シーン数)は batch ごと。
+    前のシーンと同じ演出(duplicate_directions)が返ったら 1 回だけ書き直させ、それでも残ったものは結果の "duplicates"
+    ([(番号, 同じだった前のシーンの番号), ...])に入れる(呼び出し側が画面の警告に出す。黙って通さない)。
 
     refs の規則(1 つに決める): 人物の画像があれば、人物を **常に先頭に入れる**(物語の主人公。speech では必須)。例外は timeline が "music" / "free"
     のとき LLM がそのシーンに "no_person": true を付けた場合だけで、そのシーンは人物を外す(景色・物だけのカット)。続く景色・物は、LLM が選んだ
@@ -462,6 +528,8 @@ async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: 
                          "three); leave refs empty for a scene that uses none of them. ")
 
     outputs: list = []
+    earlier: list = []                   # ここまでのシーンの (番号, LLM が書いた演出)。同じ演出の検出に使う
+    duplicates: list = []                # 書き直させても前のシーンと同じだった (番号, 前のシーンの番号)
     previous: Optional[dict] = None
     for start in range(0, len(scenes), BATCH_SIZE):
         batch, batch_briefs = scenes[start:start + BATCH_SIZE], briefs[start:start + BATCH_SIZE]
@@ -478,7 +546,8 @@ async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: 
             + person_block + mouth_rule + M.detail_rule(sound=timeline == "free") + scenery_block +
             "Use restrained camera motion and avoid cuts inside a generated clip. Follow CONTINUITY_RULES so consecutive scenes keep the "
             "same place, time of day, clothing and props unless the story moves on. Describe only what is visible; the place of each "
-            "scene follows the story. " + M.NO_OVERLAY_RULE + "\n"
+            "scene follows the story. Every scene is a different shot: never repeat another scene's prompt. "
+            + WIDE_LANDSCAPE_RULE + M.NO_OVERLAY_RULE + "\n"
             + M.FRAME_LLM_GUIDANCE.get(frame, "")
             + M.BACKGROUND_TEXT_GUIDANCE.get(background_text, "")
             + M.style_rule(style)
@@ -501,6 +570,20 @@ async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: 
         actual = [_index_of(it) for it in result]
         if actual != expected:
             raise ScenarioError(f"シーンの番号が合いません: 期待 {expected}、LLM の答え {actual}")
+        dup = duplicate_directions(result, earlier)
+        if dup:                              # 前のシーンと同じ演出: 1 回だけ書き直させる(番号と個数が合い、重複が減ったときだけ採る)
+            said = ", ".join(f"scene {i} repeats scene {j}" for i, j in dup)
+            redo = _items(await scenario_request(
+                chat, batch_prompt + f"\nCORRECTION: The previous answer repeated prompts ({said}). Every scene must be a different "
+                "shot that shows its own summary: change the subject, the framing and the moment. Prompts of earlier scenes "
+                f"that must not be repeated: {json.dumps({i: t for i, t in earlier if i in {j for _, j in dup}}, ensure_ascii=False)}. "
+                f"Return all {len(batch)} items in this order: {expected}. JSON only."))
+            if redo is not None and [_index_of(it) for it in redo] == expected:
+                left = duplicate_directions(redo, earlier)
+                if len(left) < len(dup):
+                    result, dup = redo, left
+            duplicates.extend(dup)
+        earlier.extend((_index_of(it), str(it.get("prompt") or "")) for it in result)
         previous = dict(result[-1])          # 整形前の項目(mvscript と同じ。整形後の定型文を次の batch が真似ないように)
         for scene, item in zip(batch, result, strict=True):
             refs = [i for i in _ref_ints(item.get("refs")) if i in scenery_idx]
@@ -519,4 +602,4 @@ async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: 
         if on_progress is not None:
             on_progress(len(outputs), len(scenes))
     return {"prompt_format": "MiniMax H3 official format (t2va: three fields, ref2va: six sections)",
-            "character": character, "overview": outline, "scenes": outputs}
+            "character": character, "overview": outline, "scenes": outputs, "duplicates": duplicates}

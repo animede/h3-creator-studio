@@ -422,6 +422,8 @@ EN = {
     "H3 が生成中(または順番待ち)なので、設定は変えられません。終わってからもう一度試してください": "H3 is generating (or has jobs waiting), so the setting cannot be changed. Try again when it has finished",
     "標準の構成の 4bit の重み(models/prequant/ の transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8)が見つからないので、最高画質で起動します。標準の構成を使うには、4bit の重みを取ってください(setup)":
         "The 4-bit weights for the standard setup (transformer_base_pruned_ck_w4a8 and transformer_ref_pruned_ck_w4a8 in models/prequant) were not found, so H3 starts in Best quality. Get the 4-bit weights (setup) to use the standard setup",
+    "演出が前のシーンと同じです(シーン = 同じだった前のシーン): {}。そのシーンの演出を書き直して作り直してください":
+        "Some scenes have the same direction as an earlier scene (scene = the earlier scene it repeats): {0}. Rewrite the direction of those scenes and make them again",
     "この作品は {} で作りました。今の設定({})で作り直すと見た目が変わることがあります": "This project was made with {0}. Rebuilding it with the current settings ({1}) may change how it looks",
     "標準の構成・くっきり": "Standard setup / Crisp", "標準の構成・やわらか": "Standard setup / Soft",
     "最高画質・くっきり": "Best quality / Crisp", "最高画質・やわらか": "Best quality / Soft",
