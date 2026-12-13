@@ -13,6 +13,7 @@ setup.py の道具(say / ask_yes / run_step / Step / download / git_clone / writ
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import sys
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import edition
+from . import edition, h3cache
 from .config import Settings
 
 LITE_VRAM_BELOW_GIB = 16.0
@@ -396,6 +397,168 @@ def install_h3_4bit(cfg: Settings, tools, d: Path, prequant: Path, step_env: dic
     shutil.rmtree(d / "models" / "kijai", ignore_errors=True)
     if want_vae:
         shutil.rmtree(d / "models" / "unsloth", ignore_errors=True)
+    return True
+
+
+# ---- 高画質(48GB)の重み(刈り込み版の 8bit の MV 用モデル)。setup --h3-high48 だけが入れる(既定では入れない) ----
+# multimodalart/MiniMax-H3-Pruned(Apache-2.0)の transformer_ref(bf16、約 38GB)を取り、エンジンの venv で int8dyn-convrot に量子化して
+# <prequant>/transformer_ref_pruned_int8convrot に保存し(約 20GB。scripts/h3_high48_build.py。エンジンがキャッシュを作るときと同じ処理)、
+# 取った bf16 のシャードは消す(エンジンはキャッシュから読むとき、設定・コード・adaln の小さいファイルだけを見る = pruned_snapshot_dir(weights=False))。
+HIGH48_REPO = "multimodalart/MiniMax-H3-Pruned"
+HIGH48_HF_GB = 38                    # 取得(bf16 のシャード)
+HIGH48_CACHE_GB = 20                 # 変換後のキャッシュ
+HIGH48_RAM_GB = 45                   # bf16 を CPU に載せる(エンジンの初回ロードと同じ下限。空き)
+HIGH48_MARGIN_GB = 2
+HIGH48_SHARD_GLOB = "diffusion_pytorch_model-*.safetensors"      # 消す分(小さい config.json・modeling_minimax_h3_pruned.py・adaln_affine.safetensors・index.json は残す)
+HIGH48_FETCH_MARK = h3cache.HIGH48_CACHE + ".fetched-by-setup"      # <prequant> に置く印: bf16 のシャードを、この手順が取得した(= 消してよい)
+HIGH48_BUILD_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "h3_high48_build.py"
+
+
+def high48_fetch_code() -> str:
+    """transformer_ref/* を HF キャッシュへ取る Python の 1 行(エンジンの venv で動かす。キャッシュの場所はエンジンと同じ環境変数に従う)。"""
+    return f"from huggingface_hub import snapshot_download; snapshot_download({HIGH48_REPO!r}, allow_patterns=['transformer_ref/*'])"
+
+
+def high48_shards(env: dict = None) -> list:
+    """HF キャッシュにある bf16 のシャード(消してよい分。名前で列挙する)。"""
+    hub = h3cache.hf_hub_cache({**os.environ, **(env or {})})
+    return sorted(p for p in hub.glob(f"models--{HIGH48_REPO.replace('/', '--')}/snapshots/*/transformer_ref/{HIGH48_SHARD_GLOB}")
+                  if p.is_file() or p.is_symlink())
+
+
+def _nearest_dir(path: Path) -> Path:
+    p = Path(path)
+    while not p.exists() and p.parent != p:
+        p = p.parent
+    return p
+
+
+def free_gb(path: Path) -> float:
+    """path(まだ無ければ、いちばん近い上のフォルダ)のあるディスクの空き(GB、10 進)。"""
+    return shutil.disk_usage(_nearest_dir(path)).free / 1e9
+
+
+def same_filesystem(a: Path, b: Path) -> bool:
+    try:
+        return os.stat(_nearest_dir(a)).st_dev == os.stat(_nearest_dir(b)).st_dev
+    except OSError:
+        return False
+
+
+def avail_ram_gb() -> Optional[float]:
+    """空きメモリ(GB、10 進)。読めなければ None。"""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1e6
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        import psutil
+        return psutil.virtual_memory().available / 1e9
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def high48_resources_problem(hub: Path, prequant: Path, free_fn=None, ram_fn=None, same_fn=None) -> Optional[str]:
+    """高画質(48GB)の重みを作るのに、空きディスク(HF のキャッシュに約 38GB、prequant に約 20GB。同じディスクなら合計)と空きメモリ(45GB)が
+    足りないときの理由。足りれば None。"""
+    free_fn, ram_fn, same_fn = free_fn or free_gb, ram_fn or avail_ram_gb, same_fn or same_filesystem
+    need_hf, need_pq = HIGH48_HF_GB + HIGH48_MARGIN_GB, HIGH48_CACHE_GB + HIGH48_MARGIN_GB
+    if same_fn(hub, prequant):
+        have = free_fn(hub)
+        if have < need_hf + need_pq:
+            return (f"ディスクの空きが足りません({have:.0f}GB。取得の約 {HIGH48_HF_GB}GB と変換後の約 {HIGH48_CACHE_GB}GB で、"
+                    f"合わせて {need_hf + need_pq}GB 要ります。取得した分は変換のあとで消します)")
+    else:
+        for label, path, need in (("HF のキャッシュ", hub, need_hf), ("量子化キャッシュの置き場所", prequant, need_pq)):
+            have = free_fn(path)
+            if have < need:
+                return f"{label}のディスクの空きが足りません({have:.0f}GB。{need}GB 要ります)"
+    ram = ram_fn()
+    if ram is not None and ram < HIGH48_RAM_GB:
+        return f"空きメモリが足りません({ram:.0f}GB。bf16 の約 40GB を CPU に載せるので、{HIGH48_RAM_GB}GB 以上要ります)"
+    return None
+
+
+def remove_high48_shards(env: dict, tools) -> int:
+    """取得した bf16 のシャードを、1 つずつ名前を挙げて消す(symlink とその先の実体。小さいファイルは残す)。消せなかった数を返す。"""
+    failed = 0
+    for p in high48_shards(env):
+        real = Path(os.path.realpath(p))
+        ok = True
+        for q in (p, real):
+            try:
+                q.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                ok = False
+        if ok:
+            tools.say(f"  消しました: {p.name}")
+        else:
+            failed += 1
+            tools.say(f"  消せませんでした: {p}(ほかのプログラムが開いていないか確かめて、手で消してください)")
+    return failed
+
+
+def install_h3_high48(cfg: Settings, tools, d: Path, prequant: Path, step_env: dict = None, py: str = None,
+                      free_fn=None, ram_fn=None, same_fn=None, keep_source: bool = False) -> bool:
+    """フル版の高画質(48GB)の重み(刈り込み版の 8bit。<prequant>/transformer_ref_pruned_int8convrot)を足す。エンジンの venv は作ってあること
+    (py はその python)。標準の構成の 4bit(先に要る)には触らない。手順: できていれば飛ばす → ディスク・メモリを確かめる → transformer_ref/* を取得
+    (HF のキャッシュ) → scripts/h3_high48_build.py で量子化(GPU)→ 取得した bf16 のシャードを 1 つずつ消す(keep_source なら残す)。
+    消すのは、この手順が取得したシャードだけ(取得の前に無かったときに <prequant> へ印 HIGH48_FETCH_MARK を置き、印があるときだけ消す)。
+    前からあったシャード(自分で取った人・エンジンに作らせた人のもの)は、黙って消さずに残して知らせる。
+    free_fn / ram_fn / same_fn は確かめる道具(テストで差し替える)。"""
+    py = py or h3_python(d)
+    env = dict(step_env or {})
+    cache = Path(prequant) / h3cache.HIGH48_CACHE
+    mark = Path(prequant) / HIGH48_FETCH_MARK
+
+    def finish_source() -> None:
+        """取得した bf16 のシャードの後始末: この手順が取得したもの(印がある)は消し、前からあったものは残して知らせる。"""
+        left = high48_shards(env)
+        if keep_source or not left:
+            if not left and mark.is_file():
+                mark.unlink()
+            return
+        if not mark.is_file():
+            tools.say(f"  刈り込み版の bf16 のシャード {len(left)} 個(約 {HIGH48_HF_GB}GB)は、前からあったので残します(要らなければ手で消せます): {left[0].parent}")
+            return
+        if remove_high48_shards(env, tools) == 0:
+            mark.unlink()
+
+    tools.say("\n[h3] 高画質(48GB)の重み(刈り込み版の 8bit の MV 用モデル。約 38GB を取得して変換、残るのは約 20GB)")
+    if all((cache / name).is_file() for name in h3cache.HIGH48_FILES):
+        tools.say(f"  {h3cache.HIGH48_CACHE}: あります")
+        finish_source()
+        return True
+    if not (d / "core" / "pruned.py").is_file() or not HIGH48_BUILD_SCRIPT.is_file():
+        tools.say("  このエンジンは古く(core/pruned.py がありません)、高画質(48GB)の重みを作れません。README の「エンジンの更新(git pull)」で"
+                  "更新してから、setup をもう一度実行してください")
+        return False
+    hub = h3cache.hf_hub_cache({**os.environ, **env})
+    problem = high48_resources_problem(hub, Path(prequant), free_fn, ram_fn, same_fn)
+    if problem:
+        tools.say(f"  {problem}。高画質(48GB)の重みは作りません")
+        return False
+    if not high48_shards(env) and not mark.is_file():
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("setup --h3-high48 が取得した bf16 のシャードの印(変換のあとでシャードと一緒に消えます)\n", encoding="utf-8")
+    fetch_step = tools.Step(f"h3: 刈り込み版の bf16 の重みを取得({HIGH48_REPO} の transformer_ref、約 {HIGH48_HF_GB}GB)",
+                            [py, "-c", high48_fetch_code()], env=dict(env))
+    if not tools.run_step(fetch_step, d):
+        return False
+    build_step = tools.Step("h3: 8bit に量子化してキャッシュに保存(scripts/h3_high48_build.py。GPU を使います)",
+                            [py, str(HIGH48_BUILD_SCRIPT), "--out", str(prequant)], env=dict(env))
+    if not tools.run_step(build_step, d):
+        return False
+    if not all((cache / name).is_file() for name in h3cache.HIGH48_FILES):
+        tools.say(f"  変換は終わりましたが、{cache} が揃っていません。取得した bf16 は消さずに残します")
+        return False
+    finish_source()
+    tools.say("  高画質(48GB)の重みを足しました。画面のエンジンの欄 → 「H3 の構成」で選べます")
     return True
 
 

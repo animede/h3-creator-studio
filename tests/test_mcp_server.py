@@ -427,6 +427,18 @@ class McpServerTest(unittest.TestCase):
         self.use({("GET", "/api/status"): status, ("GET", "/api/jobs"): []})          # 古いスタジオ(404)でも落ちない
         self.assertNotIn("h3", asyncio.run(ms.studio_status()))
 
+    def test_status_carries_the_new_configs_and_their_warnings(self):
+        status = {"version": "1.0.0", "gpu": {"name": "RTX", "total_mib": 98304}, "components": {}}
+        h3s = {"available": True, "config": "best", "look": "crisp", "look_applies": False, "finish_choices": False, "size_cap": None,
+               "saved": {"config": "best_fast"}, "warning": "最高画質(高速)は…。最高画質で起動します", "budget_warning": None,
+               "choices": [{"key": "best_fast", "label": "最高画質(高速)", "available": False, "note": "x"}]}
+        self.use({("GET", "/api/status"): status, ("GET", "/api/jobs"): [], ("GET", "/api/h3/settings"): h3s})
+        s = asyncio.run(ms.studio_status())["h3"]
+        self.assertEqual(s["config"], "best")
+        self.assertIn("最高画質で起動します", s["warning"])
+        self.assertNotIn("budget_warning", s)
+        self.assertNotIn("choices", s)
+
     def test_status_summarises(self):
         self.use({("GET", "/api/status"): {"version": "1.0.0", "gpu_mode": "share", "ram": {"used_mib": 1},
                                            "gpu": {"name": "RTX", "used_mib": 100, "total_mib": 8192, "temp": 50},

@@ -824,6 +824,10 @@ class Scheduler:
                 if self.mode == "share" and spec.uses_gpu:      # share: 利用枠を環境変数でエンジンへ渡す(エンジンはその範囲に収まるよう自分で選ぶ)
                     c.budget_mib = self._budget_of(c)
                     budget_env, note = spec.budget_env(c.budget_mib), f"VRAM の利用枠 {c.budget_mib / 1024:.1f}GiB。"
+                    small = (getattr(spec, "budget_note", None) or (lambda mib: None))(c.budget_mib)       # 利用枠が構成に要る量より小さい(落とさずに知らせる)
+                    if small:
+                        log.warning("%s: %s", spec.label, small)
+                        op.add(small)
                 # 外付けに置いたエンジン: 外付けを確かめ、要るなら作業場へ写してから、置き場所の環境変数を足して起動する
                 warn = (getattr(spec, "start_note", None) or (lambda: None))()        # 設定どおりには起動できないときの知らせ(黙って変えない)
                 if warn:

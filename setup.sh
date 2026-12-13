@@ -4,6 +4,7 @@
 #   ./setup.sh                  # エンジンの取り込み + 環境 + モデル + MV の音声処理の道具(スタジオ全体でディスクに残る量: 動画が int8 だけ(従来の流れ)なら約 157GB(求める空きは 165GB。--no-ref は約 125GB / 130GB)、VRAM 28GiB 以上のフル版で動画を標準の構成の 4bit だけにすると約 104GB(求める空きは 110GB)、最高画質も入れる(--h3-best)と約 191GB(求める空きは 195GB。--no-ref は 160GB)。ダウンロードは 4bit だけで約 172GB、最高画質も約 325GB、int8 だけで約 290GB で、取得しながら量子化して元を消す。回線次第で数時間)
 #   ./setup.sh --no-models      # 環境だけ(モデルは後で)
 #   ./setup.sh --only h3,ace    # 指定したエンジンだけ
+#   ./setup.sh --only h3 --h3-high48   # 動画(h3)の高画質(48GB)の重みを足す(既定では入れない。約 38GB を取得して変換、残るのは約 20GB)
 #   ./setup.sh --llm            # 同梱 LLM(約 5GB)も先に取得する
 #   ./setup.sh --no-mv          # MV の音声処理の道具(Demucs + librosa、CPU 版 torch。約 1.3GB。既定で入れる)を入れない
 #   ./setup.sh --only mvtools   # その道具だけ

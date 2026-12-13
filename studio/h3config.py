@@ -3,9 +3,11 @@
 """MiniMax-H3 の「構成」「画の傾向」「仕上がり」(docs/SPEC.md「H3 の構成と仕上がり」)。
 
 - 構成(設定。studio.local.toml の [h3] config): 標準の構成(standard。4bit の MV 用モデルを常駐する H3_PROFILE=w4a8。32GB のカードでも動く)/
-  最高画質(best。いままでの構成)。高速・標準の仕上がりを選べるのは標準の構成のときだけ。
+  高画質(48GB)(high48。MV 用モデルだけ刈り込み版の 8bit に替える。総 VRAM 44GiB 以上。lean block と FF 分割は H3 が使える VRAM が 56GiB 未満のとき当てる)/ 最高画質(高速)(best_fast。最高画質と同じ重みを GPU に載せたまま
+  compile する。総 VRAM 70GB(10 進)以上)/ 最高画質(best。いままでの構成)。高速・標準の仕上がりを選べるのは標準の構成のときだけ
+  (高画質(48GB)と最高画質(高速)は参照画像の短い辺を常に 2048 にする)。
 - 画の傾向(設定。[h3] look): くっきり(crisp。turbo LoRA 8step)/ やわらか(soft。4step)。参照モード(ref2v)の turbo LoRA を H3_TURBO_LORA_FILE で替える。
-  効くのは turbo が既定 ON の級だけ(look_applies: 標準の構成と、最高画質の 32gb / 16gb / 8gb 級。占有モードで総 VRAM 40GB(10 進)以上の最高画質は
+  効くのは turbo が既定 ON の級だけ(look_applies: 標準の構成・高画質(48GB)・最高画質(高速)と、最高画質の 32gb / 16gb / 8gb 級。占有モードで総 VRAM 40GB(10 進)以上の最高画質は
   48gb / 80gb / 96gb 級 = turbo を使わず 30 ステップなので効かない。12-12 の監査)。文章から動画(fl2v)は常に 4step(8step の fl2v は無い)。
 - 仕上がり(リクエストごと。finish): 標準(standard)= 参照画像の短い辺 2048 / 高速(fast。プレビュー向け)= 1024。標準の構成のときだけ送る。
 - 総 VRAM が 28GiB 未満の PC と、ライト版(H3_PROFILE=lite)は、この 3 つを出さず、いままでどおり。
@@ -21,13 +23,13 @@ from .config import Settings
 
 log = logging.getLogger("studio.h3config")
 
-CONFIGS = ("standard", "best")
+CONFIGS = ("standard", "high48", "best_fast", "best")       # 画面に並べる順
 LOOKS = ("crisp", "soft")
 FINISHES = ("standard", "fast")
 DEFAULT_LOOK, DEFAULT_FINISH = "crisp", "standard"
 LEGACY = {"h3_config": "best", "h3_look": "soft"}       # 記録の無い(更新前の)作品
 
-CONFIG_LABEL = {"standard": "標準の構成", "best": "最高画質"}
+CONFIG_LABEL = {"standard": "標準の構成", "high48": "高画質(48GB)", "best_fast": "最高画質(高速)", "best": "最高画質"}
 LOOK_LABEL = {"crisp": "くっきり", "soft": "やわらか", "custom": "書いた LoRA"}   # custom = [components.h3.env] の H3_TURBO_LORA_FILE が別のファイル
 FINISH_LABEL = {"standard": "標準", "fast": "高速(プレビュー向け)"}
 
@@ -50,6 +52,27 @@ W4A8_CACHES = h3cache.W4A8_CACHES      # 標準の構成は文章から動画・
 W4A8_STATES = h3cache.W4A8_STATES
 SWITCH_HINT = "設定で最高画質に切り替えれば作れます"
 
+# 高画質(48GB)・最高画質(高速)(12-13 の測定。story-studio の docs/probe-ii-creator-fast-20261212.md「最高画質を速くする」)。
+# VRAM の数字は、いちばん大きい組(1344x768・15 秒の参照モードと文章から動画)を 96GB の PC で上限を掛けて測った最大(PyTorch、10 進 GB):
+#   高画質(48GB): lean block + FF 分割あり = 33.1 / 35.9GB(文章から動画のあとの MV の場面で 41.5GB)。なし = 52.5 / 39.7GB(上限 50.53GB = 48GB のカード相当では
+#                    参照モードの 1344x768・15 秒がメモリ不足)。なので、H3 が使える VRAM が 56GiB 未満なら lean block + FF 分割を当てる
+#   最高画質(高速): 59.0 / 61.2GB(上限 67.93GB = 利用枠 64GiB で通る)
+HIGH48_MIN_MIB = 44 * 1024                       # 高画質(48GB)を使える総 VRAM(48GB のカード = 約 48GiB。40GB のカードは、上の 41.5GB が収まらないので外す)
+HIGH48_BUDGET_GIB = 44                           # share のときの H3 の既定の利用枠の下限(上限 46.4GB。上の 41.5GB + 余裕)
+HIGH48_MIN_BUDGET_GIB = 42                       # 書いた利用枠がこれ未満なら警告
+HIGH48_LEAN_OFF_MIB = 56 * 1024                  # H3 が使える VRAM がこれ以上なら lean block + FF 分割を外す(小さい動画のデノイズが 2 割近く速い。外すと 52.5GB まで使う)
+HIGH48_LEAN = "8192"                             # 当てるときの H3_LEAN_BLOCK / H3_FF_CHUNK(w4a8 の級の既定と同じ値)
+BEST_FAST_MIN_MIB = 70 * 1000 ** 3 // 1024 ** 2  # 最高画質(高速)を使える総 VRAM(10 進 70GB。80GB・96GB のカード)
+BEST_FAST_BUDGET_GIB = 64                        # share のときの H3 の既定の利用枠の下限(上限 67.93GB で、上の 61.2GB が通るのを確かめた)
+BEST_FAST_MIN_BUDGET_GIB = 60                    # 書いた利用枠がこれ未満なら警告(上限 63.6GB。上の 61.2GB + 余裕)
+FIXED_EDGE = 2048                                # 高画質(48GB)・最高画質(高速)が参照モードに常に付ける reference_image_short_edge
+HIGH48_ENV = {"H3_PROFILE": "w4a8", "H3_PRUNED_QUANT": "int8dyn-convrot", "H3_PRUNED_COMPILE": "3", "H3_BLOCK_COMPILE": "1",
+              "H3_REF_LATENT_CACHE": "1"}       # + high48_lean(H3 が使える VRAM)
+BEST_FAST_ENV = {"H3_PROFILE": "32gb", "H3_LOWVRAM": "1", "H3_KEEP_REF2VA": "1", "H3_TE_DIET": "1", "H3_TE_STREAM": "1",
+                 "H3_REF_PREFIX_CACHE_SINGLE": "1", "H3_REF_PREFIX_PARK": "1", "H3_VAE_SPLIT": "1", "H3_VAE_PINNED": "1",
+                 "H3_FL2VA_KEEP_TE": "1", "H3_REF_LATENT_CACHE": "1", "H3_TURBO_STEPS_DEFAULT": "4", "H3_BLOCK_COMPILE": "1"}
+TURBO_CONFIGS = ("standard", "high48", "best_fast")      # turbo LoRA を使う(画の傾向が効く)構成
+
 
 def _cfg(cfg: Settings = None) -> Settings:
     return cfg or config.settings
@@ -70,7 +93,7 @@ def total_mib(sched=None) -> Optional[int]:
 # ---- 設定の読み書き ----
 
 def saved(cfg: Settings = None) -> dict:
-    """設定([h3])に書かれた値 {"config": standard / best / None(未設定), "look": crisp / soft}。読めない値は警告を出して無いことにする。"""
+    """設定([h3])に書かれた値 {"config": standard / high48 / best_fast / best / None(未設定), "look": crisp / soft}。読めない値は警告を出して無いことにする。"""
     h3 = _cfg(cfg).h3
     out = {"config": None, "look": DEFAULT_LOOK}
     for key, allowed in (("config", CONFIGS), ("look", LOOKS)):
@@ -116,15 +139,53 @@ def w4a8_ready(cfg: Settings = None) -> bool:
     return h3cache.w4a8_ready(cfg.component_dir("h3"), h3cache.engine_env(cfg))
 
 
+def high48_ready(cfg: Settings = None) -> bool:
+    """高画質(48GB)の刈り込み版の 8bit のキャッシュ(transformer_ref_pruned_int8convrot)があるか。置き場所は w4a8_ready と同じ。"""
+    cfg = _cfg(cfg)
+    return h3cache.high48_ready(cfg.component_dir("h3"), h3cache.engine_env(cfg))
+
+
+def high48_lean(usable_mib: Optional[int]) -> dict:
+    """高画質(48GB)の lean block と FF 分割(H3_LEAN_BLOCK / H3_FF_CHUNK): H3 が使える VRAM(占有 = 総 VRAM、share = 利用枠)が 56GiB 以上なら外し、
+    未満(48GB のカード、96GB の PC の既定の利用枠)なら当てる。8bit の活性化の計算なので、当てる・外すで画の細部が変わる(同じ構図・顔の似かたは同じ)。"""
+    v = "0" if (usable_mib or 0) >= HIGH48_LEAN_OFF_MIB else HIGH48_LEAN
+    return {"H3_LEAN_BLOCK": v, "H3_FF_CHUNK": v}
+
+
+def high48_unavailable(cfg: Settings, total_mib: Optional[int]) -> Optional[str]:
+    """高画質(48GB)を使えない理由(何が足りないか・どうすればよいか)。使えるなら None。"""
+    if not total_mib or total_mib < HIGH48_MIN_MIB:
+        return f"高画質(48GB)は総 VRAM が {HIGH48_MIN_MIB // 1024}GiB 以上のカードで使えます"
+    if not w4a8_ready(cfg):
+        return "標準の構成の 4bit の重みがありません(高画質(48GB)も、文章からの動画に使います)。先に setup --h3-4bit で足してください"
+    if not high48_ready(cfg):
+        return f"刈り込み版の 8bit の重みがありません。`{h3cache.HIGH48_COMMAND}` で足せます(約 38GB を取得して変換、残るのは約 20GB)"
+    return None
+
+
+def best_fast_unavailable(cfg: Settings, total_mib: Optional[int]) -> Optional[str]:
+    """最高画質(高速)を使えない理由。使えるなら None。最高画質と同じ int8 の重み 2 つと、刈り込みのテキストエンコーダのキャッシュが要る。"""
+    if not total_mib or total_mib < BEST_FAST_MIN_MIB:
+        return "最高画質(高速)は総 VRAM が 70GB(10 進)以上(80GB・96GB のカード)で使えます"
+    d, env = cfg.component_dir("h3"), h3cache.engine_env(cfg)
+    if not h3cache.int8_ready(d, env):
+        return "最高画質の int8 の重み(transformer_int8・transformer_ref_int8)がありません。先に setup --h3-best で足してください"
+    if not h3cache.te_prune1_ready(d, env):
+        return ("刈り込みのテキストエンコーダのキャッシュ(te_bnb-4bit_prune1)がありません。標準の構成で H3 を一度動かすと作られます"
+                "(共有モードで動かしても作られます)")
+    return None
+
+
 def look_of_file(filename: str) -> Optional[str]:
     return next((k for k, v in LOOK_FILES.items() if v == filename), None)
 
 
 def resolve(cfg: Settings = None, total_mib: Optional[int] = None, saved_override: Optional[dict] = None) -> dict:
     """いまの設定から、この PC で H3 がどの構成・画の傾向で動くか。
-    {available, config(実際に動く構成: standard / best)、look(crisp / soft / custom(書いた env が別の LoRA を指す))、w4a8、saved、
+    {available, config(実際に動く構成: standard / high48 / best_fast / best)、look(crisp / soft / custom(書いた env が別の LoRA を指す))、w4a8、saved、
      manual(書いた env が勝っている項目 {"H3_PROFILE": 値, "H3_TURBO_LORA_FILE": 値})、warning(黙って変えた分の知らせ。無ければ None)、env(エンジンに足す環境変数)}。
-    standard を選んだのに 4bit が無ければ、最高画質で起動して warning に理由を出す(黙って変えない)。設定に何も無ければ、4bit があれば標準の構成、無ければ最高画質。
+    standard を選んだのに 4bit が無ければ、最高画質で起動して warning に理由を出す(黙って変えない)。high48 を選んだのに使えなければ(4bit があれば標準の構成、
+    無ければ最高画質)、best_fast を選んだのに使えなければ最高画質で起動し、warning に足りないものと足し方を出す。設定に何も無ければ、4bit があれば標準の構成、無ければ最高画質。
     [components.h3.env] に H3_PROFILE / H3_TURBO_LORA_FILE が書いてあれば、そちらが勝つ(manual。env にも載せるが、起動のときに書いた値が後から重なる)。"""
     cfg = _cfg(cfg)
     ok = available(cfg, total_mib)
@@ -144,6 +205,16 @@ def resolve(cfg: Settings = None, total_mib: Optional[int] = None, saved_overrid
         conf = "best"
         out["warning"] = ("標準の構成の 4bit の重み(models/prequant/ の %s)が見つからないので、最高画質で起動します。標準の構成を使うには、4bit の重みを取ってください(setup)"
                           % "・".join(W4A8_CACHES))
+    elif wanted == "high48":
+        why = high48_unavailable(cfg, total_mib)
+        if why:
+            conf = "standard" if ready else "best"
+            out["warning"] = f"{why}。{CONFIG_LABEL[conf]}で起動します"
+    elif wanted == "best_fast":
+        why = best_fast_unavailable(cfg, total_mib)
+        if why:
+            conf = "best"
+            out["warning"] = f"{why}。最高画質で起動します"
     if "H3_PROFILE" in manual:
         conf = "standard" if manual["H3_PROFILE"].strip().lower() == "w4a8" else "best"
         out["warning"] = None        # 書いた env の級で動く(4bit の有無は設定の選び方の話ではない)
@@ -156,6 +227,11 @@ def resolve(cfg: Settings = None, total_mib: Optional[int] = None, saved_overrid
         env["H3_PROFILE"] = "w4a8"
         if total_mib >= LEAN_OFF_MIB:          # exclusive の「H3 が使える VRAM」= 総 VRAM(share は budget_env が利用枠で決め直す)
             env["H3_LEAN_BLOCK"] = "0"
+    elif conf == "high48":
+        env.update(HIGH48_ENV)
+        env.update(high48_lean(total_mib))     # exclusive の「H3 が使える VRAM」= 総 VRAM(share は budget_env が利用枠で決め直す)
+    elif conf == "best_fast":
+        env.update(BEST_FAST_ENV)
     out["env"] = env
     return out
 
@@ -165,17 +241,23 @@ def standard_active(cfg: Settings = None, total_mib: Optional[int] = None) -> bo
     return resolve(cfg, total_mib)["config"] == "standard" and available(cfg, total_mib)
 
 
+def active_config(cfg: Settings = None, total_mib: Optional[int] = None) -> Optional[str]:
+    """H3 が動く構成(standard / high48 / best_fast / best)。構成・画の傾向を出さない PC(28GiB 未満・ライト版)は None。"""
+    r = resolve(cfg, total_mib)
+    return r["config"] if r["available"] else None
+
+
 def look_applies(cfg: Settings = None, total_mib: Optional[int] = None, mode: Optional[str] = None) -> bool:
     """画の傾向(H3_TURBO_LORA_FILE)が効く構成か。エンジンは turbo LoRA を H3_TURBO_LORA=1 の級(w4a8 / lite / 32gb / 16gb / 8gb)でしか巻かず、
     スタジオは最高画質に H3_TURBO_LORA を渡さない(48gb / 80gb / 96gb 級は 30 ステップのいままでの構成)。なので、標準の構成は常に効き、
-    最高画質は級が 32gb 以下のとき(占有 = 総 VRAM 40GB(10 進)未満、share = 利用枠 48GiB 未満)だけ効く。書いた H3_PROFILE があればその級で決める。"""
+    高画質(48GB)・最高画質(高速)も常に効く(どちらも turbo LoRA の級)。最高画質は級が 32gb 以下のとき(占有 = 総 VRAM 40GB(10 進)未満、share = 利用枠 48GiB 未満)だけ効く。書いた H3_PROFILE があればその級で決める。"""
     cfg = _cfg(cfg)
     r = resolve(cfg, total_mib)
     if not r["available"]:
         return False
     if "H3_PROFILE" in r["manual"]:
         return r["manual"]["H3_PROFILE"].strip().lower() in TURBO_PROFILES
-    if r["config"] == "standard":
+    if r["config"] in TURBO_CONFIGS:
         return True
     if mode == "share":
         use = usable_mib(cfg, total_mib, mode)
@@ -185,19 +267,44 @@ def look_applies(cfg: Settings = None, total_mib: Optional[int] = None, mode: Op
 
 def budget_env(env: dict, cfg: Settings, total_mib: Optional[int], budget_mib: Optional[int] = None) -> dict:
     """share のときの h3_budget_env の結果を、標準の構成なら H3_PROFILE = w4a8 に置き換える(VRAM の上限 H3_VRAM_LIMIT_GB はそのまま)。
-    lean block は、利用枠(budget_mib)が 40GiB 以上なら外し(H3_LEAN_BLOCK=0)、未満なら級の既定を明示する(総 VRAM が大きくても、枠が小さければ外さない)。"""
+    lean block は、利用枠(budget_mib)が 40GiB 以上なら外し(H3_LEAN_BLOCK=0)、未満なら級の既定を明示する(総 VRAM が大きくても、枠が小さければ外さない)。
+    高画質(48GB)は H3_PROFILE = w4a8 と、利用枠で決めた lean block・FF 分割(high48_lean。56GiB 以上なら外す)、最高画質(高速)は H3_PROFILE = 32gb
+    (h3_budget_env は利用枠 64GiB で 48gb 級を返すが、この構成は 32gb 級の組み合わせで測った)。"""
     r = resolve(cfg, total_mib)
-    if not (r["available"] and r["config"] == "standard"):
+    if not r["available"]:
+        return env
+    if r["config"] == "high48":
+        return {**env, "H3_PROFILE": "w4a8", **high48_lean(budget_mib)}
+    if r["config"] == "best_fast":
+        return {**env, "H3_PROFILE": "32gb"}
+    if r["config"] != "standard":
         return env
     lean = "0" if (budget_mib or 0) >= LEAN_OFF_MIB else LEAN_DEFAULT
     return {**env, "H3_PROFILE": "w4a8", "H3_LEAN_BLOCK": lean}
 
 
 def default_budget_gib(cfg: Settings, total_mib: Optional[int], base_gib: Optional[float]) -> Optional[float]:
-    """share のときの H3 の既定の利用枠(GiB)。標準の構成なら 31GiB 以上(5090 と同じ上限が保てる量)。"""
-    if base_gib is not None and total_mib and standard_active(cfg, total_mib):
-        return max(base_gib, STANDARD_BUDGET_GIB)
+    """share のときの H3 の既定の利用枠(GiB)。標準の構成なら 31GiB 以上(5090 と同じ上限が保てる量)、高画質(48GB)は 44GiB 以上、最高画質(高速)は 64GiB 以上(どちらも実測から。定数のところ)。"""
+    if base_gib is not None and total_mib:
+        floor = {"standard": STANDARD_BUDGET_GIB, "high48": HIGH48_BUDGET_GIB, "best_fast": BEST_FAST_BUDGET_GIB}.get(active_config(cfg, total_mib))
+        if floor is not None:
+            return max(base_gib, floor)
     return base_gib
+
+
+def budget_warning(cfg: Settings = None, total_mib: Optional[int] = None, mode: Optional[str] = None, budget_gib: Optional[float] = None) -> Optional[str]:
+    """高画質(48GB)・最高画質(高速)で、share の利用枠が要る量より小さいときの警告(落とさずに知らせる)。budget_gib は起動時の実際の枠(無ければ
+    studio.toml に書いた vram_budget_gb。既定の枠は下限以上なので、書いていなければ出ない)。"""
+    cfg = _cfg(cfg)
+    if mode != "share":
+        return None
+    need = {"high48": HIGH48_MIN_BUDGET_GIB, "best_fast": BEST_FAST_MIN_BUDGET_GIB}.get(active_config(cfg, total_mib))
+    gib = budget_gib if budget_gib is not None else cfg.component_budget_gb("h3")
+    if need is None or gib is None or gib >= need:
+        return None
+    label = CONFIG_LABEL[active_config(cfg, total_mib)]
+    return (f"H3 の利用枠({gib:g} GiB)が、{label}に要る {need}GiB より小さいので、VRAM 不足で止まることがあります。"
+            f"利用枠(studio.toml の vram_budget_gb)を {need}GiB 以上にするか、設定で構成を替えてください")
 
 
 # ---- 32GB 級の大きさの上限 ----
@@ -231,15 +338,19 @@ def check_finish(value) -> str:
 
 
 def reference_edge(cfg: Settings, total_mib: Optional[int], finish) -> Optional[int]:
-    """ref2va のリクエストに付ける reference_image_short_edge。標準の構成のときだけ(2048 / 1024)、最高画質・28GiB 未満・ライト版は None(付けない)。"""
-    if not standard_active(cfg, total_mib):
-        return None
-    return FINISH_EDGE[check_finish(finish)]
+    """ref2va のリクエストに付ける reference_image_short_edge。標準の構成は仕上がりの 2048 / 1024、高画質(48GB)・最高画質(高速)は常に 2048
+    (仕上がりの欄は出ない)。最高画質・28GiB 未満・ライト版は None(付けない)。"""
+    conf = active_config(cfg, total_mib)
+    finish = check_finish(finish)
+    if conf in ("high48", "best_fast"):
+        return FIXED_EDGE
+    return FINISH_EDGE[finish] if conf == "standard" else None
 
 
 # ---- 作品の記録 ----
 
-FAST_INEFFECTIVE = "仕上がり「高速」は、この構成(最高画質・総 VRAM 28GiB 未満・ライト版)では効きません(参照画像の短い辺は変えません)"
+FAST_INEFFECTIVE = ("仕上がり「高速」は、この構成(最高画質・高画質(48GB)・最高画質(高速)・総 VRAM 28GiB 未満・ライト版)では効きません"
+                    "(参照画像の短い辺は変えません)")
 
 
 def fast_note(cfg: Settings, total_mib: Optional[int], finish) -> str:
@@ -270,10 +381,51 @@ def mismatch_warning(params: dict, cfg: Settings, total_mib: Optional[int]) -> s
 
 # ---- 画面・API 用 ----
 
+def config_unavailable(key: str, cfg: Settings = None, total_mib: Optional[int] = None) -> Optional[str]:
+    """構成 key をこの PC で選べない理由(PUT /api/h3/settings が 400 で返す)。選べるなら None。標準の構成は 4bit が無くても保存できる
+    (起動のとき最高画質に倒して警告する)ので、ここでは断らない。"""
+    cfg = _cfg(cfg)
+    if key == "high48":
+        return high48_unavailable(cfg, total_mib)
+    if key == "best_fast":
+        return best_fast_unavailable(cfg, total_mib)
+    return None
+
+
+CONFIG_NOTE = {"standard": "4bit の MV 用モデルを GPU に載せたまま速く動かします(32GB のカードでも動きます)",
+               "high48": "刈り込み版の 8bit の MV 用モデルを GPU に載せたままにします(VRAM 48GB 以上)",
+               "best_fast": "最高画質と同じ重みを GPU に載せたままにします(VRAM 80GB 以上)",
+               "best": "これまでの構成です"}
+STANDARD_UNREADY_NOTE = ("標準の構成の 4bit の重みがありません。選んで保存はできますが、最高画質で起動します"
+                         "(setup --h3-4bit で足せます)")
+
+
+def config_reason(key: str, cfg: Settings = None, total_mib: Optional[int] = None) -> Optional[str]:
+    """使えない理由の種類: "vram"(総 VRAM が足りない。画面の箱には出さない)/ "weights"(重みが足りない。足し方を箱に出す)/ None(使える)。"""
+    cfg = _cfg(cfg)
+    if config_unavailable(key, cfg, total_mib) is None:
+        return None
+    need = {"high48": HIGH48_MIN_MIB, "best_fast": BEST_FAST_MIN_MIB}.get(key)
+    return "vram" if need is not None and (not total_mib or total_mib < need) else "weights"
+
+
+def choices(cfg: Settings = None, total_mib: Optional[int] = None) -> list:
+    """画面の構成の選択肢 [{key, label, available, note, reason}](4 つ全部。reason は config_reason。note は使えない理由、使えるときは 1 行の説明。agent_llm.bundled_choices と同じ形)。
+    標準の構成は 4bit が無くても保存できる(available は真。note に、最高画質で起動することを書く)。"""
+    cfg = _cfg(cfg)
+    out = []
+    for key in CONFIGS:
+        why = config_unavailable(key, cfg, total_mib)
+        note = why or (STANDARD_UNREADY_NOTE if key == "standard" and not w4a8_ready(cfg) else CONFIG_NOTE[key])
+        out.append({"key": key, "label": CONFIG_LABEL[key], "available": why is None, "note": note, "reason": config_reason(key, cfg, total_mib)})
+    return out
+
+
 def view(cfg: Settings = None, total_mib: Optional[int] = None, mode: Optional[str] = None) -> dict:
     """GET /api/h3/settings の中身。"""
     cfg = _cfg(cfg)
     r = resolve(cfg, total_mib)
     return {"available": r["available"], "config": r["config"], "look": r["look"], "saved": r["saved"], "w4a8": r["w4a8"],
             "manual": r["manual"], "warning": r["warning"], "finish_choices": r["available"] and r["config"] == "standard",
-            "look_applies": look_applies(cfg, total_mib, mode), "size_cap": size_cap(cfg, total_mib, mode), "total_mib": total_mib}
+            "look_applies": look_applies(cfg, total_mib, mode), "size_cap": size_cap(cfg, total_mib, mode), "total_mib": total_mib,
+            "choices": choices(cfg, total_mib) if r["available"] else [], "budget_warning": budget_warning(cfg, total_mib, mode)}

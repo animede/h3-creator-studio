@@ -11,6 +11,7 @@
   python scripts/setup.py --no-models     # 環境だけ(モデルは後で)
   python scripts/setup.py --h3-4bit       # 動画(h3)の標準の構成の 4bit の重み 2 つ(約 25GB)だけを入れる / 既に int8 で入れてあるエンジンに足す
   python scripts/setup.py --h3-best       # 動画(h3)の最高画質の構成(int8 の重み 2 つ、ディスク +約 87GB)も入れる
+  python scripts/setup.py --only h3 --h3-high48   # 動画(h3)の高画質(48GB)の重み(刈り込み版の 8bit。約 38GB を取得して変換、残るのは約 20GB)を足す。先に標準の構成の 4bit が要る
   python scripts/setup.py --only h3,ace   # 指定したエンジンだけ
   python scripts/setup.py --llm           # 同梱 LLM(llama-server + Gemma 4 E4B + 画像・音声を読む投影ファイル 約 0.56GB)も先に取得する
   python scripts/setup.py --no-mv         # MV の音声処理の道具(Demucs + librosa、CPU 版 torch。約 1.3GB。既定で入れる)を入れない
@@ -617,6 +618,34 @@ def h3_tier_skip_reason(args, models: bool, lite: bool, vram_mib: Optional[int],
     else:
         return None
     return f"{flags} は使いません: {why}。動画(h3)は今までの手順(int8)で入れます"
+
+
+def h3_high48_skip_reason(args, models: bool, lite: bool, vram_mib: Optional[int], selected: list) -> Optional[str]:
+    """--h3-high48 が付いているのに効かないとき、その理由(付いていない・効くなら None)。効かないときは高画質(48GB)の重みを入れない。"""
+    if not getattr(args, "h3_high48", False):
+        return None
+    if "h3" not in selected:
+        why = "--only に h3 がありません"
+    elif lite:
+        why = "ライト版です"
+    elif not models:
+        why = "--no-models です(モデルは入れません)"
+    elif not vram_mib:
+        why = "GPU の VRAM が分かりません(nvidia-smi が読めません)"
+    elif vram_mib < h3config.HIGH48_MIN_MIB:
+        why = f"総 VRAM が {h3config.HIGH48_MIN_MIB // 1024}GiB 未満です"
+    else:
+        return None
+    return f"--h3-high48 は使いません: {why}。高画質(48GB)の重みは入れません"
+
+
+H3_HIGH48_NEEDS_4BIT = ("--h3-high48 には、標準の構成の 4bit の重みが先に要ります(高画質(48GB)も文章からの動画に 4bit を使います)。"
+                        "先に python scripts/setup.py --only h3 --h3-4bit を実行してください(同じ回に --h3-4bit を付けてもかまいません)")
+
+
+def h3_high48_needs_4bit(args, have_4bit: bool) -> bool:
+    """--h3-high48 を付けたのに 4bit が無く、この回にも入れない(--h3-4bit / --h3-best が無い)とき真。"""
+    return bool(getattr(args, "h3_high48", False) and not (have_4bit or args.h3_4bit or args.h3_best))
 
 
 def h3_4bit_step_env(cfg: Settings, plat: str = None) -> dict:
@@ -2129,6 +2158,9 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--h3-best", action="store_true", dest="h3_best",
                    help="動画(h3)の最高画質の構成(int8 の重み 2 つ・投影のテキストエンコーダ・fp32 の VAE で、ディスク +約 87GB。元は取得しながら量子化して消す)も入れる(聞かずに)。4bit の 2 つも入り、"
                         "studio.local.toml の [h3] config に best を書く。オプション無しの新規の入れ方は、4bit だけ(最高画質も入れるかを 1 問聞く。既定は入れない)")
+    p.add_argument("--h3-high48", action="store_true", dest="h3_high48",
+                   help="動画(h3)の高画質(48GB)の重み(刈り込み版の 8bit の MV 用モデル)を足す(約 38GB を取得して変換し、残るのは約 20GB。取得した bf16 は消す)。"
+                        "総 VRAM 44GiB 以上のフル版が対象で、標準の構成の 4bit が先に要る。既定では入れない(問いも出さない)。足したあとは、画面の「H3 の構成」で選ぶ")
     p.add_argument("--llm", action="store_true", help="同梱 LLM(llama-server と GGUF、約 5GB。画像・音声を読む投影ファイル 約 0.56GB を含む)も先に取得する")
     p.add_argument("--no-mv", action="store_true", help="MV の音声処理の道具(Demucs + librosa + CPU 版 torch、約 1.3GB。既定で入れる)を入れない")
     p.add_argument("--mv", action="store_true", help="以前の名残(道具は既定で入れるので、何も変わらない)")
@@ -2324,6 +2356,14 @@ def _main(argv: list = None) -> int:
     skip_reason = h3_tier_skip_reason(args, models, lite, vram_mib, selected)
     if skip_reason:
         say(skip_reason)
+    high48_skip = h3_high48_skip_reason(args, models, lite, vram_mib, selected)
+    if high48_skip:
+        say(high48_skip)
+    elif args.h3_high48:
+        h3_have = h3_presence(decide_source("h3", cfg, Path.home(), args.clone_anyway).path, h3cache.engine_env(cfg))
+        if h3_high48_needs_4bit(args, h3_have["w4a8"]):
+            say(H3_HIGH48_NEEDS_4BIT)
+            return 1
     h3_early = h3_tier_for(decide_source("h3", cfg, Path.home(), args.clone_anyway)) if "h3" in selected else None
     try:
         external = any(storage.is_external(n, cfg) for n in selected)
@@ -2428,6 +2468,15 @@ def _main(argv: list = None) -> int:
                                               h3_4bit_step_env(cfg), str(h3_py), want_vae=True):
                 # fp16 の映像 VAE は 4bit を入れるときは常に(標準の構成はそれを読む。最高画質も入れる人・int8 に足す人も。--h3-best の非対話で
                 # int8 の準備が走らなかったとき、fp32 の VAE が無いまま標準の構成が起動して 10GB を取りに行くのも防ぐ。12-12 の監査)
+                return 1
+        if args.h3_high48 and not high48_skip and "h3" in sources and sources["h3"].action in ("existing", "present", "clone"):
+            h3_dir = sources["h3"].path
+            h3_py = h3_venv_python(h3_dir)
+            if h3_py is None:
+                say("\n[h3] 高画質(48GB)の重みを入れるには、先にエンジンの install が要ります(venv がありません)。終わってから setup をもう一度実行してください")
+                return 1
+            if not lite_setup.install_h3_high48(cfg, _lite_tools(), h3_dir, h3cache.prequant_dir(h3_dir, h3cache.engine_env(cfg)),
+                                                h3_4bit_step_env(cfg), str(h3_py)):
                 return 1
         if "h3" in sources and models and sources["h3"].action in ("existing", "present", "clone"):
             sweep_h3_leftovers(sources["h3"].path, cfg)

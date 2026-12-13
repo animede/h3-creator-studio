@@ -1735,6 +1735,10 @@ class H3TierMainTest(unittest.TestCase):
         p = mock.patch.object(S.lite_setup, "install_h3_4bit", self.install_4bit)
         p.start()
         self.addCleanup(p.stop)
+        self.install_high48 = mock.Mock(return_value=True)
+        p = mock.patch.object(S.lite_setup, "install_h3_high48", self.install_high48)
+        p.start()
+        self.addCleanup(p.stop)
         p = mock.patch.object(S.h3cache, "file_streaming", return_value=True)
         p.start()
         self.addCleanup(p.stop)
@@ -1909,3 +1913,57 @@ class H3TierMainTest(unittest.TestCase):
         self.cache("transformer_int8")
         self.run_main()
         self.assertFalse(S.check_prerequisites.call_args.kwargs["h3_4bit_only"])
+    # ---- --h3-high48(高画質(48GB)の重みを手で足す。既定では入れない・問わない) ----
+
+    def with_gpu(self, mib):
+        p = mock.patch.object(S, "gpu_info", lambda: ("NVIDIA RTX PRO 6000", mib))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_high48_is_not_run_or_asked_without_the_flag(self):
+        self.with_gpu(96 * 1024)
+        self.cache(*S.h3cache.W4A8_CACHES, state=True)
+        self.assertEqual(self.run_main(), 0)
+        self.install_high48.assert_not_called()
+        self.ask.assert_not_called()
+        self.assertNotIn("--h3-high48", self.text())
+
+    def test_high48_flag_with_4bit_installed_runs_after_the_4bit_step_without_asking(self):
+        self.with_gpu(96 * 1024)
+        self.cache(*S.h3cache.W4A8_CACHES, state=True)
+        order = []
+        self.install_4bit.side_effect = lambda *a, **k: order.append("4bit") or True
+        self.install_high48.side_effect = lambda *a, **k: order.append("high48") or True
+        self.assertEqual(self.run_main("--h3-high48"), 0)
+        self.assertEqual(order, ["4bit", "high48"])
+        self.ask.assert_not_called()
+        a = self.install_high48.call_args.args
+        self.assertEqual((a[2], a[3], a[5]), (self.d, self.pq, str(self.py)))
+
+    def test_high48_flag_without_4bit_stops_and_says_to_add_it_first(self):
+        self.with_gpu(96 * 1024)
+        self.assertEqual(self.run_main("--h3-high48"), 1)
+        self.assertIn("先に", self.text())
+        self.assertIn("--h3-4bit", self.text())
+        self.install_high48.assert_not_called()
+        self.install_4bit.assert_not_called()
+
+    def test_high48_flag_with_h3_4bit_installs_both_in_the_same_run(self):
+        self.with_gpu(96 * 1024)
+        self.assertEqual(self.run_main("--h3-4bit", "--h3-high48"), 0)
+        self.install_4bit.assert_called_once()
+        self.install_high48.assert_called_once()
+
+    def test_high48_failure_fails_the_run(self):
+        self.with_gpu(96 * 1024)
+        self.cache(*S.h3cache.W4A8_CACHES, state=True)
+        self.install_high48.return_value = False
+        self.assertEqual(self.run_main("--h3-high48"), 1)
+
+    def test_high48_flag_on_a_small_gpu_says_why_and_skips(self):
+        self.cache(*S.h3cache.W4A8_CACHES, state=True)          # 既定の BIG_GPU は 32GiB(44GiB 未満)
+        self.assertEqual(self.run_main("--h3-high48"), 0)
+        self.assertIn("--h3-high48 は使いません", self.text())
+        self.assertIn("44GiB", self.text())
+        self.install_high48.assert_not_called()
+

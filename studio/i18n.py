@@ -416,8 +416,46 @@ EN = {
     "標準の構成・くっきり": "Standard setup / Crisp", "標準の構成・やわらか": "Standard setup / Soft",
     "最高画質・くっきり": "Best quality / Crisp", "最高画質・やわらか": "Best quality / Soft",
     "標準の構成・書いた LoRA": "Standard setup / the LoRA you wrote", "最高画質・書いた LoRA": "Best quality / the LoRA you wrote",
-    "仕上がり「高速」は、この構成(最高画質・総 VRAM 28GiB 未満・ライト版)では効きません(参照画像の短い辺は変えません)":
-        "The Fast finish has no effect in this setup (Best quality, under 28GiB of VRAM, or the lite edition): the reference image short edge is unchanged",
+    "仕上がり「高速」は、この構成(最高画質・高画質(48GB)・最高画質(高速)・総 VRAM 28GiB 未満・ライト版)では効きません(参照画像の短い辺は変えません)":
+        "The Fast finish has no effect in this setup (Best quality, High quality (48GB), Best quality (fast), under 28GiB of VRAM, or the lite edition): the reference image short edge is unchanged",
+    "高画質(48GB)・くっきり": "High quality (48GB) / Crisp", "高画質(48GB)・やわらか": "High quality (48GB) / Soft",
+    "高画質(48GB)・書いた LoRA": "High quality (48GB) / the LoRA you wrote",
+    "最高画質(高速)・くっきり": "Best quality (fast) / Crisp", "最高画質(高速)・やわらか": "Best quality (fast) / Soft",
+    "最高画質(高速)・書いた LoRA": "Best quality (fast) / the LoRA you wrote",
+    # H3 の構成の選択肢と、使えないときの理由(h3config.py。画面の choices と、PUT の 400、起動の知らせ)
+    "標準の構成": "Standard setup", "高画質(48GB)": "High quality (48GB)", "最高画質(高速)": "Best quality (fast)", "最高画質": "Best quality",
+    "4bit の MV 用モデルを GPU に載せたまま速く動かします(32GB のカードでも動きます)":
+        "Keeps the 4-bit music-video model resident on the GPU so it runs fast (works on 32GB cards)",
+    "刈り込み版の 8bit の MV 用モデルを GPU に載せたままにします(VRAM 48GB 以上)":
+        "Keeps the pruned 8-bit music-video model resident on the GPU (48GB of VRAM or more)",
+    "最高画質と同じ重みを GPU に載せたままにします(VRAM 80GB 以上)": "Keeps the same weights as Best quality resident on the GPU (80GB of VRAM or more)",
+    "これまでの構成です": "The setup used until now",
+    "標準の構成の 4bit の重みがありません。選んで保存はできますが、最高画質で起動します(setup --h3-4bit で足せます)":
+        "The standard setup's 4-bit weights are missing. You can select and save it, but H3 starts in Best quality (add them with setup --h3-4bit)",
+    "高画質(48GB)は総 VRAM が {}GiB 以上のカードで使えます": "High quality (48GB) needs a card with {0}GiB of total VRAM or more",
+    "標準の構成の 4bit の重みがありません(高画質(48GB)も、文章からの動画に使います)。先に setup --h3-4bit で足してください":
+        "The standard setup's 4-bit weights are missing (High quality (48GB) also uses them for text-to-video). Add them first with setup --h3-4bit",
+    "刈り込み版の 8bit の重みがありません。`{}` で足せます(約 38GB を取得して変換、残るのは約 20GB)":
+        "The pruned 8-bit weights are missing. Add them with `{0}` (downloads about 38GB and converts; about 20GB remains)",
+    "最高画質(高速)は総 VRAM が 70GB(10 進)以上(80GB・96GB のカード)で使えます":
+        "Best quality (fast) needs 70GB (decimal) of total VRAM or more (80GB / 96GB cards)",
+    "最高画質の int8 の重み(transformer_int8・transformer_ref_int8)がありません。先に setup --h3-best で足してください":
+        "The Best quality int8 weights (transformer_int8 and transformer_ref_int8) are missing. Add them first with setup --h3-best",
+    "刈り込みのテキストエンコーダのキャッシュ(te_bnb-4bit_prune1)がありません。標準の構成で H3 を一度動かすと作られます(共有モードで動かしても作られます)":
+        "The pruned text-encoder cache (te_bnb-4bit_prune1) is missing. It is created the first time H3 runs in the standard setup (running it in shared mode creates it too)",
+    "{}。{}で起動します": "{0}. H3 starts in {1}",
+    "{}。最高画質で起動します": "{0}. H3 starts in Best quality",
+    "H3 の利用枠({} GiB)が、{}に要る {}GiB より小さいので、VRAM 不足で止まることがあります。利用枠(studio.toml の vram_budget_gb)を {}GiB 以上にするか、設定で構成を替えてください":
+        "The H3 VRAM allocation ({0} GiB) is smaller than the {2}GiB {1} needs, so H3 may stop with out-of-memory errors. Raise the allocation (vram_budget_gb in studio.toml) to {3}GiB or more, or change the setup in the settings",
+    # 高画質(48GB)の重みが無いときの案内(h3cache.py HIGH48_MISSING_TEMPLATE)
+    "MiniMax-H3 の高画質(48GB)に要る刈り込み版の 8bit の重み(transformer_ref_pruned_int8convrot、約 20GB)がありません。"
+    "スタジオを止めてから、setup.bat --only h3 --h3-high48(Linux は ./setup.sh --only h3 --h3-high48)を実行すると足せます"
+    "(約 38GB を取得して変換します。残るのは約 20GB)。"
+    "または、設定で標準の構成に切り替えてください":
+        "The pruned 8-bit weights High quality (48GB) of MiniMax-H3 needs (transformer_ref_pruned_int8convrot, about 20GB) are missing. "
+        "Stop the studio, then run setup.bat --only h3 --h3-high48 (./setup.sh --only h3 --h3-high48 on Linux) to add them "
+        "(it downloads about 38GB and converts; about 20GB remains). "
+        "Or switch to the standard setup in the settings",
     "MV・ショート動画の制作が進んでいるので、設定は変えられません(作品の中で構成が混ざります)。終わるか一時停止してからもう一度試してください":
         "A music video or short video is in progress, so the settings cannot be changed (the setup would change mid-project). Wait for it to finish or pause it, then try again",
     "{}×{} なら {} 秒まで": "up to {2} seconds at {0}×{1}",

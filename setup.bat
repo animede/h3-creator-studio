@@ -3,6 +3,7 @@ rem YUZU Creator Studio setup for Windows: prepares uv and the studio's .venv, t
 rem   .\setup.bat                  engines + environments + models + MV audio tools (left on disk for the whole studio: int8 only (the older flow) about 157GB (165GB free asked; about 125GB / 130GB with --no-ref); on a 28GiB+ VRAM full edition with video set to the standard 4-bit only about 104GB (110GB asked); with Best quality too (--h3-best) about 191GB (195GB asked; 160GB with --no-ref). Downloads: about 172GB 4-bit only, about 325GB with Best quality, about 290GB int8 only; the originals are deleted while quantizing; hours, depending on the line)
 rem   .\setup.bat --no-models      environments only (models later)
 rem   .\setup.bat --only h3,ace    only the given engines
+rem   .\setup.bat --only h3 --h3-high48   add the High quality (48GB) weights for video (h3) (not installed by default; downloads about 38GB, converts, about 20GB remains)
 rem   .\setup.bat --llm            also fetch the bundled LLM (about 5GB) up front
 rem   .\setup.bat --no-mv          skip the MV audio tools (Demucs + librosa, CPU torch, about 1.3GB; installed by default)
 rem   .\setup.bat --only mvtools   only those tools

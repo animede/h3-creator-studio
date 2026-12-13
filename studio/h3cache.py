@@ -116,6 +116,45 @@ def w4a8_ready(h3_dir, env: dict = None) -> bool:
         return False
 
 
+# 高画質(48GB)(H3_PROFILE=w4a8 + 参照モードだけ刈り込み版の 8bit。studio/h3config.py): エンジンが H3_PRUNED_QUANT=int8dyn-convrot で作るキャッシュ
+# (core/pruned.py PRUNED_QUANT_SPECS の cache_name と state_filename。meta.json はエンジンが読むときの照合に要る)。文章から動画・最初と最後の画は 4bit の本体
+HIGH48_CACHE = "transformer_ref_pruned_int8convrot"
+HIGH48_STATE = "pruned_int8convrot_state.pt"
+HIGH48_FILES = (HIGH48_STATE, "config.json", "meta.json")
+HIGH48_COMMAND = "setup --only h3 --h3-high48"       # 足す手順(画面の短い案内に出す文字列。1 か所。ほかの案内の「setup --h3-4bit」と同じ書き方 = setup.bat / ./setup.sh に付ける)
+HIGH48_MISSING_TEMPLATE = ("MiniMax-H3 の高画質(48GB)に要る刈り込み版の 8bit の重み(transformer_ref_pruned_int8convrot、約 20GB)がありません。"
+                           "スタジオを止めてから、setup.bat --only h3 --h3-high48(Linux は ./setup.sh --only h3 --h3-high48)を実行すると足せます"
+                           "(約 38GB を取得して変換します。残るのは約 20GB)。"
+                           "または、設定で標準の構成に切り替えてください")
+
+
+def high48_ready(h3_dir, env: dict = None) -> bool:
+    """高画質(48GB)に要る刈り込み版の 8bit のキャッシュ(<prequant>/transformer_ref_pruned_int8convrot/ の state・config.json・meta.json)が
+    あるか。置き場所は prequant_dir と同じ(env の置き場所の指定も見る)。ライト版の級(H3_PROFILE=lite)は見ない。"""
+    try:
+        d = prequant_dir(h3_dir, env) / HIGH48_CACHE
+        return all((d / name).is_file() for name in HIGH48_FILES)
+    except OSError:
+        return False
+
+
+def int8_ready(h3_dir, env: dict = None) -> bool:
+    """最高画質の int8(transformer_int8 と transformer_ref_int8)が両方できあがっているか(最高画質(高速)の条件。ライト版の級は見ない)。"""
+    try:
+        d = prequant_dir(h3_dir, env)
+        return cache_ready(d / BASE_CACHE) and cache_ready(d / REF_CACHE)
+    except OSError:
+        return False
+
+
+def te_prune1_ready(h3_dir, env: dict = None) -> bool:
+    """刈り込みのテキストエンコーダのキャッシュ(te_bnb-4bit_prune1。shared_te)があるか(最高画質(高速)の条件)。"""
+    try:
+        return shared_te(h3_dir, env) is not None
+    except OSError:
+        return False
+
+
 def cache_status(h3_dir, env: dict = None) -> dict:
     """{"base": 本体のキャッシュがあるか, "ref": 参照モード用があるか, "dir": 置き場所}。ライト版は W4A8 のキャッシュを見る。"""
     d = prequant_dir(h3_dir, env)
@@ -331,25 +370,31 @@ def has_prepare_script(h3_dir) -> bool:
     return (Path(h3_dir) / "scripts" / "prepare_lowvram.py").is_file()
 
 
-def standard_active(cfg: Settings, env: dict, total_mib: Optional[int] = None) -> bool:
-    """H3 が標準の構成(H3_PROFILE=w4a8。4bit の重みで動く)で動くか(studio/h3config.py の判定)。4bit が無く、書いた env も級を指していなければ、
-    標準の構成にはならない(resolve は最高画質に倒す)ので、総 VRAM を測らずに False。ライト版の級は別(lite_profile)。"""
+def four_bit_config(cfg: Settings, env: dict, total_mib: Optional[int] = None) -> Optional[str]:
+    """H3 が 4bit の本体(H3_PROFILE=w4a8)で動く構成なら、その名前(standard / high48)。そうでなければ None(最高画質・最高画質(高速)・ライト版)。
+    4bit が無く、書いた env も級を指していなければ、4bit の構成にはならない(resolve は最高画質に倒す)ので、総 VRAM を測らずに None。"""
     from . import gpu, h3config
     if lite_profile(env):
-        return False
+        return None
     manual = str(cfg.component_env(COMPONENT).get("H3_PROFILE") or "").strip()
     if not (manual or h3config.w4a8_ready(cfg)):
-        return False
+        return None
     if total_mib is None:
         total_mib = gpu.smi_mib("total")
-    return h3config.resolve(cfg, total_mib)["config"] == "standard"
+    conf = h3config.resolve(cfg, total_mib)["config"]
+    return conf if conf in ("standard", "high48") else None
+
+
+def standard_active(cfg: Settings, env: dict, total_mib: Optional[int] = None) -> bool:
+    """H3 が標準の構成(H3_PROFILE=w4a8。4bit の重みで動く)で動くか(studio/h3config.py の判定)。"""
+    return four_bit_config(cfg, env, total_mib) == "standard"
 
 
 def ref_cache_state(cfg: Settings = None, plat: str = None, total_mib: Optional[int] = None) -> dict:
     """参照モード用のキャッシュの様子: {"needed": 要る構成か, "ready": あるか, "dir": エンジンのフォルダ, "cache_dir": キャッシュのフォルダ,
     "command": 作る 1 行}。h3 が無効か、エンジンのフォルダが無ければ needed は False(エンジンが動かないので、そちらの案内が先)。
     prepare_lowvram.py の無い古いエンジンも False(作るコマンドが無く、エンジンもこの理由では断らない。失敗はエンジンの理由で出る)。
-    標準の構成で動くとき(standard_active。total_mib は総 VRAM、無ければ nvidia-smi)は、int8 ではなく 4bit の 2 つを見る("standard": True。
+    標準の構成で動くとき(four_bit_config。total_mib は総 VRAM、無ければ nvidia-smi)は、int8 ではなく 4bit の 2 つを見る("standard": True。高画質(48GB)は 4bit の 2 つ + 刈り込み版の 8bit を見る("high48": True)。
     4bit が無いのは、書いた env が H3_PROFILE=w4a8 を指しているときだけ。設定の選び方では、4bit が無ければ最高画質で動くので、下の int8 の見方になる)。"""
     cfg = cfg or config.settings
     d = cfg.component_dir(COMPONENT)
@@ -360,7 +405,13 @@ def ref_cache_state(cfg: Settings = None, plat: str = None, total_mib: Optional[
         needed = COMPONENT in cfg.component_names() and d.is_dir()
         return {"needed": bool(needed), "ready": lite_cache_ready(cache), "dir": str(d), "cache_dir": str(cache),
                 "command": "setup --lite", "lite": True}
-    if standard_active(cfg, env, total_mib):
+    four = four_bit_config(cfg, env, total_mib)
+    if four == "high48":
+        # 高画質(48GB): 参照モードは刈り込み版の 8bit(+ 文章から動画は 4bit の本体)。最高画質の int8(transformer_ref_int8)は要らない
+        needed = COMPONENT in cfg.component_names() and d.is_dir()
+        return {"needed": bool(needed), "ready": w4a8_ready(d, env) and high48_ready(d, env), "dir": str(d),
+                "cache_dir": str(prequant_dir(d, env) / HIGH48_CACHE), "command": HIGH48_COMMAND, "lite": False, "high48": True}
+    if four == "standard":
         needed = COMPONENT in cfg.component_names() and d.is_dir()
         return {"needed": bool(needed), "ready": w4a8_ready(d, env), "dir": str(d), "cache_dir": str(prequant_dir(d, env) / LITE_REF_CACHE),
                 "command": "setup --h3-4bit", "lite": False, "standard": True}
@@ -371,8 +422,10 @@ def ref_cache_state(cfg: Settings = None, plat: str = None, total_mib: Optional[
             "command": prepare_command(d, env, plat), "lite": False}
 
 
-def missing_message(command: str, lite: bool = False, standard: bool = False):
+def missing_message(command: str, lite: bool = False, standard: bool = False, high48: bool = False):
     """キャッシュが無いときの案内(画面・400・ジョブの失敗に出す。英訳は studio/i18n.py の EN)。"""
+    if high48:
+        return msg(HIGH48_MISSING_TEMPLATE)
     if standard:
         return msg(STANDARD_MISSING_TEMPLATE)
     return msg(LITE_MISSING_TEMPLATE) if lite else msg(MISSING_TEMPLATE, command=command)
@@ -384,7 +437,7 @@ def ref_cache_hint(st: dict, cfg: Settings = None):
     from . import storage
     if not (st["needed"] and not st["ready"]):
         return None
-    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False), st.get("standard", False))
+    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False), st.get("standard", False), st.get("high48", False))
 
 
 def ref_cache_error(cfg: Settings = None, total_mib: Optional[int] = None) -> Optional[str]:

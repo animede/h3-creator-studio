@@ -961,8 +961,8 @@ const I18N_EN = {
   "{label} を内蔵の SSD に入れ直しています…": "Reinstalling {label} onto the internal SSD…",
   // H3 の構成・画の傾向・仕上がり(web/app.js・mv.js・short.js・video.js。docs/SPEC.md)
   "(低 VRAM)": " (low VRAM)",
-  "動画の H3: {config}・{look}(最高画質 / 標準の構成と画の傾向は、エンジンの欄の MiniMax-H3 の行で変えます)":
-    "Video H3: {config} / {look} (change Best quality / Standard setup and the Look in the MiniMax-H3 row of the Engines panel)",
+  "動画の H3: {config}・{look}(構成と画の傾向は、エンジンの欄の MiniMax-H3 の行で変えます)":
+    "Video H3: {config} / {look} (change the setup and the Look in the MiniMax-H3 row of the Engines panel)",
   "画の傾向: 参照モード(MV・ショート・動画の参照)の turbo LoRA を替えます。どの仕上がりにも効きますが、文章から動画は常に 4step です":
     "Look: swaps the turbo LoRA for reference mode (Music Video, Short Video, Video with a reference). Applies to every finish; text-to-video is always 4-step",
   "この最高画質の構成(占有モードで総 VRAM 40GB 以上、または共有の利用枠 48GiB 以上の級)は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効きません":
@@ -974,8 +974,15 @@ const I18N_EN = {
   "やわらか": "Soft",
   "H3 の構成": "H3 setup",
   "画の傾向": "Look",
-  "標準の構成: 4bit のモデルを常駐させて速く動かします(32GB のカードでも動きます)。最高画質: これまでの構成です":
-    "Standard setup: keeps the 4-bit model resident so it runs fast (works on 32GB cards). Best quality: the setup used until now",
+  "高画質(48GB)": "High quality (48GB)",
+  "最高画質(高速)": "Best quality (fast)",
+  "標準の構成: 4bit のモデルを常駐させて速く動かします(32GB のカードでも動きます)":
+    "Standard setup: keeps the 4-bit model resident so it runs fast (works on 32GB cards)",
+  "刈り込み版の 8bit の MV 用モデルを GPU に載せたままにします(VRAM 48GB 以上)。MV・ショート動画・参照からの動画で、顔が標準の構成より参照に近くなります。文章からの動画は標準の構成と同じです":
+    "Keeps the pruned 8-bit model for music videos resident on the GPU (48GB of VRAM or more). In music videos, short videos and videos from references, faces come closer to the reference than with the standard setup. Text-to-video is the same as the standard setup",
+  "最高画質と同じ重みを GPU に載せたままにします(VRAM 80GB 以上)。MV の 1 場面が約 45% 短くなります。画は最高画質と細部が少し変わります(顔の似かたは同じ)。文章からの動画はあまり速くなりません":
+    "Keeps the same weights as Best quality resident on the GPU (80GB of VRAM or more). One music-video scene takes about 45% less time. Details differ slightly from Best quality (face similarity is the same). Text-to-video does not get much faster",
+  "これまでの構成です。": "The setup used until now.",
   "保存しました。H3 を止めました(次の生成で、新しい設定で起動し直します)": "Saved. H3 was stopped (it restarts with the new setting on the next generation)",
   "保存しました。次に H3 を起動するときから効きます": "Saved. It takes effect the next time H3 starts",
   "書いた LoRA": "the LoRA you wrote",

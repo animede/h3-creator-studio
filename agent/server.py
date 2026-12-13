@@ -317,7 +317,7 @@ async def studio_status() -> dict:
 
 
 async def _h3_settings() -> dict:
-    """H3 の構成・画の傾向(GET /api/h3/settings)。取れなければ空(状態の表示を落とさない)。"""
+    """H3 の構成(standard / high48 / best_fast / best)・画の傾向(GET /api/h3/settings)。取れなければ空(状態の表示を落とさない)。"""
     try:
         r = await client.call("GET", "/api/h3/settings")
     except (StudioError, TypeError, ValueError):
@@ -325,6 +325,7 @@ async def _h3_settings() -> dict:
     if not isinstance(r, dict) or not r.get("available", True) and not r.get("config"):
         return {}
     out = {k: r[k] for k in ("config", "look", "look_applies", "finish_choices", "size_cap") if r.get(k) is not None}
+    out.update({k: r[k] for k in ("warning", "budget_warning") if r.get(k)})        # 構成を倒した理由・利用枠が小さい知らせ(あるときだけ)
     cap = r.get("size_cap")
     if isinstance(cap, (int, float)) and cap > 0:
         out["size_cap_note"] = (f"video size is capped at width x height x seconds <= {int(cap)} pixel-seconds "

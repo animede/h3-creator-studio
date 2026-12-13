@@ -178,7 +178,7 @@ def _project_in_progress() -> bool:
 
 
 class H3SettingsIn(BaseModel):
-    config: Optional[str] = None     # standard(標準の構成)/ best(最高画質)
+    config: Optional[str] = None     # standard(標準の構成)/ high48(高画質(48GB))/ best_fast(最高画質(高速))/ best(最高画質)
     look: Optional[str] = None       # crisp(くっきり)/ soft(やわらか)
 
 
@@ -190,8 +190,8 @@ def _h3_view() -> dict:
 
 @app.get("/api/h3/settings")
 def api_h3_settings():
-    """H3 の構成(標準の構成 / 最高画質)・画の傾向(くっきり / やわらか)・4bit の重みの有無・効いている値(書いた env が勝っているか)。
-    available が false の PC(総 VRAM 28GiB 未満・ライト版)は、画面に出さない。"""
+    """H3 の構成(標準の構成 / 高画質(48GB)/ 最高画質(高速)/ 最高画質。choices = [{key, label, available, note}])・画の傾向(くっきり / やわらか)・
+    4bit の重みの有無・効いている値(書いた env が勝っているか)。available が false の PC(総 VRAM 28GiB 未満・ライト版)は、画面に出さない。"""
     return _h3_view()
 
 
@@ -202,6 +202,10 @@ async def api_h3_settings_put(body: H3SettingsIn):
     sched, total = app.state.sched, _total_mib()
     if not h3config.available(settings, total):
         raise HTTPException(400, "この PC では設定できません(総 VRAM 28GiB 以上のフル版だけです)")
+    if body.config in ("high48", "best_fast"):          # この PC で使えない構成は保存しない(足りないものと足し方を返す。標準の構成は 4bit が無くても保存できて、起動のとき警告する)
+        why = h3config.config_unavailable(body.config, settings, total)
+        if why:
+            raise HTTPException(400, why)
     before = h3config.saved(settings)
     after = {"config": body.config if body.config is not None else before["config"], "look": body.look if body.look is not None else before["look"]}
     # 実効の構成・画の傾向(未設定 → 4bit があれば標準の構成、など)が変わるときだけ H3 を止める。保存の値が変わっても実効が同じなら止めない
