@@ -3,9 +3,24 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-> **⚠ v3.0.0 is a preview release.** It has not been tested enough beyond the author's PC (RTX PRO 6000). In particular, the new setup and the upgrade steps have not yet been checked on a real 32GB GPU (RTX 5090 and the like), on Windows, on PCs under 28GiB of total VRAM, or with the lite edition. If you need stability, stay on v2.5.9.
+**Latest: v3.1.0 (2026-12-13 JST)** — fixes for the lite edition and setup, and two more setups for the video engine (MiniMax-H3). The "preview" label that 3.0.0 carried is gone.
 
-**Latest: v3.0.0 preview (2026-12-12 JST)** — the video engine (MiniMax-H3) gains a **standard setup**. Reference mode and music videos now run on 32GB GPUs (RTX 5090 and the like), and big GPUs get faster. A new install needs about 104GB of disk for the whole studio instead of about 157GB.
+**Important fixes**
+
+- **setup no longer turns a full install into lite**: on a small PC (under 16GiB of VRAM, under 30GiB of RAM, or short on disk), running setup to update an installed full edition asked "Install the lite edition?" with Yes as the default, so pressing Enter switched it to lite. If the full edition's engines are installed, setup now keeps the full edition without asking.
+- **`setup --full` really goes back to full**: until now this was only a message; nothing removed the LITE marker and settings. Run `.\setup.bat --full` (`./setup.sh --full` on Linux). On a lite PC it first lists what is missing and how much it will download (image about 123GB, music about 15GB, video int8 about 152GB) and asks (Enter = no). A PC that used to be full reuses the engines and weights it already has.
+- **Prompt enhancement works in the lite edition's Image tab**: it did not work in lite before. Without starting the image engine, the bundled LLM rewrites your text as a detailed caption for FLUX 3 (using the system prompts Black Forest Labs publishes for external LLMs, downloaded once on first use). Edits with reference images are supported too. Confirmed on a Windows laptop with an RTX 4060 8GB.
+
+**New**
+
+- **Four H3 setups** (3.0.0's two plus High quality (48GB) and Best quality (fast); chosen in the engine panel: Standard setup / High quality (48GB) / Best quality (fast) / Best quality): High quality (48GB) swaps the music-video model for a pruned 8-bit one so faces come closer to the reference (44GiB of total VRAM or more; add the weights with `.\setup.bat --only h3 --h3-high48` (`./setup.sh --only h3 --h3-high48` on Linux)). Best quality (fast) keeps the Best quality weights resident and compiles, cutting one music-video scene by about 45% (80GB / 96GB cards; 83.0 s to 45.7 s on a 96GB PC with a 300W power limit). Neither is confirmed on Windows or on real 80GB / 48GB cards.
+- **Choose the LLM the creator agent uses**: under "LLM" at the bottom left of the agent page, pick the bundled LLM (Gemma 4 E4B / 12B / 26B A4B) or an OpenAI-compatible API registered in `studio.local.toml`. The bundled LLM's model can also be changed in the engine panel (shared by the studio and the agent).
+- **Clear edit**: the Edit tab has a button that empties the clips and actions (Undo brings them back).
+
+- To move up from v3.0.0: in the studio folder, `git pull`, then `.\setup.bat --no-models` (`./setup.sh --no-models` on Linux). The video engine needs no update. The only extra download is for High quality (48GB), if you use it (about 38GB downloaded, about 20GB kept).
+- Not yet confirmed: real 32GB (RTX 5090 and the like), 48GB and 80GB cards; a real run of the setup step that adds the High quality (48GB) weights; a complete run of `setup --full`.
+
+**Added in 3.0.0 (2026-12-12)** — the video engine (MiniMax-H3) gains a **standard setup**. Reference mode and music videos now run on 32GB GPUs (RTX 5090 and the like), and big GPUs get faster. A new install needs about 104GB of disk for the whole studio instead of about 157GB.
 
 - **Video H3 now has three levels of speed and accuracy** (full edition with 28GiB+ total VRAM). The v2 setup is **Best quality**; the 3.0.0 **standard setup** makes it faster (the new default); the finish **Fast** is faster still and meant for previews. The faster it is, the more the face drifts from the reference image. The setup is chosen in the engine panel at the top (MiniMax-H3 row); the finish is chosen each time on the Video, Music Video and Short Video pages.
 
@@ -20,7 +35,6 @@
 - In exclusive mode on GPUs with 40GB or more, Best quality runs without the turbo LoRA at many more steps, so it is much slower than the table (not measured). Not measured on a real 32GB GPU (RTX 5090) either; its VRAM limit was simulated.
 
 - **Runs on 32GB-class GPUs**: the standard setup keeps 4-bit (W4A8) weights on the GPU, so reference mode, music videos and short videos run on an RTX 5090 and the like. A clip's pixels × seconds is capped at 15.5 million (15 s at 1344×768); a bigger request is refused with the size that fits and a note that Best quality can make it.
-- **Four H3 setups** (chosen in the engine panel: Standard setup / High quality (48GB) / Best quality (fast) / Best quality): High quality (48GB) swaps the music-video model for a pruned 8-bit one so faces come closer to the reference (44GiB of total VRAM or more; add the weights with `.\setup.bat --only h3 --h3-high48` (`./setup.sh --only h3 --h3-high48` on Linux)). Best quality (fast) keeps the Best quality weights resident and compiles, cutting one music-video scene by about 45% (80GB / 96GB cards; 83.0 s to 45.7 s on a 96GB PC with a 300W power limit). Neither is confirmed on Windows or on real 80GB / 48GB cards.
 - **Look** (Crisp / Soft, chosen in the engine panel): which turbo LoRA generations with reference images use. When it has no effect, the page says so. The Video, Music Video and Short Video pages show the current setup in one line.
 - **Each project records its setup**: music videos and short videos remember the setup they were made with, and redoing a scene with a different setup shows a warning. Projects made in v2 count as "Best quality / Soft".
 - **Less disk and download**: a new install puts only the 4-bit weights in the video engine (about 104GB for the whole studio, about 172GB downloaded; v2's int8 was about 157GB and 290GB). The video VAE is the fp16 version (same output). The 32B text encoder is shared by the video and image engines (saves the 17GB duplicate and a 66.7GB download).
@@ -265,7 +279,7 @@ dir = "/home/you/ACE-Step-1.5-fast"
 
 Your outputs, settings and installed models carry over; no reinstall is needed. The standard setup of 3.0.0 is a feature of the video engine (MiniMax-H3), so **update both the studio and the video engine**.
 
-**About the preview**: 3.0.0 has not been tested enough beyond the author's PC. Before upgrading, note how to go back to the current version (v2.5.9). setup does not delete the int8 weights, so going back needs no new download (a PC newly installed with only the 4-bit weights has no int8, so v2 would have to download the video engine's weights).
+**Know the way back first**: before upgrading, note how to go back to the current version (v2.5.9). setup does not delete the int8 weights, so going back needs no new download (a PC newly installed with only the 4-bit weights has no int8, so v2 would have to download the video engine's weights).
 
 To go back (with the studio stopped):
 
