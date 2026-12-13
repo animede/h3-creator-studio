@@ -1,6 +1,7 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
+import httpx
 import mimetypes
 import random
 import json
@@ -66,6 +67,10 @@ class AutoInput(BaseModel):
     enabled: bool
 
 
+class LlmChoice(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+
+
 class Decision(BaseModel):
     approved: bool
 
@@ -129,11 +134,17 @@ def create_app(config=None, mcp=None, llm=None):
         if not store.chat(chat):
             raise HTTPException(404, "会話がありません。")
 
+    llm_choice = {"id": ""}      # 管理役で選んでいる LLM の id(/api/llms と PUT /api/llm で更新。/api/status が返す)
+    redact = getattr(llm, "redact", config.redact)
+
     @app.get("/api/status")
     async def status():
         return {"model": config.model, "base_url": config.base_url, "studio_url": config.studio_url,
                 "provider": config.provider, "model_label": getattr(llm, "model_label", "") or config.model,
-                "context_tokens": getattr(llm, "context_tokens", 0), "thinking": config.wants_thinking(), "tools_mode": config.tools,
+                "kind": getattr(llm, "kind", ""), "llm_choice": llm_choice["id"],
+                "busy_chats": store.db.execute("SELECT COUNT(*) FROM chats WHERE status != 'idle'").fetchone()[0],      # 返事を作っている会話の数(0 のときだけ LLM を替えられる)
+                "context_tokens": getattr(llm, "context_tokens", 0), "thinking": getattr(llm, "wants_thinking", config.wants_thinking)(),
+                "tools_mode": getattr(llm, "tools_mode", None) or config.tools,
                 "vision_weak": agent.weak_eye(),
                 "mcp_connected": bool(mcp.task and not mcp.task.done()), "tools": len(agent.schemas()),
                 "mcp_error": mcp.error, **getattr(llm, 'capabilities', {"vision":None,"vision_status":"未確認"})}
@@ -146,7 +157,66 @@ def create_app(config=None, mcp=None, llm=None):
             models = await llm.models()
             return {"ok": config.model in models, "models": models, "model": config.model}
         except RuntimeError as exc:
-            raise HTTPException(502, config.redact(str(exc))) from None
+            raise HTTPException(502, redact(str(exc))) from None
+
+    def studio_client():
+        return httpx.AsyncClient(base_url=config.studio_url, trust_env=False, timeout=30)
+
+    def studio_error(r):
+        try:
+            return str(r.json().get("detail") or "")
+        except (ValueError, AttributeError):
+            return ""
+
+    @app.get("/api/llms")
+    async def llms():
+        """使う LLM の選択肢。管理役(provider = studio)の GET /api/agent/llms を中継する。自分の LLM(provider = openai)や古い管理役は、いまの 1 つだけ(fixed)。"""
+        def only():
+            label = getattr(llm, "model_label", "") or config.model
+            return {"selected": "config", "fixed": True, "choices": [
+                {"id": "config", "label": label, "kind": "bundled" if config.provider == "studio" else "api", "available": True, "note": ""}]}
+        if config.provider != "studio":
+            return only()
+        try:
+            async with studio_client() as c:
+                r = await c.get("/api/agent/llms")
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"Studioに接続できません ({type(exc).__name__})。") from None
+        if r.status_code == 404:        # 古い管理役
+            return only()
+        if r.status_code >= 300:
+            raise HTTPException(502, studio_error(r) or f"StudioがLLMの一覧を返せません (HTTP {r.status_code})。")
+        data = r.json()
+        llm_choice["id"] = str(data.get("selected") or "")
+        return {**data, "fixed": False}
+
+    @app.put("/api/llm")
+    async def set_llm(body: LlmChoice):
+        """使う LLM を替える。管理役の PUT /api/agent/llm を中継し、成功したら口を聞き直して画像入力を確認し直す。返事を作っている間は替えない。"""
+        if config.provider != "studio":
+            raise HTTPException(400, "この設定では画面から LLM を替えられません。")
+        if agent.tasks or store.db.execute("SELECT 1 FROM chats WHERE status != 'idle' LIMIT 1").fetchone():
+            raise HTTPException(409, "返事を作っている会話か、承認を待っている会話があるので替えられません。終わるか止めてから替えてください。")
+        try:
+            async with studio_client() as c:
+                r = await c.put("/api/agent/llm", json={"id": body.id})
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"Studioに接続できません ({type(exc).__name__})。") from None
+        if r.status_code >= 300:
+            raise HTTPException(r.status_code if r.status_code in (400, 404, 409) else 502,
+                                studio_error(r) or f"StudioがLLMを替えられません (HTTP {r.status_code})。")
+        data = r.json()
+        llm_choice["id"] = str(data.get("selected") or "")
+        if hasattr(llm, "forget_studio"):
+            llm.forget_studio()
+            if hasattr(llm, "check_connection"):      # 起動時と同じく、背景で口を聞き直して画像入力を確かめる(画面の名前と画像認識の表示がすぐ更新される)
+                async def probe():
+                    try:
+                        await llm.check_connection()
+                    except Exception:
+                        pass
+                app.state.llm_probe = asyncio.create_task(probe())
+        return {**data, "fixed": False}
 
     @app.get("/api/chats")
     async def chats():

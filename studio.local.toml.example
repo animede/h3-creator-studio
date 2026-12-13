@@ -63,3 +63,13 @@
 # h3image = "external"
 # ace = "external"
 # llm = "external"
+
+# 制作エージェントで使う外部の LLM(OpenAI 互換の API)。使うときは行頭の「# 」を外して書き換え、スタジオを起動し直す。
+# 登録したものは、エージェントの画面の左下「使う LLM」に出る(docs/USAGE.md の「制作エージェント」)。名前(cloud)は英数字・-・_ で、いくつでも書ける。
+# 鍵(API キー)はここに直接書かず、環境変数(api_key_env)か、鍵を 1 行だけ書いたファイル(api_key_file)で渡す。
+# [agent.llms.cloud]
+# label = "クラウドの LLM"               # 画面の名前
+# base_url = "https://api.example.com/v1"
+# model = "model-name"
+# api_key_env = "CLOUD_LLM_API_KEY"     # 鍵を入れた環境変数の名前(または api_key_file = "~/.yuzu-keys/cloud.key")
+# context_tokens = 0                    # 文脈長(トークン)。分かれば書く(0 = 大きいとみなす)

@@ -24,7 +24,7 @@ const fake = () => {
   return p;
 };
 const ctx = {
-  $: () => fake(), el: () => fake(), wireDrop() {}, uploadFiles() {}, byId() {}, fmtSec: String, fmtDur: String, makeDraggable() {}, apiJson() {},
+  $: () => fake(), el: () => fake(), wireDrop() {}, dropHint: () => fake(), uploadFiles() {}, byId() {}, fmtSec: String, fmtDur: String, makeDraggable() {}, apiJson() {},
   pickable() {}, renderSelectBar() {}, loadGallery() {}, document: fake(), prompt() {}, confirm() {}, setTimeout, clearTimeout, console,
   localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
   studio: { tab: "image", items: [], own: {}, on: { tab: [], items: [] }, select: { on: false, ids: new Set() } },
@@ -194,9 +194,17 @@ const cases = [
   ["insert_near_boundary", st([V("a", 0, 3), V("b", 0, 5)]), ["insert", 3.04, img]],
   ["insert_inside", st([V("a", 0, 3), V("b", 0, 5)], { effects: [{ type: "mono", value: 1, start: 4, end: 6 }] }), ["insert", 5, img]],
   ["fades_over_crossfade", st([V("a", 0, 4), V("b", 0, 4)], { transitions: [{ after: 0, type: "crossfade", duration: 2 }], fade_in: 8, fade_out: 1 }), ["none"]],
+  ["clear", st([V("a", 0, 4), V("b", 0, 4)], { transitions: [{ after: 0, type: "crossfade", duration: 1 }], fade_in: 1, fade_out: 1,
+    effects: [{ type: "mono", value: 1, start: 1, end: 2 }], audio: { mode: "music", song_id: "s", song_db: -9 }, width: 1280, height: 720, fps: 30 }), ["clear"]],
 ];
+// 「編集をクリア」: 外すものが無い state だけ空とみなす(ボタンを押せなくする)
+assert(L.isEmpty(st([])));
+assert(!L.isEmpty(st([V("a", 0, 4)])));
+assert(!L.isEmpty(st([], { audio: { mode: "original", song_id: "s", song_db: -14 } })));
+assert(!L.isEmpty(st([], { fade_out: 1 })));
+assert(L.isEmpty(L.cleared(cases[cases.length - 1][1])));
 const out = cases.map(([name, s, op]) => {
-  const built = op[0] === "delete" ? L.deleteRange(s, op[1], op[2]) : op[0] === "insert" ? L.insertAt(s, op[1], op[2]) : s;
+  const built = op[0] === "delete" ? L.deleteRange(s, op[1], op[2]) : op[0] === "insert" ? L.insertAt(s, op[1], op[2]) : op[0] === "clear" ? L.cleared(s) : s;
   return { name, input: s, op, state: L.fixup(built) };
 });
 console.log(JSON.stringify(out));
@@ -269,6 +277,16 @@ class EditPageTest(unittest.TestCase):
         self.assertIn("studio.own.edit = {", self.js)
         self.assertIn("if (!view || !view.job || studio.tab !== \"edit\") return;", self.js)
 
+    def test_clear_edit_asks_first_and_is_next_to_export(self):
+        """「編集をクリア」は書き出しの横にあり、必ず confirm で確かめてから空にする(state の PUT なので「元に戻す」で戻せる)。"""
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        foot = re.search(r'<div class="edfoot">.*?</div>\s*</div>', html, re.S).group(0)
+        self.assertIn('id="ed-wipe"', foot)
+        body = self.js[self.js.index('ed("wipe").onclick'):]
+        body = body[:body.index("};") + 2]
+        self.assertLess(body.index("confirm("), body.index("mutate("))
+        self.assertIn("L.cleared(", body)
+
     @unittest.skipUnless(shutil.which("node"), "node が無い")
     def test_edit_js_parses(self):
         r = subprocess.run(["node", "--check", str(WEB / "edit.js")], capture_output=True, text=True)
@@ -295,6 +313,11 @@ class EditPageTest(unittest.TestCase):
                     server = editclip.insert_at(case["input"], op[1], op[2])
                     self.assertEqual(clips(checked), clips(server))
                     self.assertEqual(checked["effects"], editclip.validate_state(server, sources)["effects"])
+                elif op[0] == "clear":         # サーバの空の state と同じ中身(大きさ・fps はサーバがクリップから決め直すので既定に戻る)。曲の音量は残す
+                    empty = editclip.empty_state()
+                    for k in ("clips", "transitions", "fade_in", "fade_out", "effects", "width", "height", "fps"):
+                        self.assertEqual(checked[k], empty[k], k)
+                    self.assertEqual((checked["audio"]["mode"], checked["audio"]["song_id"], checked["audio"]["song_db"]), ("original", None, -9))
 
     @unittest.skipUnless(shutil.which("node"), "node が無い")
     def test_state_building_logic(self):

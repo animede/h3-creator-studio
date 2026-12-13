@@ -1,5 +1,18 @@
 # yuzu-creator-agent の設定。config.toml に写して書き換える(config.toml は git に入れない)。
-# 環境変数 YUZU_AGENT_CONFIG で設定ファイルの場所、YUZU_AGENT_API_KEY でキー(api_key_file より優先)を指定できる。
+# 環境変数 YUZU_AGENT_CONFIG で設定ファイルの場所、YUZU_AGENT_API_KEY でキー(単独で動かすときは api_key_file より優先。管理役の下では、登録に鍵の指定が無いときだけ使う)を指定できる。
+
+# 管理役(YUZU Creator Studio)の下で動かすときは provider = "studio" にして、使う LLM は画面の左下「使う LLM」で選ぶ(同梱 LLM のモデル、または
+# 管理役の studio.local.toml の [agent.llms.<名前>] に登録した OpenAI 互換の API。選んだものは管理役が覚える)。登録の書き方:
+#   [agent]
+#   llm = "studio"                          # "studio" = 同梱 LLM / 登録した API の名前
+#   [agent.llms.qwen]
+#   label = "Qwen3-VL 32B(別の PC)"          # 画面の名前(省略時は model)
+#   base_url = "http://127.0.0.1:8080/v1"
+#   model = "qwen3-vl-32b"
+#   api_key_env = "QWEN_API_KEY"            # 鍵を入れた環境変数の名前(外部のサービスは、たいてい鍵が要る)
+#   # または api_key_file = "~/.yuzu-keys/qwen.key"(鍵を 1 行だけ書いたファイル)。どちらも無ければ YUZU_AGENT_API_KEY、それも無ければ鍵なし
+#   # 省略可: context_tokens = 0 / thinking = "auto"|"on"|"off" / vision_trust = "auto"|"low"|"high" / tools = "auto"|"full"|"core"
+# 単独で動かす(provider = "openai")ときは、下の base_url / model / api_key_file がその LLM になり、画面の切り替えは使えない。
 
 [llm]
 # provider = "studio" なら、YUZU Creator Studio の同梱 LLM を使う(接続先・モデル名・キーは要らない。studio が起動して口を返す)。

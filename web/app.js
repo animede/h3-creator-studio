@@ -363,9 +363,11 @@ function renderLlm(l) {
       poll();
     };
     llmRow.btns.append(llmRow.bStop);
-    row.append(llmRow.label, llmRow.badge, llmRow.ext, llmRow.port, llmRow.rss, llmRow.dl, llmRow.btns, llmRow.store.box);
+    llmRow.model = buildLlmModelBox();
+    row.append(llmRow.label, llmRow.badge, llmRow.ext, llmRow.port, llmRow.rss, llmRow.dl, llmRow.btns, llmRow.store.box, llmRow.model.box);
     $("rows").append(row);
   }
+  renderLlmModelBox(llmRow.model, l);
   const state = l.state || "stopped";
   llmRow.badge.textContent = l.download ? t("ダウンロード中") : LLM_STATE[state] || state;
   llmRow.badge.className = "badge " + (l.download ? "starting" : state.startsWith("ready") ? "ready" : state);
@@ -375,6 +377,66 @@ function renderLlm(l) {
   llmRow.rss.textContent = l.rss_mib != null ? `RSS ${gib(l.rss_mib)} GiB` : "";
   llmRow.rss.title = l.error || "";
   llmRow.bStop.disabled = !l.can_stop || state === "stopped" || state === "starting" || l.in_use > 0;
+}
+
+// 同梱 LLM の行の下: モデル(E4B / 12B / 26B A4B)。スタジオ(プロンプト強化など)と制作エージェントが共有する 1 つ。
+// 替えると [llm] model を書き、動いていれば止める(次に使うとき新しいモデルで起動する)。重みの無いモデルは選べない(理由を title に)
+function buildLlmModelBox() {
+  const m = { box: el("div", "h3box"), sel: el("select"), note: el("span", "h3note"), err: el("span", "storeerr"), data: null, loading: false };
+  m.box.hidden = true;
+  m.sel.title = t("スタジオのプロンプト強化・作詞・読み取りと、制作エージェントが共有します。替えると読み込み直しに数十秒かかります");
+  const lab = el("label", "h3sel", t("モデル") + " ");
+  lab.append(m.sel);
+  m.box.append(lab, m.note, m.err);
+  m.sel.onchange = async () => {
+    m.sel.disabled = true;
+    m.err.textContent = "";
+    try {
+      const r = await fetch("/api/llm/model", { method: "PUT", headers: langHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ key: m.sel.value }) });
+      const js = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(js.detail || r.statusText);
+      m.data = js;
+    } catch (e) {
+      m.err.textContent = t("失敗: {error}", { error: e.message || e });
+    }
+    fillLlmModels(m);       // 失敗したら、いまのモデルに戻す
+    m.sel.disabled = false;
+    poll();
+  };
+  return m;
+}
+
+async function loadLlmModels(m) {
+  if (m.loading) return;
+  m.loading = true;
+  try {
+    const r = await fetch("/api/llm/models", { headers: langHeaders() });
+    if (r.ok) { m.data = await r.json(); fillLlmModels(m); }
+  } catch (e) { /* 読めなければ、いまのまま */ }
+  m.loading = false;
+}
+
+function fillLlmModels(m) {
+  const d = m.data;
+  if (!d) return;
+  m.sel.replaceChildren(...d.choices.map((c) => {
+    const o = new Option(c.label, c.key);
+    o.disabled = !c.available && c.key !== d.selected;
+    o.title = c.note || "";
+    return o;
+  }));
+  m.sel.value = d.selected;
+  m.note.textContent = d.agent ? t("制作エージェントは登録した API「{name}」を使っています(エージェントの画面で替えます)", { name: d.agent }) : "";
+}
+
+function renderLlmModelBox(m, l) {
+  m.box.hidden = !!l.external;       // 外部の llama-server はスタジオがモデルを替えられない
+  if (m.box.hidden) return;
+  if (!m.data || (l.model && l.model !== m.data.selected)) loadLlmModels(m);      // 初回と、エージェントの画面で替えられたとき
+  const busy = l.state === "starting" || l.in_use > 0;
+  if (!m.sel.matches(":focus")) m.sel.disabled = busy;
+  m.sel.title = busy ? t("同梱 LLM が使用中か起動中なので、いまは替えられません")
+    : t("スタジオのプロンプト強化・作詞・読み取りと、制作エージェントが共有します。替えると読み込み直しに数十秒かかります");
 }
 
 // エンジンパネル: 準備が整ったら自動で畳み、見出しに 1 行で状況を出す(利用者が開閉したら以後は自動にしない)

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .config import Settings, settings as default_settings
-from . import h3config, h3imgcache, mv_audio, storage
+from . import agent_llm, h3config, h3imgcache, mv_audio, storage
 from .gpu import smi_mib
 
 
@@ -359,14 +359,9 @@ def agent_installed(cfg: Settings = None) -> bool:
 
 
 def agent_tools_mode(cfg: Settings) -> str:
-    """LLM に出すツールの数。[agent] tools = auto なら、同梱 LLM が 26B A4B のとき全部、それ以外(縮退)は制作に要る 26 個
-    (2026-12-03 の実測: 43 個だと E4B は create_music_video を本文に書くだけで呼ばない)。自分の LLM(provider = openai)なら全部。"""
-    mode = str(cfg.agent.get("tools") or "auto").strip().lower()
-    if mode in ("full", "core"):
-        return mode
-    if str(cfg.agent.get("provider") or "studio") != "studio":
-        return "full"
-    return "full" if str(cfg.llm.get("model") or "e4b") == "26b-a4b" else "core"
+    """LLM に出すツールの数。いま選んでいる LLM で決める(規則は agent_llm.tools_mode: [agent] tools が full / core ならそれ、auto なら
+    同梱 26B A4B → 全部、他の同梱(縮退)→ 制作に要る 26 個(2026-12-03 の実測: 43 個だと E4B は create_music_video を本文に書くだけで呼ばない)、API → 登録の値)。"""
+    return agent_llm.tools_mode(cfg)
 
 
 def _toml(v) -> str:
@@ -383,12 +378,11 @@ def agent_config_text(cfg: Settings) -> str:
     root = str(Path(cfg.root).resolve())
     data = str((Path(cfg.root) / AGENT_DATA_SUB).resolve())
     lines = ["# 管理役(YUZU Creator Studio)が起動のたびに書く設定。直すなら studio.local.toml の [agent](docs/USAGE.md)。", "",
-             "[llm]", f"provider = {_toml(a['provider'])}", f"tools = {_toml(agent_tools_mode(cfg))}",
+             "[llm]", 'provider = "studio"', f"tools = {_toml(agent_tools_mode(cfg))}",
              f"thinking = {_toml(a['thinking'])}", f"vision_trust = {_toml(a['vision_trust'])}", f"stream = {_toml(bool(a['stream']))}",
              f"context_tokens = {int(a['context_tokens'] or 0)}", f"timeout_seconds = {int(a['timeout_seconds'])}",
              f"max_tokens = {int(a['max_tokens'])}", f"retry_max_tokens = {int(a['retry_max_tokens'])}"]
-    if str(a["provider"]) != "studio":
-        lines += [f"base_url = {_toml(a['base_url'])}", f"model = {_toml(a['model'])}", f"api_key_file = {_toml(a['api_key_file'])}"]
+    # provider は常に studio: 接続先・モデル・鍵は、エージェントが毎回管理役(POST /api/agent/llm/ensure)に聞く(選んだ LLM は管理役が持つ)
     lines += ["", "[studio]", f"root = {_toml(root)}", f"url = {_toml(f'http://127.0.0.1:{cfg.port}')}", "",
               "[app]", f"port = {cfg.component_port('agent', 8710)}", f"data_dir = {_toml(data)}", f"auto_approve = {_toml(bool(a['auto_approve']))}", ""]
     return "\n".join(lines)

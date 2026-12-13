@@ -748,6 +748,7 @@ class Llm:
             state = "stopped"
         rss = procman.rss_bytes(self._proc) if self._proc is not None and running else None
         return {"label": "同梱 LLM", "state": state, "external": self._external, "port": self.port, "in_use": self._users,
+                "model": str(self.cfg.llm.get("model") or "e4b").strip().lower(),      # 画面のモデルの欄が、エージェントからの切り替えに追いつくため
                 "waiting_gpu": self._waiting > 0,
                 "rss_mib": round(rss / 1048576) if rss else None, "vram_mib": None, "can_stop": bool(self._proc is not None and not self._external),
                 "error": self._error, "download": dict(self._download) if self._download else None,

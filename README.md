@@ -200,6 +200,7 @@ cd h3-creator-studio
 | `--no-models` | 環境だけ作る。モデルは後で(もう一度 setup を実行すると取得する) |
 | `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2`。`upscale-rtxvsr` は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
 | `--llm` | 同梱 LLM(約 5GB)と、画像・音声を読む投影ファイル(約 0.56GB。MV の「画像から作る」「曲から作る」用)も先に取得する。付けなくても、最初に使うときに取得する |
+| `--llm-model e4b`/`12b`/`26b-a4b` | 同梱 LLM のモデルを選んで取得する(下の「[同梱 LLM(Gemma 4)を入れる](#同梱-llmgemma-4を入れる)」)。`studio.local.toml` の `[llm] model` に書く |
 | `--no-mv` | MV タブの音声処理(Demucs・librosa、CPU 版 torch。ダウンロード約 0.3〜0.4GB、ディスク約 1.3GB)を入れない(既定では `components/mvtools/` に入れる)。`--only mvtools` でこれだけ。`--mv` は以前の名残で、付けても何も変わらない |
 | `--ace-xl` | 音楽に XL モデルも入れる(約 45GB。既定は 2B のみで約 15GB) |
 | `--no-ref` | 動画の参照モード(参照から・Vocal Lock)用の int8 のキャッシュ(約 32GB。標準の構成の 4bit の 2 つには効かない)を作らない。参照モードを使わない人向け(Windows と RAM 48GB 未満の PC では、MV と、参照画像を使う(人物の画像にセリフを合わせる、景色の画像を使う)ショート動画も作れなくなる。後から作るには下の「トラブルシューティング」) |
@@ -210,6 +211,24 @@ cd h3-creator-studio
 | `--clone-anyway` | 下の「既に入れている人」のフォルダがあっても、取り込み直す |
 
 目安: MiniMax-H3 のモデル 約 88GB(int8、参照モード用を含む。いちばん時間がかかる。元の bf16 は 1 つずつ取得して量子化し消すので、取得は約 152GB。標準の構成の 4bit だけなら約 35GB、取得は約 34GB。最高画質も入れるなら約 122GB、取得は約 185GB)、MiniMax-H3-Image 約 25GB + 本体のキャッシュ 約 11GB(テキストエンコーダ 約 57GB・本体 約 62GB などの bf16 を取得して量子化する。取得の合計は約 123GB、GPU を使う)、ACE-Step 約 15GB、AivisSpeech 約 0.3GB(取得。展開すると約 1.2GB)。
+
+#### 同梱 LLM(Gemma 4)を入れる
+
+プロンプト強化・作詞・MV の演出・画像や曲の読み取り・制作エージェントに使う LLM。llama.cpp の llama-server で動き、`components\llm` に入る。
+
+- **何もしなくてよい**: 最初に使うときに自動で取得する(既定の Gemma 4 E4B)。先に取っておくなら `.\setup.bat --llm`。
+- **モデルは 3 つ**:
+
+  | モデル | 取得(投影ファイル込み) | 向く PC | 使いどころ |
+  |---|---|---|---|
+  | `e4b` Gemma 4 E4B(既定) | 約 5GB | どの PC でも | スタジオ自身の手伝いはこれで足りる。制作エージェントは縮退して動く(1 手ずつ頼む、画像の判定は参考扱い) |
+  | `12b` Gemma 4 12B | 約 7.4GB | VRAM 8GB 級以上、かつ RAM 24GB 以上 | 制作エージェントの品質確認が E4B より丁寧になる |
+  | `26b-a4b` Gemma 4 26B A4B | 約 12.5GB | RAM 32GB 以上 | **制作エージェントの基準**。思考つきで、ツールの呼び出しが正確 |
+
+- **setup が勧める**: setup で制作エージェントを「はい」にすると、RAM と VRAM から 12B か 26B A4B を勧めて 1 問聞く(勧めが E4B の PC では聞かない)。はい なら、その setup の中で取得する。n なら E4B のまま(`[llm] model = "e4b"` を書き、次から聞かない)。
+- **指定して入れる・後から替える**: `.\setup.bat --llm-model 26b-a4b`(`e4b` / `12b` / `26b-a4b`)。`studio.local.toml` の `[llm] model` に書いて、その setup の中で取得する。
+- **いくつか入れて切り替える**: `--llm-model` を替えて setup を繰り返すと、それぞれの重みが残る(使うのは最後に指定したもの)。入っているモデルは、制作エージェントの画面の左下「使う LLM」で切り替えられる(スタジオのプロンプト強化なども同じモデルに替わる)。
+- **自分の LLM を制作エージェントで使う**: 別の llama-server や OpenAI 互換の API は、`studio.local.toml` に `[agent.llms.<名前>]` で登録すると、同じ「使う LLM」に出る。外部のサービスの鍵(API キー)は、設定ファイルに直接書かず、環境変数(`api_key_env`)か鍵のファイル(`api_key_file`)で渡す。ひな形は、setup が `studio.local.toml` の末尾にコメントで書き足してある(行頭の `# ` を外して書き換え、スタジオを起動し直す)。書き方は [docs/USAGE.md の「制作エージェント」](docs/USAGE.md#制作エージェント任意の部品)。
 
 #### 既に minimax-h3 などを入れている人
 

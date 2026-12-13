@@ -82,7 +82,7 @@
     const box = vd(which), item = frames[which];
     const body = box.querySelector(".frame-body");
     body.replaceChildren();
-    if (!item) { body.append(el("div", "refs-empty", t("ここに画像をドロップ"))); return; }
+    if (!item) { body.append(dropHint(t("ここに画像をドロップ"))); return; }
     const c = el("div", "frame-item");
     const img = el("img");
     img.src = item.thumb_url || item.url;

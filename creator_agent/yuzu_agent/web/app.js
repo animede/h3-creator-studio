@@ -459,10 +459,38 @@ $('#stop').onclick = act(async () => { await post(`/chats/${state.chat}/stop`); 
 $('#review-mode').onchange = act(async () => { if (!state.chat) return; await post(`/chats/${state.chat}/review`, {mode: $('#review-mode').value}); await refresh(); });
 $('#auto').onchange = act(async () => { if (!state.chat) return; await post(`/chats/${state.chat}/auto`, {enabled: $('#auto').checked}); await refresh(); });
 $('#test-connection').onclick = act(async () => { const b = $('#test-connection'); b.disabled = true; b.textContent = t('画像入力も確認中…'); try { const r = await post('/connection-test'); showError(r.ok ? 'LLM接続OK · 画像認識: ' + (r.vision_status || '未確認') : '指定のモデルが見つかりません'); await connectionStatus(); } finally { b.disabled = false; b.textContent = t('LLM 接続を確認'); } });
+// 使う LLM の選択。選択肢は管理役が持つ(GET /api/llms)。status の llm_choice が変わったときだけ読み直す(1.5 秒ごとの status では聞かない)
+const llmPick = {shown: null, loading: false, options: []};
+function llmLabel(c) { return (c.kind === 'api' ? L('API: ', 'API: ') : L('同梱: ', 'Bundled: ')) + c.label; }
+function renderLlmSelect(data) {
+  const sel = $('#llm-select');
+  sel.replaceChildren(...data.choices.map(c => {
+    const o = el('option', '', llmLabel(c)); o.value = c.id; o.disabled = !c.available;
+    o.title = c.note ? t(c.note) : ''; return o;
+  }));
+  sel.value = data.selected; llmPick.options = data.choices; llmPick.shown = data.selected; llmPick.fixed = !!data.fixed;
+  const picked = data.choices.find(c => c.id === data.selected);
+  sel.title = llmPick.lastTitle = data.fixed ? t('設定(config.toml)の LLM を使っています') : (picked?.kind === 'bundled' || !picked ? t('同梱 LLM はスタジオのプロンプト強化などと共有します。読み込み直しに数十秒かかります') : (picked.note || ''));
+}
+async function loadLlms() {
+  if (llmPick.loading) return; llmPick.loading = true;
+  try { renderLlmSelect(await api('/llms')); } catch (e) { /* 管理役がまだ起きていない。次の status で再試行 */ llmPick.shown = null; } finally { llmPick.loading = false; }
+}
+$('#llm-select').onchange = async () => {
+  const sel = $('#llm-select'), want = sel.value;
+  sel.disabled = true;
+  try { showError(''); renderLlmSelect(await api('/llm', {method: 'PUT', body: JSON.stringify({id: want})})); await connectionStatus(); }
+  catch (e) { showError(e.message); sel.value = llmPick.shown || ''; }
+};
 async function connectionStatus() {
   const status = await api('/status');
+  if (llmPick.shown === null || (status.llm_choice && status.llm_choice !== llmPick.shown)) await loadLlms();
+  const llmBusy = status.busy_chats > 0 || state.busy;       // 返事を作っている間・承認を待っている間は替えられない
+  $('#llm-select').disabled = !!llmPick.fixed || llmBusy;
+  if (llmBusy && !llmPick.fixed) $('#llm-select').title = t('返事を作っている会話か、承認を待っている会話があるので替えられません。終わるか止めてから替えてください。');
+  else if (llmPick.lastTitle !== undefined) $('#llm-select').title = llmPick.lastTitle;
   const llmLine = status.provider === 'studio'
-    ? L('同梱 LLM: ', 'Bundled LLM: ') + (status.model_label || t('(起動待ち)')) + (status.context_tokens ? L(` · 文脈 ${status.context_tokens}`, ` · context ${status.context_tokens}`) : '') + (status.thinking ? L(' · 思考 ON', ' · thinking on') : '')
+    ? (status.kind === 'api' ? L('API: ', 'API: ') : L('同梱 LLM: ', 'Bundled LLM: ')) + (status.model_label || t('(起動待ち)')) + (status.context_tokens ? L(` · 文脈 ${status.context_tokens}`, ` · context ${status.context_tokens}`) : '') + (status.thinking ? L(' · 思考 ON', ' · thinking on') : '')
     : `${status.model_label || status.model}\n${status.base_url}` + (status.thinking ? L(' · 思考 ON', ' · thinking on') : '');
   $('#connection').textContent = `${llmLine}\nMCP ${t(status.mcp_connected ? '接続済み' : '未接続')} · ${status.tools} tools${status.tools_mode === 'core' ? t('(絞り込み)') : ''}\n${L('画像認識', 'Image input')}: ${t(status.vision_status || '未確認')}${status.vision_weak ? L(' · 判定は参考', ' · verdicts advisory') : ''}`;
   $('#vision-note').textContent = status.vision ? t('生成完了後、画像・動画フレームを自動確認します。修正・再生成は承認後に実行。画像入力は直近4枚・長辺1024pxまで。連続動作・音声は直接確認できません。') : L('生成・変更・削除は承認後に実行。画像認識: ' + (status.vision_status || '未確認') + '。自動品質確認は判定保留になります。', 'Generating, changing and deleting run after your approval. Image input: ' + t(status.vision_status || '未確認') + '. The automatic review will stay undecided.');

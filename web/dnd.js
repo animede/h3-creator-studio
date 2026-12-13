@@ -3,6 +3,13 @@
 // ドラッグ&ドロップの共有部分: ドロップ欄の配線と、OS から落とされたファイルのアップロード。
 // ギャラリー・履歴の生成物(OUT_MIME)も、PC のファイル(Files)も、同じドロップ欄に落とせる。
 
+// 空のドロップ欄の文: 「ここに〜をドロップ」と、どこから落とせるか(どの欄も同じ 2 行目。index.html の参照欄と同じ形)
+function dropHint(text, from = t("PC のファイル、または右のギャラリー・履歴から")) {
+  const d = el("div", "refs-empty");
+  d.append(el("span", "", text), el("br"), el("small", "", from));
+  return d;
+}
+
 function dragType(e) {
   const ty = [...(e.dataTransfer?.types || [])];
   return ty.includes(OUT_MIME) ? "output" : ty.includes("Files") ? "files" : null;

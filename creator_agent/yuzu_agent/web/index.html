@@ -13,7 +13,7 @@
     <div class="brand"><img src="/static/yuzu.png" alt="" class="fruit"><div>YUZU<span class="subtitle">CREATOR AGENT / LOCAL</span></div></div>
     <button id="new-chat" class="primary">＋ 新しい会話</button>
     <nav id="chats" aria-label="会話一覧"></nav>
-    <div class="sidebar-bottom"><div id="connection">接続情報を取得中…</div><button id="test-connection">LLM 接続を確認</button><div class="small">localhost専用 · APIキーはサーバー側のみで使用</div><div class="lang-switch" role="group" aria-label="Language"><button type="button" data-lang="ja">日本語</button><button type="button" data-lang="en">English</button></div></div>
+    <div class="sidebar-bottom"><label class="llm-pick" for="llm-select">使う LLM<select id="llm-select" aria-label="使う LLM" disabled></select></label><div id="connection">接続情報を取得中…</div><button id="test-connection">LLM 接続を確認</button><div class="small">localhost専用 · APIキーはサーバー側のみで使用</div><div class="lang-switch" role="group" aria-label="Language"><button type="button" data-lang="ja">日本語</button><button type="button" data-lang="en">English</button></div></div>
   </aside>
   <main>
     <header><div><span class="eyebrow">YUZU CREATOR AGENT · YOUR LOCAL CREATIVE PARTNER</span><h1 id="title">何をつくりましょう？</h1><div id="latest" class="latest" hidden></div></div><div class="header-right"><label class="pill toggle" title="完成後の自動の品質確認。標準: MV・ショートは確認し、単発の画像・動画は LLM の画像の判定が信じられるとき(12B・26B A4B など)だけ確認。すべて: 単発も確認。しない: 自動では確認しない(頼めば確認する)">自動確認 <select id="review-mode" aria-label="自動確認"><option value="auto">標準</option><option value="on">すべて</option><option value="off">しない</option></select></label><label class="pill toggle" title="ON の間は承認カードを出さずに実行します(削除・中止は聞く。生成の開始は 1 時間に 6 回まで)"><input type="checkbox" id="auto"> おまかせ</label><span id="state" class="pill">待機中</span></div></header>

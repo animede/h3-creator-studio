@@ -42,7 +42,7 @@
     const body = mvp("song").querySelector(".frame-body");
     body.replaceChildren();
     updateAuto();
-    if (!song) { body.append(el("div", "refs-empty", t("ここに曲をドロップ"))); return; }
+    if (!song) { body.append(dropHint(t("ここに曲をドロップ"))); return; }
     const c = el("div", "songitem");
     const text = el("div", "stext");
     const info = el("div", "sinfo", [song.duration_s ? fmtDur(song.duration_s) : "", song.params && song.params.genre, song.filename].filter(Boolean).join("  "));
@@ -64,7 +64,7 @@
     const body = mvp("image").querySelector(".frame-body");
     body.replaceChildren();
     updateAuto();
-    if (!image) { body.append(el("div", "refs-empty", t("ここにキャラクター画像をドロップ"))); return; }
+    if (!image) { body.append(dropHint(t("ここにキャラクター画像をドロップ"))); return; }
     const c = el("div", "frame-item");
     const img = el("img");
     img.src = image.thumb_url || image.url;

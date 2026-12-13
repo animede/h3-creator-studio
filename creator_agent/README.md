@@ -25,7 +25,7 @@ LLM を待たせません。ヘッダーの **「おまかせ」** を ON にす
 
 1. YUZU Creator Studio の setup で「制作エージェントを使いますか?」に はい(`setup --agent` でも)。追加のダウンロードはありません。
 2. 管理役を起動すると、エージェントも一緒に起動します。画面右上の **エージェント**(http://127.0.0.1:8710)で開きます。
-3. LLM は管理役の同梱 LLM を共有します(基準は Gemma 4 26B A4B。RAM 30GB 未満は E4B で縮退)。自分の LLM を使うなら `studio.local.toml` の `[agent]` に `provider = "openai"` と接続先を書きます。設定の一覧は `config.example.toml`(管理役が `outputs/agent/config.toml` に同じ形で書きます)。
+3. LLM は管理役の同梱 LLM を共有します(基準は Gemma 4 26B A4B。RAM 30GB 未満は E4B で縮退)。使う LLM は画面の **左下「使う LLM」** で替えられます(同梱のモデル Gemma 4 E4B / 12B / 26B A4B のうち重みがあるもの、または `studio.local.toml` に `[agent.llms.<名前>]`(`label` / `base_url` / `model` / `api_key_file`)で登録した OpenAI 互換の API。選んだものは保存され、同梱のモデルはスタジオと共有で読み込み直しに数十秒、返事を作っている間は替えられません)。古い `[agent] provider = "openai"` + 接続先は、名前 `custom` の登録として動きます。設定の一覧は `config.example.toml`(管理役が `outputs/agent/config.toml` に同じ形で書きます)。
 4. 開発者向け: テストは管理役の仮想環境で `cd creator_agent && ../.venv/bin/python -m pytest -q tests`(`pytest` と `pytest-asyncio` は `pip install -e ".[dev]"` で入る)。画面の検査は `node --test tests/*.test.mjs`。
 
 ## 仕組みと知識を分けて持つ
@@ -57,7 +57,7 @@ The agent is deliberately limited to "ask in natural language, see the results" 
   With less than 30GB RAM the agent **degrades** to Gemma 4 E4B (or 12B): 26 tools, the LLM's visual verdicts are advisory, review records are coarser ([docs/llm-validation-20261203.md](docs/llm-validation-20261203.md)).
 - Person identity is judged by the studio's deterministic **face check** (insightface), not by the LLM's eyes.
 
-**Setup**: answer "yes" to "Use the creator agent?" in YUZU Creator Studio's setup (or `setup --agent`); nothing extra is downloaded. The agent starts with the supervisor and opens from the "Agent" button (http://127.0.0.1:8710). It shares the supervisor's bundled LLM (baseline Gemma 4 26B A4B; degraded to E4B below 30GB RAM); for your own LLM put `provider = "openai"` and the endpoint under `[agent]` in `studio.local.toml` (`config.example.toml` lists every key; the supervisor writes `outputs/agent/config.toml` in the same shape). Developers: `cd creator_agent && ../.venv/bin/python -m pytest -q tests` and `node --test tests/*.test.mjs`.
+**Setup**: answer "yes" to "Use the creator agent?" in YUZU Creator Studio's setup (or `setup --agent`); nothing extra is downloaded. The agent starts with the supervisor and opens from the "Agent" button (http://127.0.0.1:8710). It shares the supervisor's bundled LLM (baseline Gemma 4 26B A4B; degraded to E4B below 30GB RAM); switch the LLM with **"LLM to use" at the bottom left** of the page (a bundled model whose weights are installed — Gemma 4 E4B / 12B / 26B A4B — or an OpenAI-compatible API registered in `studio.local.toml` as `[agent.llms.<name>]` with `label` / `base_url` / `model` / `api_key_file`; the choice is saved, a bundled model is shared with the studio and takes tens of seconds to reload, and you cannot switch while a reply is being made; an old `[agent] provider = "openai"` with an endpoint still works as a registration named `custom`) (`config.example.toml` lists every key; the supervisor writes `outputs/agent/config.toml` in the same shape). Developers: `cd creator_agent && ../.venv/bin/python -m pytest -q tests` and `node --test tests/*.test.mjs`.
 
 **Code and knowledge are licensed separately**: `yuzu_agent/` is Apache-2.0; `skills/` (production workflow, direction writing, review rules,
 finishing) is CC BY-NC-SA 4.0 with an additional permission for natural persons, including sole proprietors, to use it commercially

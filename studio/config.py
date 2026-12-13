@@ -41,7 +41,8 @@ LLM_DEFAULTS = {"port": 8701, "gpu": "auto", "gguf": "", "mmproj": "", "llama_se
 # 編集タブの書き出しの AI 拡大(studio/upscale.py)。tools_dir = 道具(Real-ESRGAN・RTX VSR の venv)の置き場所、max_edge = 拡大後の長辺の上限(px)
 UPSCALE_DEFAULTS = {"tools_dir": "components/upscale", "max_edge": 3840, "rtxvsr_quality": "ULTRA"}
 # 制作エージェント(creator_agent/)の設定の上書き。既定は管理役の同梱 LLM を共有する。provider = "openai" で自分の LLM(base_url / model / api_key_file)
-AGENT_DEFAULTS = {"provider": "studio", "base_url": "", "model": "", "api_key_file": "",
+# llm = 選んでいる LLM("studio" = 同梱 LLM / [agent.llms.<名前>] に登録した API の名前。空なら provider から決める)、llms = 登録した API(studio/agent_llm.py)
+AGENT_DEFAULTS = {"provider": "studio", "base_url": "", "model": "", "api_key_file": "", "llm": "", "llms": {},
                   "tools": "auto",             # auto = 同梱 LLM が 26B A4B なら全部、それ以外(縮退)は制作に要る 26 個 / "full" / "core"
                   "thinking": "auto", "vision_trust": "auto", "stream": True, "context_tokens": 0, "auto_approve": False,
                   "timeout_seconds": 600, "max_tokens": 8192, "retry_max_tokens": 16384}

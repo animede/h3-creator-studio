@@ -358,7 +358,7 @@
       <div class="fld"><span class="fl"><span data-i18n>参照画像</span> <small data-i18n>(0〜4 枚。役割ごとに選びます)</small></span>
         <div class="refs" id="sh-images" aria-label="参照画像のドロップ欄" data-i18n-aria>
           <div class="refs-list shimgs" id="sh-images-list"></div>
-          <div class="refs-empty" id="sh-images-empty"><span data-i18n>ここに画像をドロップ</span><br><small data-i18n>画像タブの画像・ギャラリー・PC の画像ファイル</small></div>
+          <div class="refs-empty" id="sh-images-empty"><span data-i18n>ここに画像をドロップ</span><br><small data-i18n>PC のファイル、または右のギャラリー・履歴から</small></div>
           <div class="uploading"><span class="spin"></span><span data-i18n>アップロード中…</span></div>
         </div>
         <span class="note" id="sh-images-note" data-i18n>入れた画像は「景色・物」になります(人物なら役割を選び直す。人物は 1 枚まで、全シーンに同じ人物)。セリフがあって人物がいれば口を合わせ、人物がいなければ画面の外の声(ナレーション)になります。景色・物は、その場所・物を出すシーンの参照になります</span></div>
@@ -420,7 +420,7 @@
         <h3 class="edh" data-i18n>クリップ</h3>
         <div class="refs edclips-box" id="ed-clips-drop" aria-label="クリップのドロップ欄" data-i18n-aria>
           <div class="edclips" id="ed-clips"></div>
-          <div class="refs-empty" id="ed-clips-empty"><span data-i18n>ここに動画・画像をドロップ</span><br><small data-i18n>動画タブ・MV・ショート動画の動画、ギャラリー、PC のファイル(末尾に足されます)</small></div>
+          <div class="refs-empty" id="ed-clips-empty"><span data-i18n>ここに動画・画像をドロップ</span><br><small data-i18n>PC のファイル、または右のギャラリー・履歴から(末尾に足されます)</small></div>
           <div class="uploading"><span class="spin"></span><span data-i18n>アップロード中…</span></div>
         </div>
 
@@ -536,6 +536,7 @@
           <button id="ed-undo" type="button" disabled data-i18n>元に戻す</button>
           <button id="ed-redo" type="button" disabled data-i18n>やり直す</button>
           <button id="ed-export" type="button" class="primary" disabled data-i18n>書き出し</button>
+          <button id="ed-wipe" type="button" disabled title="開いている編集プロジェクトのクリップ・境目・フェード・効果・曲をすべて外します(確かめてから。「元に戻す」で戻せます)" data-i18n-title data-i18n>編集をクリア</button>
         </div>
       </div>
     </div>

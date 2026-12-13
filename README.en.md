@@ -201,6 +201,7 @@ cd h3-creator-studio
 | `--no-models` | Create the environments only. Models come later (run setup again to download them) |
 | `--only h3,ace` | Only the given engines (`h3` `h3image` `ace` `aivis`; the Music Video audio tools are `mvtools`, the upscaling tools are `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2`; `upscale-rtxvsr` also needs `--accept-nvidia-license` to agree to NVIDIA's terms). With `--only`, only what you list is handled, so the tools are skipped too unless `mvtools` is listed |
 | `--llm` | Also download the bundled LLM (about 5GB) and the projector file that reads images and audio (about 0.56GB; used by "From image" and "From song" in Music Video) up front. Without it, they are downloaded on first use |
+| `--llm-model e4b`/`12b`/`26b-a4b` | Choose the bundled LLM's model and download it (see "[Installing the bundled LLM (Gemma 4)](#installing-the-bundled-llm-gemma-4)" below). Written to `[llm] model` in `studio.local.toml` |
 | `--no-mv` | Skip the Music Video tab's audio processing (Demucs, librosa, CPU torch; about 0.3–0.4GB download, about 1.3GB on disk), which is installed into `components/mvtools/` by default. `--only mvtools` installs just this. `--mv` is still accepted but does nothing |
 | `--ace-xl` | Also install the XL models for music (about 45GB; the default is 2B only, about 15GB) |
 | `--h3-4bit` | Install the video engine's **standard setup weights** (Kijai's two W4A8 weights: about 24GB downloaded and converted, about 25GB on disk; the fp16 video VAE, about 5GB, and turbo LoRAs come with them). For the full edition (28GiB+ VRAM); a new install gets only the 4-bit weights without any option (one question asks whether to add Best quality; default no). If you already have int8, plain setup asks once "add the 4-bit weights?" (default no); with this option they are added without asking (int8 is not deleted). Adding them makes the standard setup the default (Best quality can be switched back in the settings). Both weights are installed even with `--no-ref` |
@@ -211,6 +212,24 @@ cd h3-creator-studio
 | `--clone-anyway` | Clone again even if the folders described in "Already have minimax-h3 etc." below exist |
 
 Rough sizes: MiniMax-H3 models about 88GB (int8 only, including reference mode; takes the longest; the bf16 originals are fetched one shard at a time, quantized and deleted, so about 152GB is downloaded) or, with the standard setup's 4-bit weights only, about 35GB (about 34GB downloaded; about 122GB with Best quality too, about 185GB downloaded), MiniMax-H3-Image about 25GB + a main-model cache of about 11GB (quantized from the bf16 text encoder, about 57GB, and main model, about 62GB, among others: about 123GB downloaded in total; uses the GPU), ACE-Step about 15GB, AivisSpeech about 0.3GB (download; about 1.2GB extracted).
+
+#### Installing the bundled LLM (Gemma 4)
+
+The LLM used for prompt enhancement, lyrics, music-video directions, reading images and songs, and the production agent. It runs on llama.cpp's llama-server and goes into `components\llm`.
+
+- **Nothing to do**: it is downloaded automatically the first time it is used (Gemma 4 E4B by default). To fetch it in advance, run `.\setup.bat --llm`.
+- **Three models**:
+
+  | Model | Download (with the projector file) | Suited PC | What it is for |
+  |---|---|---|---|
+  | `e4b` Gemma 4 E4B (default) | about 5GB | Any PC | Enough for the studio's own help. The production agent runs degraded (ask one step at a time; its image verdicts are advisory) |
+  | `12b` Gemma 4 12B | about 7.4GB | 8GB-class VRAM or more and 24GB RAM or more | The production agent's quality checks are more thorough than with E4B |
+  | `26b-a4b` Gemma 4 26B A4B | about 12.5GB | 32GB RAM or more | **The production agent's baseline**. It thinks first and calls tools accurately |
+
+- **setup recommends one**: when you answer yes to the production agent in setup, it recommends 12B or 26B A4B from your RAM and VRAM and asks once (on PCs where the recommendation is E4B it does not ask). Yes downloads it in that setup run; n keeps E4B (it writes `[llm] model = "e4b"` and does not ask again).
+- **Choose or change it later**: `.\setup.bat --llm-model 26b-a4b` (`e4b` / `12b` / `26b-a4b`). It writes `[llm] model` in `studio.local.toml` and downloads the model in that setup run.
+- **Install several and switch**: running setup again with a different `--llm-model` keeps each model's weights (the last one given is used). The installed models can be switched from "LLM to use" at the bottom left of the production agent's page (the studio's prompt enhancement and so on switch to the same model).
+- **Use your own LLM with the production agent**: register another llama-server or an OpenAI-compatible API as `[agent.llms.<name>]` in `studio.local.toml`, and it appears in the same "LLM to use" list. An online service's API key is not written into the settings file; give it as an environment variable (`api_key_env`) or a key file (`api_key_file`). setup appends a commented-out template to the end of `studio.local.toml` (remove the leading `# `, edit it and restart the studio). See [the production agent in docs/USAGE.en.md](docs/USAGE.en.md#production-agent-optional-component).
 
 #### Already have minimax-h3 etc. installed
 

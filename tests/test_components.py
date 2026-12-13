@@ -215,6 +215,8 @@ class AgentSpecTest(unittest.TestCase):
         self.assertEqual(components.agent_tools_mode(Settings({"llm": {"model": "e4b"}}, Path("/x"))), "core")
         self.assertEqual(components.agent_tools_mode(Settings({"llm": {"model": "26b-a4b"}}, Path("/x"))), "full")
         self.assertEqual(components.agent_tools_mode(Settings({"llm": {"model": "e4b"}, "agent": {"tools": "full"}}, Path("/x"))), "full")
-        self.assertEqual(components.agent_tools_mode(Settings({"agent": {"provider": "openai"}}, Path("/x"))), "full")   # 自分の LLM は全部
+        # 自分の LLM は全部。接続先を持つ登録(base_url と model)が要る: 空の provider = "openai" は登録にならず同梱 LLM(縮退)になる(studio/agent_llm.py)
+        self.assertEqual(components.agent_tools_mode(Settings({"agent": {"provider": "openai", "base_url": "http://x/v1", "model": "m"}}, Path("/x"))), "full")
         text = components.agent_config_text(Settings({"agent": {"provider": "openai", "base_url": "http://x/v1", "model": "m", "api_key_file": "~/k"}}, Path("/x")))
-        self.assertIn('base_url = "http://x/v1"', text)
+        self.assertIn('provider = "studio"', text)             # 接続先は書かない: エージェントが毎回管理役に聞く(POST /api/agent/llm/ensure)
+        self.assertNotIn("base_url", text)

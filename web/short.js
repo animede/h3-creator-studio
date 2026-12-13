@@ -84,7 +84,7 @@
   function renderSong() {
     const body = sh("song").querySelector(".frame-body");
     body.replaceChildren();
-    if (!song) { body.append(el("div", "refs-empty", t("ここに曲をドロップ"))); return; }
+    if (!song) { body.append(dropHint(t("ここに曲をドロップ"))); return; }
     const c = el("div", "songitem");
     const text = el("div", "stext");
     const info = el("div", "sinfo", [song.duration_s ? fmtDur(song.duration_s) : "", song.params && song.params.genre, song.filename].filter(Boolean).join("  "));

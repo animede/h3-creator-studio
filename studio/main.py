@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import angles, edition, editclip, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import agent_llm, angles, edition, editclip, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -342,19 +342,63 @@ async def api_llm_ensure():
     """同梱 LLM を使える状態にして、OpenAI 互換の口(base_url)とモデル名を返す(制作エージェントの provider = "studio" が毎回呼ぶ)。
     画像入力が要るので投影ファイルつきで起動する。"""
     try:
-        base = await app.state.llm.ensure_running(projector=True)
+        return await agent_llm.ensure_bundled(app.state.llm, settings)
     except LlmError as e:
         raise HTTPException(503, e.message)
-    model = ""
+
+
+# ---- 同梱 LLM のモデル(スタジオの画面のエンジンの欄から。studio/agent_llm.py)----
+
+class LlmModelIn(BaseModel):
+    key: str
+
+
+@app.get("/api/llm/models")
+def api_llm_models():
+    """同梱 LLM のモデルの選択肢(この PC に重みがあるか)と、いまのモデル。"""
+    return agent_llm.bundled_choices(settings, app.state.llm)
+
+
+@app.put("/api/llm/model")
+async def api_llm_model(body: LlmModelIn):
+    """同梱 LLM のモデルを替える([llm] model を書き、動いていれば止める。次に使うとき新しいモデルで起動する)。制作エージェントの API の選択には触らない。"""
     try:
-        async with httpx.AsyncClient(timeout=10) as c:
-            r = await c.get(base + "/v1/models")
-            model = next((m.get("id") for m in (r.json().get("data") or []) if m.get("id")), "") if r.status_code == 200 else ""
-    except (httpx.HTTPError, ValueError):
-        pass
-    chosen = model_of(settings)
-    return {"base_url": base + "/v1", "model": model, "context_tokens": chosen["ctx"],
-            "key": chosen["key"], "label": chosen["label"]}      # エージェントの画面に「同梱 LLM: Gemma 4 E4B」と出すため
+        return await agent_llm.select_bundled(settings, app.state.llm, body.key)
+    except agent_llm.Busy as e:
+        raise HTTPException(409, e.message)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---- 制作エージェントが使う LLM の選択(studio/agent_llm.py) ----
+
+class AgentLlmIn(BaseModel):
+    id: str
+
+
+@app.get("/api/agent/llms")
+def api_agent_llms():
+    """選べる LLM(同梱のモデル 3 つ + 登録した API)と、いま選んでいるもの。"""
+    return agent_llm.choices(settings, app.state.llm)
+
+
+@app.put("/api/agent/llm")
+async def api_agent_llm(body: AgentLlmIn):
+    try:
+        return await agent_llm.select(settings, app.state.llm, body.id)
+    except agent_llm.Busy as e:
+        raise HTTPException(409, e.message)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/agent/llm/ensure")
+async def api_agent_llm_ensure():
+    """エージェントが毎回の要求の前に呼ぶ口。選んでいるのが同梱 LLM なら起動して、API ならそのまま、接続先と使い方(ツール・思考・画像の判定)を返す。"""
+    try:
+        return await agent_llm.resolve(settings, app.state.llm)
+    except LlmError as e:
+        raise HTTPException(503, e.message)
 
 
 class EnhanceIn(BaseModel):

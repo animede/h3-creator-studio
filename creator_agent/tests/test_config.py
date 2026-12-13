@@ -177,4 +177,4 @@ async def test_resolve_studio_retries_when_the_model_is_empty(tmp_path, monkeypa
     real_sleep = asyncio.sleep
     monkeypatch.setattr(llm_mod.asyncio, "sleep", lambda s: real_sleep(0))
     await llm.resolve_studio()
-    assert calls == ["/api/llm/ensure", "/api/llm/ensure"] and llm.model == "gemma"
+    assert calls == ["/api/agent/llm/ensure", "/api/agent/llm/ensure"] and llm.model == "gemma"      # 新しい口(選んでいる LLM を管理役が決める)

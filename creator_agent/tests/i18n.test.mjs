@@ -41,3 +41,14 @@ test('approval notices and Studio progress lines', () => {
   assert.equal(en('完了しました'), 'done');
   assert.equal(en('生成中 40%'), 'generating 40%');
 });
+
+test('LLM picker texts', () => {
+  assert.equal(en('使う LLM'), 'LLM to use');
+  assert.equal(en('返事を作っている会話か、承認を待っている会話があるので替えられません。終わるか止めてから替えてください。'), 'A chat is making a reply or waiting for your approval, so the LLM cannot be switched. Switch after it finishes or is stopped.');
+  assert.equal(en('重みがありません(setup --llm-model 12b で入れる。約 7.2GB)'), 'Weights not installed (run setup --llm-model 12b; about 7.2GB)');
+  assert.equal(en('127.0.0.1:8080 · 鍵: 環境変数 QWEN_API_KEY'), '127.0.0.1:8080 · key: environment variable QWEN_API_KEY');
+  assert.equal(en('127.0.0.1:8080 · 鍵なし'), '127.0.0.1:8080 · no key');
+  assert.equal(en('127.0.0.1:8080 · 鍵の環境変数 QWEN_API_KEY がありません'), '127.0.0.1:8080 · key environment variable QWEN_API_KEY is not set');
+  assert.equal(en('LLM HTTP 401。鍵が無いか、違います。studio.local.toml の api_key_env / api_key_file を確認してください。'), 'LLM HTTP 401. The API key is missing or wrong. Check api_key_env / api_key_file in studio.local.toml.');
+  assert.equal(en('RAM 32GB 以上 の PC 向けです(この PC は 16GB)'), 'For PCs with 32 GB of RAM or more (this PC has 16 GB)');
+});

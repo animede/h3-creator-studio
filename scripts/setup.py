@@ -1928,6 +1928,28 @@ def migrate_old_agent(cfg: Settings) -> list:
     return moved
 
 
+# studio.local.toml に書き足す、外部の LLM の登録のひな形(全部コメントなので、外すまで効かない)。studio.local.toml.example にも同じものがある
+AGENT_LLM_TEMPLATE = """# 制作エージェントで使う外部の LLM(OpenAI 互換の API)。使うときは行頭の「# 」を外して書き換え、スタジオを起動し直す。
+# 登録したものは、エージェントの画面の左下「使う LLM」に出る(docs/USAGE.md の「制作エージェント」)。名前(cloud)は英数字・-・_ で、いくつでも書ける。
+# 鍵(API キー)はここに直接書かず、環境変数(api_key_env)か、鍵を 1 行だけ書いたファイル(api_key_file)で渡す。
+# [agent.llms.cloud]
+# label = "クラウドの LLM"               # 画面の名前
+# base_url = "https://api.example.com/v1"
+# model = "model-name"
+# api_key_env = "CLOUD_LLM_API_KEY"     # 鍵を入れた環境変数の名前(または api_key_file = "~/.yuzu-keys/cloud.key")
+# context_tokens = 0                    # 文脈長(トークン)。分かれば書く(0 = 大きいとみなす)
+"""
+
+
+def add_agent_llm_template(local_toml: Path) -> bool:
+    """studio.local.toml に外部の LLM の登録のひな形(コメント)を書き足す。登録([agent.llms.…])が既にある・ひな形が既にあるなら何もしない。書いたら True。"""
+    text = local_toml.read_text(encoding="utf-8") if local_toml.is_file() else ""
+    if "agent.llms." in text:
+        return False
+    local_toml.write_text(text + ("" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")) + AGENT_LLM_TEMPLATE, encoding="utf-8")
+    return True
+
+
 def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run) -> bool:
     """制作エージェント(YUZU Creator Agent)を使う設定にする。コードは creator_agent/ に同梱(v2.5.0)で、管理役の仮想環境で動くので、
     入れるものは無い。[components.agent] enabled = true を studio.local.toml に書き、会話の置き場所を作る。v2.4 までの別導入があれば設定を写す。"""
@@ -1943,6 +1965,8 @@ def setup_agent(cfg: Settings, plat: str = None, run: Callable = subprocess.run)
         say(f"  以前の components/agent/config.toml の設定を studio.local.toml の [agent] に写しました: {', '.join(moved)}(components/agent は消してよい)")
     elif (cfg.component_dir("agent") / ".venv").is_dir():
         say("  以前の別導入(components/agent)は使わなくなりました。フォルダは消してよい(会話は outputs/agent にあり、そのまま使える)")
+    if add_agent_llm_template(Path(cfg.root) / "studio.local.toml"):
+        say("  外部の LLM(OpenAI 互換の API)を登録するひな形を studio.local.toml に書き足しました(コメントのまま。使うときは「# 」を外す)")
     (Path(cfg.root) / AGENT_DATA_SUB).mkdir(parents=True, exist_ok=True)
     say("  使えます(追加のダウンロードはありません)。管理役を起動すると、画面右上の「エージェント」から開けます")
     return True

@@ -5,14 +5,23 @@ import json
 import asyncio
 import base64
 import struct
+import os
 import time
 import zlib
+from pathlib import Path
 
 from .config import Config
 
 
 class StreamUnsupported(Exception):
     """接続先が stream の要求を受け付けなかった(HTTP のエラー)。stream なしで同じ要求を送り直す。"""
+
+
+# 管理役から得る口。kind = "bundled"(同梱 LLM)/ "api"(登録した API)/ ""(古い管理役。従来の /api/llm/ensure は同梱 LLM)。
+# tools / thinking / vision_trust は管理役が選んでいる LLM から決めた値("" = 管理役が教えない = config の値を使う)
+EMPTY_STUDIO = {"base_url": "", "model": "", "context_tokens": 0, "label": "", "key": "", "kind": "", "tools": "", "thinking": "",
+                "vision_trust": "", "api_key_env": "", "api_key_file": ""}
+LEGACY_RETRY_S = 60      # 古い管理役と分かったあと、新しい口を聞き直すまで
 
 
 class LLM:
@@ -22,7 +31,8 @@ class LLM:
         self._checked_at = 0
         self.ensuring_since = None      # /api/llm/ensure を待ち始めた時刻(RAM の少ない PC では Studio が生成の終了まで LLM を待たせる。画面に出す)
         self._probe_lock = asyncio.Lock()
-        self._studio = {"base_url": "", "model": "", "context_tokens": 0, "label": "", "key": ""}      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
+        self._studio = dict(EMPTY_STUDIO)      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
+        self._legacy_until = 0                 # 古い管理役(/api/agent/llm/ensure が無い)と分かったら、この時刻(monotonic)まで従来の /api/llm/ensure だけを呼ぶ
         self._transport = None                                                  # テストで httpx.MockTransport を差す
         self._stream_ok = True                                                  # stream に対応しない接続先と分かったら False
 
@@ -51,15 +61,87 @@ class LLM:
         """LLM の文脈長(トークン)。0 = 不明・大きい。studio の同梱 LLM は 16384 など小さいので、履歴をこれに収める(agent.py の history_budget)。"""
         return self._studio["context_tokens"] if self.config.provider == "studio" else self.config.context_tokens
 
+    @property
+    def kind(self) -> str:
+        """接続先の種類: "bundled"(管理役の同梱 LLM)/ "api"(登録した API・config の API)/ ""(管理役にまだ聞いていない、または古い管理役)。"""
+        return self._studio.get("kind", "") if self.config.provider == "studio" else "api"
+
+    @property
+    def tools_mode(self) -> str:
+        """LLM に出すツールの数("full" / "core")。管理役が選んでいる LLM から決めた値、無ければ config の値。"""
+        if self.config.provider == "studio" and self._studio.get("tools") in ("full", "core"):
+            return self._studio["tools"]
+        return self.config.tools
+
+    @property
+    def vision_trust(self) -> str:
+        """画像の判定の信用度("low" / "high")。管理役の値。無ければ(古い管理役)同梱の E4B なら low・それ以外は high。"""
+        if self.config.provider == "studio":
+            v = self._studio.get("vision_trust")
+            if v in ("low", "high"):
+                return v
+            return "low" if self.model_key == "e4b" else "high"
+        return "high"
+
+    def wants_thinking(self) -> bool:
+        """要求に enable_thinking = true を付けるか。管理役が on / off と教えればそれ。auto・無しなら、API は触らない(False)・同梱と古い管理役は config の規則。"""
+        if self.config.provider != "studio":
+            return self.config.wants_thinking()
+        mode = self._studio.get("thinking")
+        if mode == "on":
+            return True
+        if mode == "off":
+            return False
+        return False if self.kind == "api" else self.config.wants_thinking()
+
+    def api_key(self) -> str:
+        """要求に付ける鍵。provider = "openai" は config の鍵。studio の API は、登録の api_key_env(環境変数)→ api_key_file(ファイル)→
+        (どちらも書いていなければ)環境変数 YUZU_AGENT_API_KEY → 鍵なし、の順。同梱は ""。"""
+        if self.config.provider != "studio":
+            return self.config.api_key()
+        if self.kind != "api":
+            return ""
+        env = str(self._studio.get("api_key_env") or "").strip()
+        path = str(self._studio.get("api_key_file") or "").strip()
+        if env:
+            key = os.environ.get(env, "").strip()
+            if not key:
+                raise RuntimeError(f"鍵の環境変数 {env} がありません。設定してから、スタジオを起動し直してください。")
+        elif path:
+            try:
+                key = Path(path).expanduser().read_text().strip()
+            except OSError:
+                raise RuntimeError("APIキーファイルを読み取れません。studio.local.toml の [agent.llms.*] api_key_file を確認してください。") from None
+        else:
+            key = os.environ.get("YUZU_AGENT_API_KEY", "").strip()
+        if "\n" in key or "\r" in key:
+            raise RuntimeError("APIキーは1行の文字列で指定してください。")
+        return key
+
+    def redact(self, value: str) -> str:
+        try:
+            key = self.api_key()
+        except RuntimeError:
+            return value
+        return value.replace(key, "[REDACTED]") if key else value      # 鍵が空のとき "" を置き換えると全文字の間に [REDACTED] が入り、JSON が壊れる(2026-12-03)
+
     async def resolve_studio(self):
-        """studio の同梱 LLM を起動してもらい、base_url とモデル名を受け取る(provider = "studio" のときだけ)。"""
+        """管理役に、いま選んでいる LLM を使える状態にしてもらい、接続先・モデル・使い方を受け取る(provider = "studio" のときだけ)。
+        POST /api/agent/llm/ensure(選んでいるのが同梱ならモデルを起動、API ならそのまま)。古い管理役は 404 なので、従来の /api/llm/ensure(同梱 LLM)に戻る。"""
         if self.config.provider != "studio":
             return
         self.ensuring_since = time.time()
         try:
             for attempt in range(4):
                 async with httpx.AsyncClient(base_url=self.config.studio_url, trust_env=False, timeout=600) as client:
-                    r = await client.post("/api/llm/ensure")
+                    r = None
+                    if time.monotonic() >= self._legacy_until:
+                        r = await client.post("/api/agent/llm/ensure")
+                        if r.status_code == 404:
+                            self._legacy_until = time.monotonic() + LEGACY_RETRY_S
+                            r = None
+                    if r is None:
+                        r = await client.post("/api/llm/ensure")
                 if r.status_code >= 300:
                     raise RuntimeError(f"StudioのLLMを起動できません (HTTP {r.status_code})。Studioの画面でLLMの状態を確認してください。")
                 js = r.json()
@@ -71,11 +153,29 @@ class LLM:
             raise RuntimeError(f"Studioに接続できません ({type(exc).__name__})。Studioを起動してください。") from None
         finally:
             self.ensuring_since = None
-        self._studio = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or ""),
-                        "context_tokens": max(0, int(js.get("context_tokens") or 0)), "label": str(js.get("label") or ""),
-                        "key": str(js.get("key") or "")}
-        if not self._studio["base_url"] or not self._studio["model"]:
+        new = {"base_url": str(js.get("base_url") or "").rstrip("/"), "model": str(js.get("model") or ""),
+               "context_tokens": max(0, int(js.get("context_tokens") or 0)), "label": str(js.get("label") or ""),
+               "key": str(js.get("key") or ""), "kind": str(js.get("kind") or ""),
+               "tools": str(js.get("tools") or ""), "thinking": str(js.get("thinking") or ""),
+               "vision_trust": str(js.get("vision_trust") or ""), "api_key_env": str(js.get("api_key_env") or ""),
+               "api_key_file": str(js.get("api_key_file") or "")}
+        before = (self._studio.get("base_url"), self._studio.get("model"))
+        self._studio = new
+        if not new["base_url"] or not new["model"]:
             raise RuntimeError("StudioがLLMの接続先を返しませんでした。")
+        if before[0] and before[0:2] != (new["base_url"], new["model"]):
+            self.reset_capabilities()      # 接続先かモデルが替わった: 画像入力の確認をやり直す
+
+    def reset_capabilities(self):
+        """LLM が替わったとき: 画像入力の確認を次の ensure_capabilities でやり直し、stream の可否の記憶も戻す。"""
+        self._checked_at = 0
+        self._stream_ok = True
+
+    def forget_studio(self):
+        """選んでいる LLM を替えた直後: 管理役から得た口を捨てる(次の要求の前に聞き直す)。"""
+        self._studio = dict(EMPTY_STUDIO)
+        self.capabilities = {"checked": False, "vision": None, "vision_status": "未確認"}
+        self.reset_capabilities()
 
     async def check_connection(self):
         async with self._probe_lock:
@@ -125,9 +225,9 @@ class LLM:
     RETRIES = 3          # 接続が切れたときの再試行(studio は GPU の空き具合で llama-server を CPU 版 / GPU 版に入れ替えるので、その瞬間の要求が切れる。2026-12-03)
 
     async def request(self, method, path, payload=None):
-        key = self.config.api_key()
         for attempt in range(self.RETRIES):
             await self.resolve_studio()
+            key = self.api_key()      # 接続先(同梱 / API)は resolve_studio で決まるので、その後で読む
             try:
                 async with httpx.AsyncClient(base_url=self.base_url + "/", trust_env=False, transport=self._transport,
                                              timeout=self.config.timeout, follow_redirects=False) as client:
@@ -140,6 +240,8 @@ class LLM:
                 await asyncio.sleep(3)
             except httpx.HTTPError as exc:
                 raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None
+        if r.status_code in (401, 403):        # 外部の API は鍵が要ることが多い。鍵の置き場所を案内する
+            raise RuntimeError(f"LLM HTTP {r.status_code}。鍵が無いか、違います。studio.local.toml の api_key_env / api_key_file を確認してください。")
         if r.status_code >= 300:
             # Do not leak headers, request bodies, or untrusted error pages.
             raise RuntimeError(f"LLM HTTP {r.status_code}。接続先・キー・モデルIDを確認してください。")
@@ -152,10 +254,10 @@ class LLM:
         """chat/completions を stream で呼び、届いた分を on_delta(kind, text) で知らせながら、stream なしと同じ形の応答に組み直す。
         kind: "content"(返事の本文)/ "reasoning"(思考)/ "reset"(接続し直したので、それまでの下書きを捨てる)。
         接続の失敗は、まだ何も届いていなければ request と同じく再試行する。HTTP の失敗は StreamUnsupported(呼び手が stream なしに戻す)。"""
-        key = self.config.api_key()
         body = {**payload, "stream": True}
         for attempt in range(self.RETRIES):
             await self.resolve_studio()
+            key = self.api_key()
             content, reasoning, calls, finish, usage, received = "", "", {}, None, {}, False
             try:
                 async with httpx.AsyncClient(base_url=self.base_url + "/", trust_env=False, transport=self._transport,
@@ -227,7 +329,7 @@ class LLM:
         payload = {"model": self.model, "messages": messages,
             "tools": tools, "tool_choice": tool_choice, "parallel_tool_calls": False,
             "temperature": 0.2, "max_tokens": self.config.max_tokens}
-        if self.config.wants_thinking():
+        if self.wants_thinking():
             payload["chat_template_kwargs"] = {"enable_thinking": True}
         data = await self.post_chat(payload, on_delta)
         try:

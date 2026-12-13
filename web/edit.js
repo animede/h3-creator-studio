@@ -211,7 +211,17 @@ const EDIT_LOGIC = (() => {
   // 書き出し(POST /api/edit/{id}/export)に送る本文。倍率 1(元のまま)なら本文なし(undefined。今までと同じ呼び方)
   const upscaleBody = (method, scale) => (Number(scale) > 1 ? { upscale: { method, scale: Number(scale) } } : undefined);
 
-  return { r3, clone, clipLen, timeline, total, splitAt, deleteRange, insertAt, newClip, setClip, moveClip, setTransition, fixup, exportLength, outStarts, tlToOut, outToTl, upscalePlan, upscaleBody };
+  // 「編集をクリア」: クリップ・境目・フェード・効果・曲を外した state(サーバの empty_state と同じ中身。大きさ・fps はサーバがクリップから決め直す)。曲の音量は設定なので残す
+  function cleared(state) {
+    const a = state.audio || {};
+    return { ...clone(state), clips: [], transitions: [], fade_in: 0, fade_out: 0, effects: [],
+      audio: { ...clone(a), mode: "original", song_id: null } };
+  }
+  // 外すものが何も無いか(クリアのボタンを押せなくする)
+  const isEmpty = (state) => !(state.clips || []).length && !(state.effects || []).length && !(state.transitions || []).length
+    && !Number(state.fade_in) && !Number(state.fade_out) && !(state.audio && (state.audio.song_id || (state.audio.mode && state.audio.mode !== "original")));
+
+  return { r3, clone, clipLen, timeline, total, splitAt, deleteRange, insertAt, newClip, setClip, moveClip, setTransition, fixup, exportLength, outStarts, tlToOut, outToTl, upscalePlan, upscaleBody, cleared, isEmpty };
 })();
 
 (() => {   // 他のタブと名前がぶつからないよう、タブごとに閉じる
@@ -537,7 +547,7 @@ const EDIT_LOGIC = (() => {
     const body = ed("ins-body");
     body.replaceChildren();
     ed("ins-go").disabled = !insItem || !view || working;
-    if (!insItem) { body.append(el("div", "refs-empty", t("挿入する動画・画像をここにドロップ"))); return; }
+    if (!insItem) { body.append(dropHint(t("挿入する動画・画像をここにドロップ"))); return; }
     const row = el("div", "edinsitem");
     const img = el("img");
     img.src = insItem.thumb_url || insItem.url;
@@ -704,7 +714,7 @@ const EDIT_LOGIC = (() => {
     const body = ed("song-body");
     body.replaceChildren();
     const id = view && view.state.audio && view.state.audio.song_id;
-    if (!id) { body.append(el("div", "refs-empty", t("ここに曲をドロップ"))); return; }
+    if (!id) { body.append(dropHint(t("ここに曲をドロップ"))); return; }
     const song = songs[id] || byId(id);
     const c = el("div", "songitem");
     const text = el("div", "stext");
@@ -990,6 +1000,7 @@ const EDIT_LOGIC = (() => {
     ed("undo").disabled = !v || working || !v.can_undo;
     ed("redo").disabled = !v || working || !v.can_redo;
     ed("export").disabled = !v || working || !v.state.clips.length || !!(job && job.kind === "edit.export") || blocked;
+    ed("wipe").disabled = !v || working || L.isEmpty(v.state) || !!(job && job.kind === "edit.export");      // 書き出しの最中は、その元を消さない
     ed("ins-go").disabled = !insItem || !v || working;
     ed("fx-all").disabled = !v || working;
     ed("adj-all").disabled = !v || working;
@@ -1059,6 +1070,18 @@ const EDIT_LOGIC = (() => {
 
   ed("undo").onclick = () => work(async (id) => api(`/api/edit/${id}/undo`, "POST"));
   ed("redo").onclick = () => work(async (id) => api(`/api/edit/${id}/redo`, "POST"));
+  // 編集をクリア: 開いている編集プロジェクトを空にする(プロジェクトと名前は残る。「元に戻す」で戻せる)。必ず確かめてから
+  ed("wipe").onclick = () => {
+    if (!view || L.isEmpty(view.state)) return;
+    const name = (projects.find((p) => p.id === view.id) || {}).name || t("無題");
+    if (!confirm(t("編集プロジェクト「{name}」のクリップ・境目・フェード・効果・曲をすべて外して、空にしますか?\n「元に戻す」で戻せます。書き出した動画と元のクリップはギャラリーに残ります。", { name }))) return;
+    insItem = null;
+    renderIns();
+    rangeCleared = true;
+    ed("start").value = ed("end").value = "";
+    renderSel();
+    mutate((v) => L.cleared(v.state));
+  };
   ed("export").onclick = () => work(async (id) => api(`/api/edit/${id}/export`, "POST", L.upscaleBody(ed("up-method").value, ed("up-scale").value)), false);      // 倍率 1 なら本文なし(今までと同じ)
 
   // ---- 右下: 編集プロジェクトの一覧(履歴の欄。ギャラリーに切り替え可) ----

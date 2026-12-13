@@ -586,6 +586,27 @@ class UpscaleToolsTest(unittest.TestCase):
         self.assertEqual(local["agent"], {"base_url": "http://mine/v1", "provider": "openai", "tools": "core", "auto_approve": True})
         self.assertTrue((root / "outputs" / "agent").is_dir())
         self.assertEqual(S.migrate_old_agent(load_settings(root)), [])                 # 2 回目は写さない
+        text = (root / "studio.local.toml").read_text(encoding="utf-8")
+        self.assertEqual(text.count("# [agent.llms.cloud]"), 1)                         # 外部の LLM のひな形(コメント)を書き足す
+        self.assertTrue(S.setup_agent(load_settings(root), "linux"))
+        self.assertEqual((root / "studio.local.toml").read_text(encoding="utf-8").count("agent.llms."), 1)   # 2 回目は足さない
+
+    def test_agent_llm_template_is_comment_only_and_skips_a_real_registration(self):
+        import tempfile, tomllib
+        root = Path(tempfile.mkdtemp())
+        local = root / "studio.local.toml"
+        self.assertTrue(S.add_agent_llm_template(local))                               # ファイルが無くても作る
+        self.assertEqual(tomllib.loads(local.read_text(encoding="utf-8")), {})        # 全部コメント: 外すまで効かない
+        uncommented = "\n".join(ln[2:] if ln.startswith("# ") and not ln.startswith("# 制作") and not ln.startswith("# 登録")
+                                 and not ln.startswith("# 鍵") else ln for ln in S.AGENT_LLM_TEMPLATE.splitlines())
+        reg = tomllib.loads("[agent]\nllm = \"studio\"\n" + uncommented)["agent"]["llms"]["cloud"]      # 外せば正しい登録になる
+        self.assertEqual((reg["base_url"], reg["api_key_env"]), ("https://api.example.com/v1", "CLOUD_LLM_API_KEY"))
+        local.write_text('[llm]\nmodel = "e4b"\n\n[agent.llms.mine]\nbase_url = "http://127.0.0.1:8080/v1"\nmodel = "m"\n', encoding="utf-8")
+        self.assertFalse(S.add_agent_llm_template(local))                              # 自分の登録があれば足さない
+        local.write_text('[llm]\nmodel = "e4b"\n', encoding="utf-8")
+        self.assertTrue(S.add_agent_llm_template(local))
+        self.assertTrue(local.read_text(encoding="utf-8").startswith('[llm]\nmodel = "e4b"\n\n# 制作エージェント'))   # 空行を 1 つ挟む
+        self.assertEqual(tomllib.loads(local.read_text(encoding="utf-8")), {"llm": {"model": "e4b"}})
 
     def test_tiny_png_is_a_valid_image(self):
         from PIL import Image

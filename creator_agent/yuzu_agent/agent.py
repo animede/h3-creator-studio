@@ -230,7 +230,7 @@ class Agent:
             tools.append({"type": "function", "function": {"name": name,
                 "description": note + tool.get("description", ""), "parameters": schema}})
         tools = tools + openai_tools()
-        if self.config.tools == "core":
+        if self.tools_mode() == "core":
             tools = [t for t in tools if t["function"]["name"] in CORE_TOOLS]
         return tools
 
@@ -267,7 +267,7 @@ class Agent:
     def submit(self, chat, text, attachments=None):
         if self.store.chat(chat)["status"] != "idle":
             raise ValueError("この会話は処理中です。承認または中断してから送信してください。")
-        text = self.config.redact(text)
+        text = self.redact(text)
         if not self.store.messages(chat):
             self.store.execute("UPDATE chats SET title=? WHERE id=?", (text[:40], chat))
         attachments = attachments or []
@@ -364,7 +364,19 @@ class Agent:
         trust = getattr(self.config, "vision_trust", "auto")
         if trust in ("low", "high"):
             return trust == "low"
+        chosen = getattr(self.llm, "vision_trust", None)      # 管理役が選んでいる LLM から決めた値(同梱 E4B → low、API は登録の値)
+        if chosen in ("low", "high"):
+            return chosen == "low"
         return self.config.provider == "studio" and getattr(self.llm, "model_key", "") == "e4b"
+
+    def tools_mode(self):
+        """LLM に出すツールの数(full / core)。管理役が選んでいる LLM から決めた値(llm.tools_mode)、無ければ config の値。"""
+        return getattr(self.llm, "tools_mode", None) or self.config.tools
+
+    def redact(self, text):
+        """APIキーを伏せる(鍵は選んでいる LLM のもの。llm.redact)。"""
+        fn = getattr(self.llm, "redact", None)
+        return fn(text) if fn else self.config.redact(text)
 
     def auto_approved(self, chat, name, args):
         """おまかせ(自動実行)モードなら承認カードを出さずに実行する。削除・中止は必ず聞く。生成の開始は 1 時間に AUTO_LIMIT_PER_HOUR 回まで。
@@ -463,7 +475,7 @@ class Agent:
                 memory = [{k: w[k] for k in ("type", "id", "kind")} for w in watched if w.get("active")]
                 done = [{k: w[k] for k in ("type", "id", "kind")} for w in watched if not w.get("active")][-6:]
                 mode = "画像認識を実測確認済み。添付画像の人物の髪・顔・衣装・画風などを確認して制作に活用してください。" if vision else "画像認識は利用できないか未確認です。外見はユーザーに確認してください。"
-                if self.config.tools == "core":     # 縮退: 技能の文に出てくる仕上げ・読み上げ・拡大・検査の道具は出していない(2026-12-04)
+                if self.tools_mode() == "core":     # 縮退: 技能の文に出てくる仕上げ・読み上げ・拡大・検査の道具は出していない(2026-12-04)
                     mode += ("\n道具は制作に要る分だけです。仕上げ(字幕・画角・拡大)、読み上げ、連続性や依頼内容の検査の道具はありません。頼まれたら「この設定では Studio の画面から行ってください」と答え、無い道具を呼んだふりをしないでください。"
                              "\n複数の手順を一度に頼まれて組み立てられないときは、無理に進めず「この設定では 1 手ずつ頼んでください(例: 最後のコマを画像にして → その画像から続きを)」と答えてください。")
                 production = self.store.production(chat)
@@ -533,7 +545,7 @@ class Agent:
                 if not answer.get("tool_calls") and not forced and nudges < 3 and isinstance(answer.get("content"), str) and mentions_tool(answer["content"], schemas):
                     forced = True
                     nudges += 1
-                    self.store.message(chat, json.loads(self.config.redact(json.dumps(answer, ensure_ascii=False))))
+                    self.store.message(chat, json.loads(self.redact(json.dumps(answer, ensure_ascii=False))))
                     self.store.event(chat, "assistant", {"text": answer["content"]})
                     self.store.message(chat, {"role": "user", "content": NOT_EXECUTED_NUDGE, "_internal": True})
                     messages += [{"role": "assistant", "content": answer["content"]}, {"role": "user", "content": NOT_EXECUTED_NUDGE}]
@@ -548,7 +560,7 @@ class Agent:
                 calls = answer.get("tool_calls") or []
                 if calls:
                     forced = False       # 本物の呼び出しが出たので、次の応答がまた「書くだけ」なら言い直す
-                if not isinstance(calls, list) or len(calls) > MAX_CALLS.get(self.config.tools, 4):
+                if not isinstance(calls, list) or len(calls) > MAX_CALLS.get(self.tools_mode(), 4):
                     raise RuntimeError("ツール呼び出し数または形式が不正です。操作を実行せず停止しました。")
                 seen = set()
                 for c in calls:
@@ -566,7 +578,7 @@ class Agent:
                     raise RuntimeError("LLMの発言形式が不正です。")
                 if answer.get("content") and not isinstance(answer["content"], str):
                     raise RuntimeError("テキスト以外のLLM発言には対応していません。")
-                answer = json.loads(self.config.redact(json.dumps(answer, ensure_ascii=False)))
+                answer = json.loads(self.redact(json.dumps(answer, ensure_ascii=False)))
                 self.store.message(chat, answer)
                 if answer.get("content"):
                     self.store.event(chat, "assistant", {"text": answer["content"]})
@@ -643,9 +655,9 @@ class Agent:
                         call['_preview_assets'] = [a for a in result['assets'] if a['mime'].startswith('image/')]
                     except (ValueError, TypeError) as exc:
                         if '空き容量' in str(exc):
-                            self.store.event(chat, 'notice', {'text': self.config.redact(str(exc))[:500]})
+                            self.store.event(chat, 'notice', {'text': self.redact(str(exc))[:500]})
                         self.store.message(chat, {"role": "tool", "tool_call_id": call["id"],
-                            "content": f"実行しませんでした: {self.config.redact(str(exc))[:300]}"})
+                            "content": f"実行しませんでした: {self.redact(str(exc))[:300]}"})
                         if 'スキーマに合いません' in str(exc):
                             invalid_streak += 1
                             if invalid_streak >= INVALID_LIMIT:
@@ -694,9 +706,9 @@ class Agent:
             message = str(exc) if isinstance(exc, RuntimeError) else f"処理エラー ({type(exc).__name__})"
             if not isinstance(exc, RuntimeError):
                 log.exception("会話 %s の処理で想定外の例外(画面には型だけ出す)", chat)     # 2026-12-05: traceback がどこにも残らず、別プロセスで再現する羽目になった
-            self.store.event(chat, "error", {"text": self.config.redact(message)})
+            self.store.event(chat, "error", {"text": self.redact(message)})
             memo = self.store.production(chat)
-            memo['last_error'] = self.config.redact(message)
+            memo['last_error'] = self.redact(message)
             memo['next_action'] = '送信済みジョブ・制作の状態を確認し、完了部分を維持して再開方法を提案する'
             self.store.save_production(chat,memo)
             return 'failed'
