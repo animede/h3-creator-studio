@@ -2083,3 +2083,165 @@ class DecideLiteTest(unittest.TestCase):
         import tomllib
         data = tomllib.loads(local.read_text(encoding="utf-8"))
         self.assertEqual(data["edition"], {"lite": False})
+
+
+class ConfirmFullFromLiteTest(unittest.TestCase):
+    """ライト版の PC で setup --full を実行したとき、取得する前に量を見せて聞く。"""
+
+    MISSING = {"h3image": (False, False), "ace": (False, False), "int8_missing": True}
+    HAVE = {"h3image": (True, True), "ace": (True, True), "int8_missing": False}
+    GIB = 1024
+
+    def setUp(self):
+        self.lines = []
+        self.ask = mock.Mock(return_value=False)
+        for target, new in (("say", self.lines.append), ("ask_yes", self.ask)):
+            p = mock.patch.object(S, target, new)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(S, "ASSUME_YES", False)
+        p.start()
+        self.addCleanup(p.stop)
+        self.tty = mock.patch.object(S.sys, "stdin", mock.Mock(isatty=lambda: True))
+        self.tty.start()
+        self.addCleanup(self.tty.stop)
+
+    def text(self):
+        return "\n".join(self.lines)
+
+    def names(self, plan):
+        return [p[0] for p in plan["pieces"]]
+
+    def test_nothing_missing_reuses_without_asking(self):
+        plan = S.plan_full_fetch(self.HAVE, 8 * self.GIB)
+        self.assertEqual(plan["pieces"], [])
+        self.assertTrue(S.confirm_full_from_lite(plan, 8 * self.GIB, 500))
+        self.ask.assert_not_called()
+        self.assertIn("再利用します", self.text())
+
+    def test_only_image_music_missing(self):
+        plan = S.plan_full_fetch({"h3image": (True, False), "ace": (True, True), "int8_missing": False}, 8 * self.GIB)
+        self.assertEqual(self.names(plan), ["MiniMax-H3-Image(画像)"])
+        self.assertEqual((plan["download"], plan["disk"]), (123, 32))      # 31.5 の四捨五入(Python の round は偶数丸めで 32)
+        self.assertTrue(plan["image_music"])
+
+    def test_only_video_missing_on_a_small_pc(self):
+        plan = S.plan_full_fetch({**self.HAVE, "int8_missing": True}, 8 * self.GIB)
+        self.assertEqual(self.names(plan), ["MiniMax-H3(動画)の int8"])
+        self.assertEqual((plan["download"], plan["disk"]), (152, 88))
+        self.assertFalse(plan["image_music"])
+        S.confirm_full_from_lite(plan, 8 * self.GIB, 500)
+        self.assertNotIn("setup --only h3image,ace", self.text())          # 画像・音楽が足りないときだけ
+
+    def test_no_ref_figures(self):
+        plan = S.plan_full_fetch({**self.HAVE, "int8_missing": True}, 8 * self.GIB, no_ref=True)
+        self.assertEqual((plan["download"], plan["disk"]), (85, 56))
+
+    def test_a_28gib_pc_does_not_list_video(self):
+        for mib in (28 * self.GIB, 96 * self.GIB):
+            plan = S.plan_full_fetch(self.MISSING, mib)
+            self.assertEqual([n for n in self.names(plan) if "環境" not in n], ["MiniMax-H3-Image(画像)", "ACE-Step(音楽)"])
+        self.assertEqual(S.plan_full_fetch({**self.HAVE, "int8_missing": True}, 96 * self.GIB)["pieces"], [])
+
+    def test_totals_are_sums_of_the_constants(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB)
+        f, e = S.FULL_FETCH_GB, S.FULL_ENV_GB
+        self.assertEqual(plan["download"], round(f["image"][0] + f["music"][0] + f["video"][0]))     # Python の環境の取得は測っていないので入れない
+        self.assertEqual(plan["download"], 290)                                                      # setup.py の冒頭の実測「int8 約 290GB」と同じ
+        self.assertEqual([p[1] for p in plan["pieces"] if p[0].startswith("Python")], [None, None])
+        self.assertTrue(plan["video"])
+        self.assertEqual(plan["disk"], round(f["image"][1] + f["music"][1] + f["video"][1] + e["h3image"] + e["ace"]))
+        self.assertEqual(len(plan["pieces"]), 5)            # 画像・音楽・動画 + Python の環境 2 つ
+
+    def test_only_limits_the_pieces(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB, only={"h3image", "ace"})
+        self.assertEqual(len(plan["pieces"]), 4)
+
+    def test_declined_by_default_and_accepted_on_yes(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB)
+        self.assertIs(S.confirm_full_from_lite(plan, 8 * self.GIB, 500), False)     # いいえ = False(None ではない。setup は 0 で終わる)
+        self.assertEqual(self.ask.call_args.kwargs.get("default"), False)           # Enter = いいえ
+        self.assertIn("何も変えていません", self.text())
+        self.ask.return_value = True
+        self.assertTrue(S.confirm_full_from_lite(plan, 8 * self.GIB, 500))
+        self.assertIn("152GB", self.text())
+        self.assertIn("取得 約 123GB、残るのは約 31.5GB", self.text())
+        self.assertIn("取得 約 15GB、残るのは約 15.3GB", self.text())
+        self.assertIn("Python の環境(h3image): ディスクに約 5.2GB", self.text())      # 環境は残る量だけ(取得の量は測っていない)
+        self.assertIn("合計: モデルの取得 約 290GB、ディスクに残るのは約 149GB", self.text())
+        self.assertIn("動画の int8 は数時間かかります", self.text())
+
+    def test_hours_note_only_when_video_is_fetched(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB, only={"h3image", "ace"})
+        self.assertFalse(plan["video"])
+        S.confirm_full_from_lite(plan, 8 * self.GIB, 500)
+        self.assertNotIn("数時間", self.text())
+
+    def test_yes_flag_proceeds_without_asking(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB)
+        with mock.patch.object(S, "ASSUME_YES", True):
+            self.assertTrue(S.confirm_full_from_lite(plan, 8 * self.GIB, 500))
+        self.ask.assert_not_called()
+        self.assertIn("合計", self.text())
+
+    def test_non_tty_does_not_proceed_and_mentions_yes(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB)
+        with mock.patch.object(S.sys, "stdin", mock.Mock(isatty=lambda: False)):
+            self.assertIsNone(S.confirm_full_from_lite(plan, 8 * self.GIB, 500))    # 確認できなかった = None(setup は 1 で終わる)
+        self.ask.assert_not_called()
+        self.assertIn("始めませんでした", self.text())
+        self.assertIn("--yes", self.text())
+
+    def test_small_vram_warning(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB)
+        S.confirm_full_from_lite(plan, 8 * self.GIB, 500)
+        self.assertIn("VRAM 12GB 以上を推奨", self.text())
+        self.assertIn("VRAM 8.0GB", self.text())
+        self.lines.clear()
+        S.confirm_full_from_lite(S.plan_full_fetch(self.MISSING, 24 * self.GIB), 24 * self.GIB, 500)
+        self.assertNotIn("VRAM 12GB 以上を推奨", self.text())
+
+    def test_free_space_line_and_shortage(self):
+        plan = S.plan_full_fetch(self.MISSING, 8 * self.GIB)
+        S.confirm_full_from_lite(plan, 8 * self.GIB, 400)
+        self.assertIn("いまの空き 約 400GB", self.text())
+        self.assertNotIn("空きが足りません", self.text())
+        self.lines.clear()
+        S.confirm_full_from_lite(plan, 8 * self.GIB, plan["disk"] + S.FULL_TRANSIENT_GB - 1)
+        self.assertIn("空きが足りません", self.text())
+
+    def test_alternative_line_when_image_music_missing(self):
+        S.confirm_full_from_lite(S.plan_full_fetch(self.MISSING, 8 * self.GIB), 8 * self.GIB, 500)
+        self.assertIn("setup --only h3image,ace(動画はライト版の構成のまま)", self.text())
+
+    # ---- _main: 断ったら何も走らない ----
+
+    def run_main(self, *argv, answer=False):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            cfg = Settings({"edition": {"lite": True}, "components": {n: {"dir": str(root / n)} for n in ("h3", "h3image", "ace")}}, root)
+            self.ask.return_value = answer
+            run_step, clone = mock.Mock(return_value=True), mock.Mock(return_value=True)
+            with mock.patch.object(S, "load_settings", return_value=cfg), mock.patch.object(S, "gpu_info", return_value=(None, 8192)), \
+                    mock.patch.object(S, "check_prerequisites", return_value=False), mock.patch.object(S, "run_step", run_step), \
+                    mock.patch.object(S, "git_clone", clone), mock.patch.object(S, "print_summary"):
+                rc = S.main(["--full", *argv])
+        return rc, run_step, clone
+
+    def test_main_declined_runs_nothing(self):
+        rc, run_step, clone = self.run_main()
+        self.assertEqual(rc, 0)                 # 利用者の「いいえ」は失敗ではない
+        run_step.assert_not_called()
+        clone.assert_not_called()
+        self.assertEqual(self.ask.call_args.args[0], "フル版に戻して、上を取得しますか?")
+        self.assertIn("ライト版のまま", self.text())
+
+    def test_main_no_models_does_not_ask(self):
+        rc, _, _ = self.run_main("--no-models")
+        self.assertNotIn("フル版に戻して、上を取得しますか?", [c.args[0] for c in self.ask.call_args_list])
+        self.assertNotIn("取得します", self.text())
+
+    def test_main_accepted_goes_on(self):
+        rc, _, _ = self.run_main(answer=True)
+        self.assertEqual(rc, 1)          # 次の check_prerequisites(モックで False)で止まる = 確認を通り抜けた
+        self.assertIn("足りないものを入れてから", self.text())

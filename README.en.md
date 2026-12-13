@@ -308,7 +308,7 @@ To return to the latest, run `git checkout main` and then `git pull` in each.
 
    On PCs under 28GiB and the lite edition, plain `.\setup.bat` is enough (nothing extra is downloaded).
 
-   setup keeps the edition (full or lite) that is installed. A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed.
+   setup keeps the edition (full or lite) that is installed. A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed. `--full` first shows what is missing and how much it will download, and asks (Enter = no; `--yes` skips the question). On a PC that was lite from the start this is a large download: about 123GB for images, 15GB for music and 152GB for video int8 (about 85GB with `--no-ref`).
 
 **What is downloaded on top**
 
@@ -629,7 +629,7 @@ git pull
 
 `--no-models` updates the supervisor's environment (`.venv`), clones any missing engines, and checks each engine's environment (quick if already done). Engine models are left alone.
 
-setup keeps the edition (full or lite) that is installed (if the full engines are installed, it does not ask about the lite edition). A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed.
+setup keeps the edition (full or lite) that is installed (if the full engines are installed, it does not ask about the lite edition). A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed. `--full` first shows what is missing and how much it will download, and asks (Enter = no; `--yes` skips the question). On a PC that was lite from the start this is a large download: about 123GB for images, 15GB for music and 152GB for video int8 (about 85GB with `--no-ref`).
 
 To move from v2.x to v3.0.0, the video engine is updated too and the standard setup's weights are added, so follow "[Upgrading (v2.x to v3.0.0)](#upgrading-v2x-to-v300)".
 

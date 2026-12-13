@@ -72,6 +72,11 @@ NEED_DISK_NO_REF_GIB = 130     # --no-ref のとき。旧 145
 NEED_DISK_BEST_GIB = 195       # 4bit に最高画質(int8 の 2 つ・投影 TE・fp32 の VAE と写し = +約 87GB)も入れるとき(新規 + --h3-best / 問いに y)。約 191 の切り上げ
 NEED_DISK_BEST_NO_REF_GIB = 160   # 同じく --no-ref(参照用の int8 32GB を作らない)。約 159
 NEED_DISK_4BIT_GIB = 110       # 動画を標準の構成(4bit)だけにするとき。旧 120(公式の fp32 の VAE と写しを作っていた)、その前 115(旧は TE を数えていなかった。int8 の 2 つ 64GB と投影の TE 9GB を取らない)
+# ライト版から --full で戻すときの確認(confirm_full_from_lite)に出す量。上の「2026-12-12 に実物で測った」ものだけを使う(ここで計算し直さない)。
+# (取得 GB, ディスクに残る GB)。取得しながら量子化して元を消すので、2 つは別。動画は int8(28GiB 未満の PC の流れ)。--no-ref は参照用 66.7GB を取らない
+FULL_FETCH_GB = {"image": (123, 31.5), "music": (15, 15.3), "video": (152, 88), "video_no_ref": (85, 56)}
+FULL_ENV_GB = {"h3image": 5.2, "ace": 8.7}      # Python の環境がディスクに残る量(エンジンが入っていないときだけ数える。取得の量は測っていないので、取得の合計には入れない)
+FULL_TRANSIENT_GB = 5                          # 途中の増え(シャード 1 つ分)
 
 
 @dataclass(frozen=True)
@@ -2260,6 +2265,79 @@ def as_full_for_this_run(cfg: Settings) -> None:
         del env["H3_PROFILE"]
 
 
+def full_presence(cfg: Settings, no_ref: bool = False) -> dict:
+    """ライト版から --full で戻すとき、フル版の何が足りないか(入っているかの判定は looks_installed / component_status / h3_cache_status を使う)。
+    {"h3image": (環境あり, モデルあり), "ace": (環境あり, モデルあり), "int8_missing": 動画の int8 のキャッシュが足りないか}。"""
+    out = {}
+    for n in ("h3image", "ace"):
+        d = cfg.component_dir(n)
+        env_ok, models_ok = component_status(n, d, env=h3imgcache.engine_env(cfg) if n == "h3image" else None, cfg=cfg)
+        out[n] = (looks_installed(n, d) and bool(env_ok), bool(models_ok))
+    out["int8_missing"] = bool(h3_cache_status(cfg.component_dir("h3"), not no_ref, h3cache.engine_env(cfg))["missing"])
+    return out
+
+
+def plan_full_fetch(presence: dict, vram_mib: Optional[int], no_ref: bool = False, only: set = None) -> dict:
+    """足りない大きな部品と合計(純粋。何も確かめない)。only は --only で指した名前(空なら全部)。動画は総 VRAM 28GiB 未満(h3_tier_eligible でない)で
+    int8 の流れに入る PC だけ数える(28GiB 以上はライト版の 4bit が標準の構成の重みなので、この段では大きな取得は無い)。
+    {"pieces": [(名前, 取得 GB(Python の環境は None = 測っていない), 残る GB, 補足)], "download": モデルの取得の合計(整数 GB), "disk": 整数 GB,
+     "image_music": 画像か音楽が足りないか, "video": 動画の int8 を取るか}。"""
+    only = only or set()
+    pieces, dl, disk, image_music, video = [], 0.0, 0.0, False, False
+    for name, key, label in (("h3image", "image", "MiniMax-H3-Image(画像)"), ("ace", "music", "ACE-Step(音楽)")):
+        if only and name not in only:
+            continue
+        env_ok, models_ok = presence[name]
+        if env_ok and models_ok:
+            continue
+        d, k = FULL_FETCH_GB[key]
+        pieces.append((label, d, k, ""))
+        dl, disk, image_music = dl + d, disk + k, True
+        if not env_ok:          # Python の環境は別の行(ディスクに残る量だけ。取得の量は測っていない)
+            pieces.append((f"Python の環境({name})", None, FULL_ENV_GB[name], ""))
+            disk += FULL_ENV_GB[name]
+    if (not only or "h3" in only) and not h3_tier_eligible(True, False, vram_mib) and presence["int8_missing"]:
+        d, k = FULL_FETCH_GB["video_no_ref" if no_ref else "video"]
+        pieces.append(("MiniMax-H3(動画)の int8", d, k, "参照用を取らない(--no-ref)" if no_ref else ""))
+        dl, disk, video = dl + d, disk + k, True
+    return {"pieces": pieces, "download": round(dl), "disk": round(disk), "image_music": image_music, "video": video}
+
+
+def confirm_full_from_lite(plan: dict, vram_mib: Optional[int], free_gib: Optional[float]) -> Optional[bool]:
+    """plan を見せて続けるか決める。続けるなら True。何も足りなければ聞かずに続ける。--yes は要約を見せて聞かずに続ける。
+    利用者が「いいえ」(Enter)なら False(失敗ではない。setup は 0 で終わる)。端末でなく --yes も無ければ、始めずに None
+    (確認できなかった。setup は 1 で終わる。ask_yes の「端末でない = False」を「いいえ」と区別する)。"""
+    if not plan["pieces"]:
+        say("フル版に戻します: 入っているエンジンと重みを再利用します(大きな取得はありません)")
+        return True
+    say("フル版に戻します。次を取得します(ライト版から始めた PC では大きなダウンロードです):")
+    for label, dl, disk, note in plan["pieces"]:
+        if dl is None:
+            say(f"  - {label}: ディスクに約 {disk:g}GB")
+        else:
+            say(f"  - {label}: 取得 約 {dl:g}GB、残るのは約 {disk:g}GB" + (f"({note})" if note else ""))
+    say("  取得しながら量子化して元を消すので、取得とディスクに残る量は別です" + ("。動画の int8 は数時間かかります" if plan.get("video") else ""))
+    say(f"  合計: モデルの取得 約 {plan['download']}GB、ディスクに残るのは約 {plan['disk']}GB"
+        + (f"(いまの空き 約 {free_gib:.0f}GB)" if free_gib is not None else ""))
+    if free_gib is not None and free_gib < plan["disk"] + FULL_TRANSIENT_GB:
+        say(f"  ※ ディスクの空きが足りません(残る分 約 {plan['disk']}GB + 途中の増え 約 {FULL_TRANSIENT_GB}GB が要ります)")
+    if vram_mib is not None and vram_mib / 1024 < lite_setup.LITE_VRAM_BELOW_GIB:
+        say(f"  ※ フル版は VRAM 12GB 以上を推奨しています。この PC(VRAM {vram_mib / 1024:.1f}GB)では重みが VRAM に載りきらず、"
+            "生成に時間がかかります。速くするための切り替えではありません(替わるのは画像と音楽のエンジン、動画の重みです)")
+    if plan["image_music"]:
+        say("  画像と音楽だけ替えるなら setup --only h3image,ace(動画はライト版の構成のまま)")
+    if ASSUME_YES:
+        say("  --yes なので、確認せずに続けます")
+        return True
+    if not sys.stdin or not sys.stdin.isatty():
+        say("始めませんでした(端末でないので確認できません)。確認なしで進めるなら --yes を付けてください。何も変えていません")
+        return None
+    if ask_yes("フル版に戻して、上を取得しますか?", default=False):
+        return True
+    say("何も変えていません。ライト版のままです")
+    return False
+
+
 def main(argv: list = None) -> int:
     global ASSUME_YES
     try:
@@ -2292,6 +2370,17 @@ def _main(argv: list = None) -> int:
     lite = decide_lite(args, cfg)
     if was_lite and args.full:
         as_full_for_this_run(cfg)
+        if not args.no_models:         # 何かを取り込む・入れる・取得する前に、取得の量を見せて聞く(--no-models は何も取らないので聞かない)
+            gpu0 = gpu_info()
+            vram0 = gpu0[1] if gpu0 else None
+            try:
+                free0 = shutil.disk_usage(Path(cfg.root)).free / 2**30
+            except OSError:
+                free0 = None
+            only0 = {n.strip() for n in args.only.split(",") if n.strip()}
+            go = confirm_full_from_lite(plan_full_fetch(full_presence(cfg, args.no_ref), vram0, args.no_ref, only0), vram0, free0)
+            if not go:
+                return 0 if go is False else 1      # 利用者の「いいえ」は失敗ではない。端末でなくて確認できなかったときだけ 1
     if lite:
         # ライト版: 動画のエンジンは venv だけここで作り(重みは lite_setup が入れる)、読み上げと同梱 LLM・MV の道具は今までどおり。
         # 画像(sdcpp)と音楽(acecpp)の部品は lite_setup が入れる
