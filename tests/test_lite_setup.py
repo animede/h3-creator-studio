@@ -256,3 +256,79 @@ class W4A8InstallTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinishFullTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.local = self.root / "studio.local.toml"
+        self.lines = []
+        self.tools = types.SimpleNamespace(say=self.lines.append, write_local_env=self._env)
+
+    def _env(self, local_toml, name, key, value):
+        lite_setup_env(local_toml, name, key, value)
+
+    def cfg(self):
+        import tomllib
+        from studio.config import Settings
+        data = tomllib.loads(self.local.read_text(encoding="utf-8")) if self.local.is_file() else {}
+        return Settings({"components": {}, **({"edition": data["edition"]} if "edition" in data else {})}, self.root)
+
+    def engines(self):
+        from studio import edition
+        cfg = self.cfg()
+        return edition.is_lite(cfg), edition.engine("image", cfg), edition.engine("music", cfg)
+
+    def test_round_trip_after_finish_restores_the_full_edition(self):
+        self.local.write_text("# メモ\n[components.h3]\ndir = '/x'\n", encoding="utf-8")
+        lite_setup.finish(self.cfg(), self.local, self.tools)
+        self.assertEqual(self.engines(), (True, "sdcpp", "acecpp"))
+        self.assertTrue((self.root / "LITE").exists())
+        done = lite_setup.finish_full(self.cfg(), self.local, self.tools)
+        self.assertTrue(done)
+        self.assertEqual(self.engines(), (False, "h3image", "ace"))
+        self.assertFalse((self.root / "LITE").exists())
+        text = self.local.read_text(encoding="utf-8")
+        self.assertNotIn("H3_PROFILE", text)
+        self.assertIn("# メモ", text)
+        self.assertIn("dir = '/x'", text)
+        self.assertIn("フル版に戻しました", "\n".join(self.lines))
+        self.assertEqual(lite_setup.finish_full(self.cfg(), self.local, self.tools), [])     # 2 回目は何もしない
+
+    def test_users_own_values_survive(self):
+        self.local.write_text("[edition]\nimage = 'h3image'\nmusic = 'acecpp'  # 自分で選んだ\n\n[components.h3.env]\nH3_PROFILE = '32gb'\nOTHER = '1'\n"
+                              "\n[storage]\nroot = '/s'\n", encoding="utf-8")
+        self.assertEqual(lite_setup.finish_full(self.cfg(), self.local, self.tools), ["[edition] music = 'acecpp'"])
+        import tomllib
+        data = tomllib.loads(self.local.read_text(encoding="utf-8"))
+        self.assertEqual(data["edition"], {"image": "h3image"})                 # image は利用者の値なので残り、music は finish の値なので外れる
+        self.assertEqual(data["components"]["h3"]["env"], {"H3_PROFILE": "32gb", "OTHER": "1"})
+        self.assertEqual(data["storage"], {"root": "/s"})
+
+    def test_a_lone_sdcpp_line_is_the_lite_value_and_is_removed(self):
+        self.local.write_text("[edition]\nimage = 'sdcpp'\n", encoding="utf-8")        # 画像だけ sdcpp を選んでいる人も finish の値と同じ: 外す(フル版の既定へ)
+        lite_setup.finish_full(self.cfg(), self.local, self.tools)
+        self.assertNotIn("sdcpp", self.local.read_text(encoding="utf-8"))
+
+    def test_no_file_does_not_crash_or_create_one(self):
+        self.assertEqual(lite_setup.finish_full(self.cfg(), self.local, self.tools), [])
+        self.assertFalse(self.local.exists())
+        (self.root / "LITE").touch()                                            # 目印だけのライト版(別配布の zip)
+        self.assertEqual(lite_setup.finish_full(self.cfg(), self.local, self.tools), ["LITE の目印"])
+        self.assertFalse(self.local.exists())
+        self.assertEqual(self.engines(), (False, "h3image", "ace"))
+
+    def test_remove_toml_key_only_in_its_section(self):
+        self.local.write_text("[a]\nk = 'v'\n[b]\nk = 'v'  # c\n", encoding="utf-8")
+        self.assertFalse(lite_setup.remove_toml_key(self.local, "b", "k", ("x",)))
+        self.assertTrue(lite_setup.remove_toml_key(self.local, "b", "k", ("v",)))
+        self.assertEqual(self.local.read_text(encoding="utf-8"), "[a]\nk = 'v'\n[b]\n")
+        self.assertEqual(lite_setup.toml_section_get(self.local, "a", "k"), "v")
+        self.assertIsNone(lite_setup.toml_section_get(self.local, "b", "k"))
+
+
+def lite_setup_env(local_toml, name, key, value):
+    """setup.py の write_local_env と同じ書き方(テスト用の写し)。"""
+    lite_setup.write_toml_section(local_toml, f"components.{name}.env", {key: value})

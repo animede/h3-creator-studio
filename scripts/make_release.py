@@ -4,7 +4,7 @@
 """配布用の zip を 2 つ作る(docs/LITE.md「別配布」): フル版と、LITE の目印と README-LITE.md を足したライト版。
 
 どちらも同じコミット(タグ)の `git archive` から作るので中身はずれない。ライト版の zip を展開して setup を実行すると、
-目印があるのでライト版が既定になる(setup --lite と同じ)。フル版に上げるときは目印を消すか setup --only h3image,ace。
+目印があるのでライト版が既定になる(setup --lite と同じ)。フル版に上げるときは setup --full(目印も外す)か setup --only h3image,ace。
 
 使い方(リポジトリ直下):
   .venv/bin/python scripts/make_release.py                 # HEAD から dist/ に yuzu-creator-studio-<版>.zip と -lite-<版>.zip
@@ -35,7 +35,7 @@ README_LITE = """# YUZU Creator Studio Lite
 
 1. 展開したフォルダで `setup.bat`(Windows)/ `./setup.sh`(Linux)を実行します。ライト版として入ります。
 2. `run.bat` / `./run.sh` で起動し、ブラウザで http://127.0.0.1:8700 を開きます(題名が「YUZU Creator Studio Lite」)。
-3. フル版に上げるときは `setup --only h3image,ace`(約 150GB。画像と音楽のエンジンが高画質版に替わります)。
+3. フル版に上げるときは `setup.bat --full`(Linux は `./setup.sh --full`)か `setup --only h3image,ace`(約 150GB。画像と音楽のエンジンが高画質版に替わります)。
 
 画像の重み(FLUX 3 Klein)は FLUX Kommunity License です(非商用は可。年商 500 万ドル未満なら生成物の商用利用も可)。
 setup が原文の場所を示して同意を聞きます。詳しくは docs/LITE.md と README.md を見てください。

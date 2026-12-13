@@ -2191,9 +2191,15 @@ def _lite_tools():
                                  git_clone=git_clone, write_local_env=write_local_env)
 
 
+def full_engines_installed(cfg: Settings) -> bool:
+    """フル版の画像(h3image)と音楽(ace)のエンジンが、どちらも入っているらしいか(looks_installed)。"""
+    return all(looks_installed(n, cfg.component_dir(n)) for n in ("h3image", "ace"))
+
+
 def decide_lite(args: argparse.Namespace, cfg: Settings) -> bool:
     """ライト版を入れるか(docs/LITE.md)。--lite / --full が無ければ、PC を見てすすめて 1 問だけ聞く。
-    --only や --storage など、部品を指定した実行はこれまでどおり(ライト版の判定はしない)。"""
+    --only や --storage など、部品を指定した実行はこれまでどおり(ライト版の判定はしない)。
+    フル版のエンジン(h3image と ace)が両方入っている PC には、ライト版を聞かない(更新の setup でフル版がライト版に変わってしまった)。"""
     if args.full:
         return False
     if args.lite:
@@ -2201,8 +2207,11 @@ def decide_lite(args: argparse.Namespace, cfg: Settings) -> bool:
     if args.only.strip() or args.storage.strip() or args.refresh_storage or args.shortcut:
         return False
     if edition.is_lite(cfg):
-        say("ライト版として設定されています(LITE の目印)。続きを進めます。フル版にするなら --full か setup --only h3image,ace")
+        say("ライト版として設定されています(LITE の目印)。続きを進めます。フル版に戻すなら setup --full")
         return True
+    if full_engines_installed(cfg):
+        say("フル版が入っているので、フル版のまま続けます(ライト版に切り替えるなら --lite)")
+        return False
     gpu = gpu_info()
     try:
         import psutil
@@ -2216,10 +2225,39 @@ def decide_lite(args: argparse.Namespace, cfg: Settings) -> bool:
     rec, reason = lite_setup.recommend(gpu[1] if gpu else None, ram, free)
     if rec == "lite":
         say(f"この PC({reason})には、ライト版(小さな重みと C++ のエンジン、約 55GB)をおすすめします。")
-        say("  フル版(約 190GB。H3-Image と ACE-Step の Python 版)は、あとから setup --only h3image,ace で足せます。")
+        say("  フル版(約 190GB。H3-Image と ACE-Step の Python 版)は、あとから setup --full で足せます。")
         return ask_yes("ライト版を入れますか?(n でフル版)", default=True)
     say(f"この PC({reason})にはフル版(約 190GB)を入れます。小さく始めるならライト版(約 55GB)も選べます。")
     return not ask_yes("フル版を入れますか?(n でライト版)", default=True)
+
+
+def back_to_full(cfg: Settings, local_toml: Path, args: argparse.Namespace, models: bool) -> bool:
+    """ライト版の PC を、この実行でフル版に戻す(--full か、--only に h3image と ace の両方)。入れ終わっていて、モデルも取った実行で、
+    両方のエンジンが入っているときだけ(画像・音楽のエンジンが無いまま版だけフル版にしない)。戻したら True。"""
+    only = {n.strip() for n in args.only.split(",") if n.strip()}
+    if not (args.full or {"h3image", "ace"} <= only):
+        return False
+    if not models:
+        say("\nライト版のままです: --no-models ではフル版の重みを取らないので、版は切り替えません(setup --full で重みも入れると、フル版に戻ります)")
+        return False
+    if not full_engines_installed(cfg):
+        say("\nライト版のままです: 画像(h3image)と音楽(ace)のエンジンが、まだ両方は入っていません。setup --full をもう一度実行してください")
+        return False
+    # --full は動画のエンジンもフル版の構成に戻す。--only h3image,ace は画像・音楽だけ(動画は H3_PROFILE = 'lite' のまま。重みを取り直さない)
+    lite_setup.finish_full(cfg, local_toml, _lite_tools(), h3=bool(args.full))
+    return True
+
+
+def as_full_for_this_run(cfg: Settings) -> None:
+    """--full でライト版から戻す実行の間だけ、読み込んだ設定(メモリの中)をフル版として扱う。ファイルは変えない(変えるのは入れ終わってからの
+    back_to_full)。こうしないと、H3_PROFILE = 'lite' のままでは動画のエンジンの重みがライト版の 4bit で足りていると見え、フル版の重みを
+    確かめずに戻してしまう。総 VRAM 28GiB 以上の PC の構成の問いも、ライト版のあいだは出ない。"""
+    cfg.edition = {k: v for k, v in cfg.edition.items()
+                   if not (k in ("image", "music") and str(v).strip().lower() == edition.DEFAULT_ENGINES["lite"][k])}
+    cfg.edition["lite"] = False
+    env = (cfg.components.get("h3") or {}).get("env")
+    if isinstance(env, dict) and str(env.get("H3_PROFILE", "")).strip().lower() == "lite":
+        del env["H3_PROFILE"]
 
 
 def main(argv: list = None) -> int:
@@ -2250,7 +2288,10 @@ def _main(argv: list = None) -> int:
     if args.components_dir:
         cfg.components_dir = args.components_dir
         say(f"エンジンの取り込み先: {cfg.component_dir('h3').parent}(この場所を使い続けるなら studio.local.toml に components_dir = '...' を書いてください)")
+    was_lite = edition.is_lite(cfg)
     lite = decide_lite(args, cfg)
+    if was_lite and args.full:
+        as_full_for_this_run(cfg)
     if lite:
         # ライト版: 動画のエンジンは venv だけここで作り(重みは lite_setup が入れる)、読み上げと同梱 LLM・MV の道具は今までどおり。
         # 画像(sdcpp)と音楽(acecpp)の部品は lite_setup が入れる
@@ -2510,6 +2551,8 @@ def _main(argv: list = None) -> int:
         return 130
     if lite:
         lite_setup.finish(cfg, local_toml, _lite_tools())
+    elif was_lite:
+        back_to_full(cfg, local_toml, args, models)
 
     if local_targets and storage.external_root(cfg) is not None:
         # 内蔵に入れ直せた: 以後このエンジンは内蔵から起動する(管理役は「ローカルに入れ直す」の終わりに読み直す)

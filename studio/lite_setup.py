@@ -563,9 +563,98 @@ def install_h3_high48(cfg: Settings, tools, d: Path, prequant: Path, step_env: d
 
 
 def finish(cfg: Settings, local_toml: Path, tools) -> None:
-    """ライト版の印: 目印ファイル、[edition]、動画のエンジンの級。"""
+    """ライト版の印: 目印ファイル、[edition]、動画のエンジンの級。フル版へ戻すのは finish_full。"""
     edition.set_marker(Path(cfg.root), True)
     write_toml_section(local_toml, "edition", {"lite": True, "image": "sdcpp", "music": "acecpp"})
     tools.write_local_env(local_toml, "h3", "H3_PROFILE", "lite")
     tools.say("\nライト版として設定しました(LITE の目印、studio.local.toml の [edition] と [components.h3.env] H3_PROFILE = 'lite')。"
-              "\nフル版に上げるには: setup --only h3image,ace(取得 約 140GB、残るのは約 47GB)。画像・音楽の部品が切り替わり、名前が「YUZU Creator Studio」に戻ります。")
+              "\nフル版に上げるには: setup --only h3image,ace(画像・音楽を替える。取得 約 140GB、残るのは約 47GB。動画はライト版の構成のまま)か、"
+              "setup --full(動画もフル版の構成に戻す。入っているエンジンと重みはそのまま使い、無いものを取得します)。"
+              "LITE の目印と、ここで書いた [edition] を外し、名前が「YUZU Creator Studio」に戻ります。")
+
+
+def _toml_bare(line: str) -> str:
+    return re.sub(r"\s*#.*$", "", line).strip()
+
+
+def _toml_section_range(lines: list, section: str) -> Optional[tuple]:
+    """節 [section] の中身の行の範囲(見出しの次の行, 次の節の見出しの行)。節が無ければ None。"""
+    bare = [_toml_bare(ln) for ln in lines]
+    head = f"[{section}]"
+    if head not in bare:
+        return None
+    i = bare.index(head)
+    j = next((k for k in range(i + 1, len(lines)) if bare[k].startswith("[")), len(lines))
+    return i + 1, j
+
+
+def _toml_literal(raw: str) -> str:
+    """key = '...' の右辺を、コメントと引用符を外した文字列にする(比較用)。"""
+    v = re.sub(r"\s+#.*$", "", raw).strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        v = v[1:-1]
+    return v
+
+
+def toml_section_get(path: Path, section: str, key: str) -> Optional[str]:
+    """studio.local.toml の [section] の key の値(引用符とコメントを外したもの)。ファイル・節・キーが無ければ None。"""
+    if not path.is_file():
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    rng = _toml_section_range(lines, section)
+    if rng is None:
+        return None
+    for ln in lines[rng[0]:rng[1]]:
+        m = re.match(rf"\s*{re.escape(key)}\s*=(.*)$", ln)
+        if m:
+            return _toml_literal(m.group(1))
+    return None
+
+
+def remove_toml_key(path: Path, section: str, key: str, only_if: Optional[tuple] = None) -> bool:
+    """studio.local.toml の [section] から key の行を消す(write_toml_section と同じ行単位。コメントとほかの行はそのまま)。
+    only_if があれば、値がその中のどれかのときだけ。消したら True。"""
+    if not path.is_file():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    rng = _toml_section_range(lines, section)
+    if rng is None:
+        return False
+    keep, removed = [], False
+    for k, ln in enumerate(lines):
+        m = re.match(rf"\s*{re.escape(key)}\s*=(.*)$", ln) if rng[0] <= k < rng[1] else None
+        if m and (only_if is None or _toml_literal(m.group(1)) in only_if):
+            removed = True
+            continue
+        keep.append(ln)
+    if removed:
+        path.write_text("\n".join(keep) + "\n", encoding="utf-8")
+    return removed
+
+
+def finish_full(cfg: Settings, local_toml: Path, tools, h3: bool = True) -> list:
+    """finish が書いたライト版の印を外してフル版へ戻す(エンジンと重みには触らない)。外したものの説明を返す(何も無ければ空)。
+    LITE の目印を消し、[edition] の lite を false に、image / music は finish の値(sdcpp / acecpp)のときだけ消し、
+    [components.h3.env] の H3_PROFILE は 'lite' のときだけ消す(利用者が自分で書いた別の値は残す)。
+    h3=False なら H3_PROFILE は残す(画像・音楽だけを足した実行。動画のエンジンのフル版の重みを確かめていないので、ライト版の構成のまま動かす)。"""
+    done = []
+    if edition.marker_path(cfg).exists():
+        edition.set_marker(Path(cfg.root), False)
+        done.append("LITE の目印")
+    if str(toml_section_get(local_toml, "edition", "lite") or "").strip().lower() in ("1", "true", "yes", "on"):
+        write_toml_section(local_toml, "edition", {"lite": False})
+        done.append("[edition] lite を false に")
+    for key, value in (("image", "sdcpp"), ("music", "acecpp")):
+        if remove_toml_key(local_toml, "edition", key, (value,)):
+            done.append(f"[edition] {key} = '{value}'")
+    kept = False
+    if h3:
+        if remove_toml_key(local_toml, "components.h3.env", "H3_PROFILE", ("lite",)):
+            done.append("[components.h3.env] H3_PROFILE = 'lite'")
+    else:
+        kept = toml_section_get(local_toml, "components.h3.env", "H3_PROFILE") == "lite"
+    if done:
+        tools.say("\nフル版に戻しました(外したもの: " + "、".join(done) + ")。画像は h3image、音楽は ace を使い、名前が「YUZU Creator Studio」に戻ります。")
+    if kept:
+        tools.say("動画のエンジン(MiniMax-H3)は、ライト版の構成(H3_PROFILE = 'lite')のままです。動画もフル版の構成に戻すなら setup --full")
+    return done

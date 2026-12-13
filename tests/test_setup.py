@@ -1967,3 +1967,119 @@ class H3TierMainTest(unittest.TestCase):
         self.assertIn("44GiB", self.text())
         self.install_high48.assert_not_called()
 
+
+
+class DecideLiteTest(unittest.TestCase):
+    """更新の setup(setup.bat / --no-models)で、入っているフル版がライト版に変わらない。ライト版 → フル版に戻す条件。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.lines = []
+        self.ask = mock.Mock(return_value=True)
+        for target, new in (("say", self.lines.append), ("ask_yes", self.ask), ("gpu_info", lambda: (None, 8192))):
+            p = mock.patch.object(S, target, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def install(self, *names):
+        for n in names:
+            d = self.root / "engines" / n
+            (d / ".git").mkdir(parents=True)
+            (d / ".venv").mkdir()
+
+    def cfg(self, edition=None):
+        comps = {n: {"dir": str(self.root / "engines" / n)} for n in ("h3image", "ace")}
+        return Settings({"components": comps, **({"edition": edition} if edition else {})}, self.root)
+
+    def args(self, *argv):
+        return S.parse_args(list(argv))
+
+    def decide(self, *argv, edition=None):
+        with mock.patch.object(S.lite_setup, "recommend", return_value=("lite", "VRAM 8.0GB")):
+            return S.decide_lite(self.args(*argv), self.cfg(edition))
+
+    def test_installed_full_engines_are_not_turned_into_lite_by_a_question(self):
+        self.install("h3image", "ace")
+        self.assertFalse(self.decide())
+        self.ask.assert_not_called()
+        self.assertIn("フル版のまま続けます", "\n".join(self.lines))
+
+    def test_only_one_or_none_installed_still_asks(self):
+        for have in ((), ("h3image",), ("ace",)):
+            self.ask.reset_mock()
+            for n in ("h3image", "ace"):
+                shutil.rmtree(self.root / "engines" / n, ignore_errors=True)
+            self.install(*have)
+            self.assertTrue(self.decide(), have)
+            self.ask.assert_called_once()
+
+    def test_marker_and_explicit_flags_are_unchanged(self):
+        self.install("h3image", "ace")
+        self.assertTrue(self.decide(edition={"lite": True}))          # ライト版として設定済み: 今までどおりライト
+        self.assertTrue(self.decide("--lite"))                        # 明示の切り替えは効く
+        self.assertFalse(self.decide("--full"))
+        self.ask.assert_not_called()
+
+    def test_back_to_full_conditions(self):
+        (self.root / "LITE").touch()
+        local = self.root / "studio.local.toml"
+        local.write_text("[edition]\nlite = true\nimage = 'sdcpp'\nmusic = 'acecpp'\n", encoding="utf-8")
+        cfg = self.cfg({"lite": True})
+        tools_called = []
+        with mock.patch.object(S.lite_setup, "finish_full", lambda *a, **k: tools_called.append((a, k)) or []):
+            self.assertFalse(S.back_to_full(cfg, local, self.args(), True))                      # --full も --only も無い
+            self.assertFalse(S.back_to_full(cfg, local, self.args("--only", "h3image"), True))   # 片方だけ
+            self.assertFalse(S.back_to_full(cfg, local, self.args("--full"), True))              # エンジンが入っていない
+            self.assertIn("ライト版のままです", "\n".join(self.lines))
+            self.install("h3image", "ace")
+            self.assertFalse(S.back_to_full(cfg, local, self.args("--full", "--no-models"), False))   # 重みを取らない実行
+            self.assertEqual(tools_called, [])
+            self.assertTrue(S.back_to_full(cfg, local, self.args("--full"), True))
+            self.assertTrue(S.back_to_full(cfg, local, self.args("--only", "h3image,ace"), True))
+            self.assertEqual(len(tools_called), 2)
+            self.assertEqual([k["h3"] for _, k in tools_called], [True, False])     # --full は動画も戻す。--only h3image,ace は画像・音楽だけ
+            self.assertEqual(tools_called[0][0][1], local)                          # 渡された studio.local.toml を使う
+
+    def test_full_run_on_a_lite_checkout_reads_the_settings_as_full_in_memory_only(self):
+        local = self.root / "studio.local.toml"
+        text = "[edition]\nlite = true\nimage = 'sdcpp'\nmusic = 'acecpp'\n\n[components.h3.env]\nH3_PROFILE = 'lite'\nH3_OTHER = '1'\n"
+        local.write_text(text, encoding="utf-8")
+        (self.root / "LITE").touch()
+        cfg = self.cfg({"lite": True, "image": "sdcpp", "music": "acecpp"})
+        cfg.components.setdefault("h3", {})["env"] = {"H3_PROFILE": "lite", "H3_OTHER": "1"}
+        S.as_full_for_this_run(cfg)
+        self.assertFalse(S.edition.is_lite(cfg))                                    # 目印があっても、この実行の間はフル版
+        self.assertEqual((S.edition.engine("image", cfg), S.edition.engine("music", cfg)), ("h3image", "ace"))
+        self.assertEqual(cfg.component_env("h3"), {"H3_OTHER": "1"})                # ライト版の級だけ外す
+        self.assertEqual(local.read_text(encoding="utf-8"), text)                   # ファイルは変えない
+        self.assertTrue((self.root / "LITE").exists())
+        own = self.cfg({"image": "h3image"})
+        own.components.setdefault("h3", {})["env"] = {"H3_PROFILE": "32gb"}
+        S.as_full_for_this_run(own)
+        self.assertEqual((own.edition.get("image"), own.component_env("h3")), ("h3image", {"H3_PROFILE": "32gb"}))   # 利用者の値は残す
+
+    def test_finish_full_without_h3_keeps_the_lite_video_profile(self):
+        local = self.root / "studio.local.toml"
+        tools = types.SimpleNamespace(say=self.lines.append, write_local_env=S.write_local_env)
+        cfg = self.cfg()
+        S.lite_setup.finish(cfg, local, tools)
+        S.lite_setup.finish_full(cfg, local, tools, h3=False)
+        text = local.read_text(encoding="utf-8")
+        self.assertIn("H3_PROFILE = 'lite'", text)
+        self.assertNotIn("sdcpp", text)
+        self.assertIn("ライト版の構成(H3_PROFILE = 'lite')のままです", "\n".join(self.lines))
+
+    def test_finish_full_removes_what_setups_own_write_local_env_wrote(self):
+        local = self.root / "studio.local.toml"
+        tools = types.SimpleNamespace(say=self.lines.append, write_local_env=S.write_local_env)
+        cfg = self.cfg()
+        S.lite_setup.finish(cfg, local, tools)
+        self.assertIn("H3_PROFILE = 'lite'", local.read_text(encoding="utf-8"))
+        S.lite_setup.finish_full(cfg, local, tools)
+        self.assertNotIn("H3_PROFILE", local.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / "LITE").exists())
+        import tomllib
+        data = tomllib.loads(local.read_text(encoding="utf-8"))
+        self.assertEqual(data["edition"], {"lite": False})
