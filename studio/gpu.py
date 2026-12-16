@@ -20,6 +20,10 @@ POLL_S = 2.0
 SHARED_CACHE_S = 10.0
 SHARED_WINDOW_S = 10.0
 SHARED_GROW_MIB = 1024
+# 専用 VRAM がこの割合以上埋まっているときだけ「あふれ」とみなす。エンジンは生成の始めに、重みを流すための作業用バッファ
+# (ピン留めしたホスト RAM。8GB の実機で約 1.5 GB)を確保し、Windows はこれも「共有 GPU メモリ」に数える。専用 VRAM に
+# 余裕があるときの共有 GPU メモリの増加はこのバッファで、あふれではない(8GB の実機で専用 5〜7.1 GB・あふれ無し。2026-12-16)
+SPILL_DEDICATED_RATIO = 0.9
 WARN_SPILL = ("VRAM があふれて共有 GPU メモリに退避しています(極端に遅くなります)。"
               "画角を小さくするか、他の GPU 利用アプリを閉じてください")
 WARN_NO_SMI = "nvidia-smi が見つかりません"
@@ -185,6 +189,13 @@ def localized_counter_path(english: str, local: str, set_name: str = "GPU Proces
     return f"\\{s}(*)\\{c}" if s and c else None
 
 
+def _dedicated_full(gpu: Optional[dict]) -> bool:
+    """専用 VRAM がほぼ埋まっているか。nvidia-smi の値が無いときは判断できないので True(従来どおり共有 GPU メモリの増加だけで警告)。"""
+    if not gpu or not gpu.get("total_mib"):
+        return True
+    return gpu["used_mib"] >= gpu["total_mib"] * SPILL_DEDICATED_RATIO
+
+
 def _powershell(cmd: str, timeout: float = 15) -> Optional[str]:
     try:
         # 引用符や日本語の受け渡しで悩まないよう、スクリプトは UTF-16LE の base64 で渡す
@@ -295,7 +306,7 @@ class GpuMonitor:
         while self._shared_hist and now - self._shared_hist[0][0] > SHARED_WINDOW_S:
             self._shared_hist.popleft()
         base = min(v for _, v in self._shared_hist)
-        if self.generating() and self._shared - base > SHARED_GROW_MIB:
+        if self.generating() and self._shared - base > SHARED_GROW_MIB and _dedicated_full(gpu):
             self._warn_until = now + 30
         return WARN_SPILL if now < self._warn_until else None
 
