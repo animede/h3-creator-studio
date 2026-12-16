@@ -13,8 +13,10 @@
 すること:
   1. スタジオ本体、エンジンの順に、取得元から「早送り」できる分だけを取り込む(git pull --ff-only と同じ)。手元の変更は消さない。
      早送りできない(手元の変更と重なる・手元と取得元が分かれている・ネットワークが無い など)ときは、理由と対処を出して、そのフォルダは飛ばす。
-  2. スタジオ本体が新しくなったら、setup --no-models を、入っているものだけを対象に実行する(管理役の環境 .venv の更新と、各エンジンの環境の確認。
-     入れていない部品は足さない)。エンジンは、依存関係のファイル(requirements.txt など)が変わったときだけ、そのエンジンの install をやり直す。
+  2. スタジオ本体が新しくなったら、管理役の環境(.venv)に requirements.txt を入れる(setup.bat / setup.sh の [2/3] と同じ。足りないもの・
+     版の合わないものだけ)。エンジンは、依存関係のファイル(requirements.txt など)が変わったときだけ、そのエンジンの install をやり直す。
+     ただし、いまの版で使うエンジンで、その環境がすでにあるときだけ。更新は、環境を新しく作ったり、部品を足したりしない(それは setup の仕事。
+     2026-12-16 の実機で、仕上げに setup を流したら、ライト版では使わないエンジンの環境を一から作って torch と llama.cpp を取得した)。
   3. 最後に、何がどの版からどの版になったかをまとめて出す。
 
 2 は、取り込んだ新しいコードで行うために、新しいプロセス(--finish)で走らせる。途中で止まっても、残りは logs/update_pending.json に控えてあり、
@@ -25,6 +27,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -99,13 +102,38 @@ def load_cfg(root: Path):
 
 # ---- 取り込んだ後の仕上げ(--finish。新しいプロセス = 取り込んだ新しいコードで走る) ----
 
-def setup_argv(root: Path, parts: list, plat: str = None) -> list:
-    """スタジオ本体の仕上げのコマンド: setup のランチャー(uv と管理役の .venv の更新も済ませる)に --no-models と「入っているもの」を渡す。"""
-    name = "setup.bat" if is_win(plat) else "setup.sh"
-    head = ["cmd", "/c", name] if is_win(plat) else ["bash", name]
-    if not (root / name).is_file():              # ランチャーが無い(まず無い): setup.py を直接
-        head = [sys.executable, str(root / "scripts" / "setup.py")]
-    return head + ["--no-models", "--only", ",".join(parts)]
+def shown(argv: list, plat: str = None) -> str:
+    """画面に出すコマンドの書き方。"""
+    return subprocess.list2cmdline(argv) if is_win(plat) else shlex.join(argv)
+
+
+def uv_hint(plat: str = None) -> str:
+    return ("winget install --id astral-sh.uv -e --source winget(入れたら、この画面を閉じて開き直してください)" if is_win(plat)
+            else "curl -LsSf https://astral.sh/uv/install.sh | sh")
+
+
+def find_uv(plat: str = None, which: Callable = shutil.which, home: Path = None, env: dict = None) -> Optional[str]:
+    """uv の場所。PATH に無ければ、インストーラの置き場所を見る(setup.bat / setup.sh、setup.py の ensure_uv_on_path と同じ場所)。"""
+    found = which("uv")
+    if found:
+        return found
+    home = Path(home) if home else Path.home()
+    env = os.environ if env is None else env
+    exe = "uv.exe" if is_win(plat) else "uv"
+    places = [home / ".local" / "bin", home / ".cargo" / "bin"]
+    if env.get("LOCALAPPDATA"):
+        places.append(Path(env["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
+    for d in places:
+        if (d / exe).is_file():
+            return str(d / exe)
+    return None
+
+
+def studio_env_argv(root: Path, uv: str, plat: str = None) -> list:
+    """管理役の環境(.venv)に、スタジオ本体の requirements.txt を入れるコマンド(setup.bat / setup.sh の [2/3] と同じ)。
+    足りないもの・版の合わないものだけを入れる(揃っていれば、何も取得せずに終わる)。setup は流さない(setup は入っていない部品を
+    足したり、環境を一から作ったりする。更新でそれが起きないように)。"""
+    return [uv, "pip", "install", "--python", str(updater.venv_python(root / ".venv", plat)), "-r", str(root / "requirements.txt")]
 
 
 def load_setup(root: Path):
@@ -152,40 +180,51 @@ def finish(root: Path, call: Callable = subprocess.call, plat: str = None) -> in
         return 1
     ok = True
     if state["studio"]:
-        parts = updater.installed_parts(cfg, plat)
-        say("\n== スタジオ本体の仕上げ(setup --no-models) ==")
-        if not parts:
-            say(f"  エンジンがまだ入っていないので、setup は実行しません。入れるときは {launcher('setup', plat)} を実行してください")
-            state["studio"] = None
-            updater.save_pending(root, state)
+        say("\n== 管理役の環境(.venv)の更新 ==")
+        py, uv = updater.venv_python(root / ".venv", plat), find_uv(plat)
+        if not py.is_file():
+            ok = False
+            say(f"  管理役の環境がありません({py})。{launcher('setup', plat)} を実行してください(環境を作ります)")
+        elif uv is None:
+            ok = False
+            say(f"  uv が見つかりません(管理役の環境を新しくするのに使います)。入れてから、もう一度 {launcher('update', plat)} を"
+                f"実行してください(続きから進みます) → {uv_hint(plat)}")
         else:
-            argv = setup_argv(root, parts, plat)
-            say("  管理役の環境(.venv)を新しくして、入っているものの環境を確かめます(入れていない部品は足しません。モデルは触りません)")
-            say(f"  ({root} で {subprocess.list2cmdline(argv)})\n")
+            argv = studio_env_argv(root, uv, plat)
+            say("  スタジオ本体の requirements.txt を、管理役の環境に入れます(足りないもの・版の合わないものだけ)。")
+            say("  エンジンや道具の環境は作りません。モデルも取得しません。")
+            say(f"  ({root} で {shown(argv, plat)})\n")
             try:
-                # 入力はつながない: 更新の途中で質問を出して止まらないように(setup は、端末でなければ聞かずに「いいえ」で進む)
+                # 入力はつながない(更新の途中で、何かを聞いて止まらないように)
                 rc = call(argv, cwd=str(root), stdin=subprocess.DEVNULL)
             except OSError as e:
                 say(f"  実行できませんでした: {e}")
                 rc = 127
             if rc == 0:
                 state["studio"] = None
-                for name in [n for n in state["engines"] if updater.setup_covers(cfg, n, parts)]:
-                    del state["engines"][name]            # setup が、そのエンジンの install もやり直した
                 updater.save_pending(root, state)
             else:
                 ok = False
-                say(f"\n  setup が終わりませんでした(終了コード {rc})。上の出力に原因が出ています")
+                say(f"\n  管理役の環境を新しくできませんでした(終了コード {rc})。上の出力に原因が出ています"
+                    f"(ネットワークを確かめて、もう一度 {launcher('update', plat)} を実行すると、続きから進みます)")
     if state["engines"]:
         say("\n== エンジンの install のやり直し(依存関係のファイルが変わったもの) ==")
-        try:
-            setup = load_setup(root)
-        except Exception as e:  # noqa: BLE001  setup.py を読めない
-            say(f"  scripts/setup.py を読み込めません: {e}")
-            return 1
+        setup = None
         for name in list(state["engines"]):
             label = next((e.label for e in updater.ENGINES if e.name == name), name)
             say(f"\n[{label}] {cfg.component_dir(name)}")
+            blocked = updater.reinstall_blocker(cfg, name, plat)
+            if blocked:                                   # 控えた後に環境が無くなった、前の版の update が控えた など
+                say(f"  install はやり直しません: {blocked}")
+                del state["engines"][name]
+                updater.save_pending(root, state)
+                continue
+            if setup is None:
+                try:
+                    setup = load_setup(root)
+                except Exception as e:  # noqa: BLE001  setup.py を読めない
+                    say(f"  scripts/setup.py を読み込めません: {e}")
+                    return 1
             if install_engine(cfg, name, setup, call):
                 del state["engines"][name]
                 updater.save_pending(root, state)
@@ -243,8 +282,10 @@ def branch_note(o) -> str:
     return f"枝 {o.branch}(取得元 {o.upstream})を追いかけています。公開の最新版(main)とは別の枝です"
 
 
-def print_summary(outcomes: list, before: dict, after: dict, check: bool, plat: str = None) -> None:
-    """何がどうなったかのまとめ。before / after は、仕上げの前後の控え(残っていれば、仕上げが終わっていない)。"""
+def print_summary(outcomes: list, before: dict, after: dict, check: bool, plat: str = None, not_done: dict = None) -> None:
+    """何がどうなったかのまとめ。before / after は、仕上げの前後の控え(残っていれば、仕上げが終わっていない)。
+    not_done は、控えから消えたが install をやり直さなかったエンジンと、その理由(仕上げが reinstall_blocker で飛ばしたもの)。"""
+    not_done = not_done or {}
     say("\n== 更新の結果 ==" if not check else "\n== 確かめた結果(何も変えていません) ==")
     for o in outcomes:
         say(f"[{o.label}] {headline(o, check)}")
@@ -268,18 +309,20 @@ def print_summary(outcomes: list, before: dict, after: dict, check: bool, plat: 
             say(f"    {note}")
         if check:
             continue
-        # 仕上げ(スタジオ本体: setup --no-models、エンジン: install のやり直し)がどうなったか
+        # 仕上げ(スタジオ本体: 管理役の環境 .venv の更新、エンジン: install のやり直し)がどうなったか
         if o.name == updater.STUDIO:
             owed, left = bool(before.get("studio")), bool(after.get("studio"))
-            what = "環境の更新(setup --no-models)"
+            what = "管理役の環境(.venv)の更新"
         else:
             owed, left = o.name in before.get("engines", {}), o.name in after.get("engines", {})
             what = "install のやり直し"
         if left:
             say(f"    {what}: まだ終わっていません(もう一度 {launcher('update', plat)} を実行すると、続きから進みます)")
+        elif owed and o.name in not_done:
+            say(f"    {what}: 行いませんでした({not_done[o.name]})")
         elif owed:
             say(f"    {what}: 済みました" + ("" if o.changed else "(前回の更新の続き)"))
-        elif o.changed and o.name != updater.STUDIO:
+        elif o.changed and o.name != updater.STUDIO and not o.deps_changed:
             say(f"    {what}: 要りません(依存関係のファイルは変わっていません)")
     # 控えに残っているのに、今回の対象に入っていないもの(--only で絞ったとき)
     shown = {o.name for o in outcomes}
@@ -384,8 +427,6 @@ def main(argv: list = None, root: Path = None, probe: Callable = None, spawn: Ca
 
     outcomes = []
     state = updater.load_pending(root)
-    # スタジオ本体の仕上げ(setup --no-models)は、入っているものだけを対象にする。エンジンも道具もまだ入れていない PC では、流すものが無い
-    nothing_installed = not updater.installed_parts(cfg, plat)
     try:
         for t in tgts:
             if t.name in running:
@@ -396,8 +437,11 @@ def main(argv: list = None, root: Path = None, probe: Callable = None, spawn: Ca
                 o = updater.update_repo(t, apply=not args.check)
             outcomes.append(o)
             say(f"  → {headline(o, args.check)}")
-            if o.name == updater.STUDIO and o.changed and nothing_installed:
-                o.detail = [f"エンジンがまだ入っていないので、setup は実行していません。入れるときは {launcher('setup', plat)} を実行してください"]
+            # 依存関係のファイルが変わっても、使っていないエンジンや、環境がまだ無いエンジンの install はやり直さない(環境を作らない)
+            blocked = (updater.reinstall_blocker(cfg, o.name, plat)
+                       if o.changed and o.deps_changed and o.name != updater.STUDIO else "")
+            if blocked:
+                o.detail.append(f"依存関係のファイルが変わりましたが、install はやり直しません: {blocked}")
             elif updater.note_pulled(state, o):
                 updater.save_pending(root, state)       # 仕上げが残っていることを、すぐ控える(この後で止まっても、次の実行が続きを行う)
         before = updater.load_pending(root)
@@ -409,7 +453,10 @@ def main(argv: list = None, root: Path = None, probe: Callable = None, spawn: Ca
     except KeyboardInterrupt:
         say(f"\n中断しました。もう一度 {launcher('update', plat)} を実行すると、続きから進みます。")
         return 130
-    print_summary(outcomes, before, after, args.check, plat)
+    # 仕上げが控えから消したのに、やり直さなかったエンジン(控えた後で環境が無くなった など)。「済みました」と出さないように
+    not_done = {n: why for n in before.get("engines", {}) if n not in after.get("engines", {})
+                for why in [updater.reinstall_blocker(cfg, n, plat)] if why}
+    print_summary(outcomes, before, after, args.check, plat, not_done)
     if args.check:
         return 1 if any(o.problem for o in outcomes) else 0
     return 1 if any(o.problem for o in outcomes) or updater.has_pending(after) else 0

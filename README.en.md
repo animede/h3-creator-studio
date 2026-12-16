@@ -626,8 +626,8 @@ A window opened by double-clicking stays open until you press a key, so you can 
 
 **What it does**
 
-1. Takes what is new from the source, first for the Studio and then for the installed engines (MiniMax-H3, MiniMax-H3-Image, ACE-Step; the lite edition has MiniMax-H3 only). Engines pointed elsewhere with `dir` in `studio.local.toml` are updated in that folder.
-2. If the Studio itself was updated, runs `setup --no-models` for **the installed parts only** (updates the supervisor's environment `.venv` and checks each engine's environment; nothing new is installed, models are left alone, no questions are asked). An engine's install is run again only when its dependency files (`requirements.txt`, the install scripts) changed.
+1. Takes what is new from the source, first for the Studio and then for the installed engines (MiniMax-H3, MiniMax-H3-Image, ACE-Step; the lite edition normally uses MiniMax-H3 only). Engines pointed elsewhere with `dir` in `studio.local.toml` are updated in that folder.
+2. If the Studio itself was updated, installs its `requirements.txt` into the supervisor's environment (`.venv`) (the same as setup's step [2/3]; only what is missing or at the wrong version). An engine's install is run again only when its dependency files (`requirements.txt`, the install scripts) changed, and only for **engines the current edition uses that already have their environment**. It never creates environments, adds parts or downloads models (that is `setup`'s job), and asks no questions.
 3. Prints a summary at the end: **what went from which version to which** (or that there were no updates). The progress is also appended to `logs\update.log`.
 
 The messages are in Japanese. The words of the summary: 更新しました = updated, 更新はありません = already up to date, 更新があります = an update is available (`--check`), 飛ばしました = skipped (that folder was left as it was), 確かめられませんでした = could not check (the source was unreachable), 対処 = what to do (a command you can paste).
@@ -656,13 +656,14 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 - **No network, or no `git`**: nothing is changed; it says so and ends.
 - **Only an engine is running**: that engine is skipped (stop it and run again).
 - **A file cannot be rewritten** (another app has it open, for example): what was rewritten so far is put back, and `update` says so (close that app and run again).
-- **If it stops midway, run it again.** A setup / install left over after the changes were taken is continued.
+- **If it stops midway, run it again.** An environment update left over after the changes were taken (the supervisor's `.venv`, an engine's install) is continued.
 
 **What `update` does not touch**
 
 - **Models**: only the code and the Python environments are updated. When an update needs models rebuilt (noted in that engine's README / changelog), run the "only when models changed" command in the table below.
 - **AivisSpeech** (a release build), **the lite edition's image and music engines** (`sdcpp`, `acecpp`; they stay at the version setup installed) and **the bundled LLM**: not targets.
 - **Engines that are not installed**: none is added (that is `setup`'s job).
+- **Engines without an environment yet, and engines the current edition does not use** (for example the image and music engines left on a PC that moved from the full to the lite edition): their code is updated, but their environment is not created or touched.
 - **A Studio installed from a ZIP** (no `.git`): the Studio itself cannot be updated (extract the new version's ZIP again, or install it again with `git clone`). Its engines are updated.
 
 When moving up from a version that does not have `update.bat` / `update.sh` yet, run `git pull` in the Studio folder once, and then run it.
@@ -700,7 +701,7 @@ git pull
 .\setup.bat --no-models
 ```
 
-`--no-models` updates the supervisor's environment (`.venv`), clones any missing engines, and checks each engine's environment (quick if already done). Engine models are left alone. (`update` does not clone missing engines; it does the same for the installed parts only.)
+`--no-models` updates the supervisor's environment (`.venv`), clones any missing engines, and checks each engine's environment (quick if already done). Engine models are left alone. (`update` does not run setup: it only installs `requirements.txt` into the supervisor's environment, and does not clone anything missing or rebuild environments. Use this `setup --no-models` for that.)
 
 setup keeps the edition (full or lite) that is installed (if the full engines are installed, it does not ask about the lite edition). A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed. `--full` first shows what is missing and how much it will download, and asks (Enter = no; `--yes` skips the question). On a PC that was lite from the start this is a large download: about 123GB for images, 15GB for music and 152GB for video int8 (about 85GB with `--no-ref`).
 

@@ -603,6 +603,15 @@ class TargetsTest(unittest.TestCase):
             self.assertEqual(e.label, S.COMPS[e.name].label)
             self.assertEqual(e.port, int(cfg.components[e.name]["port"]))
             self.assertEqual(e.health, get_spec(e.name, cfg).health_path)
+        from studio import edition
+        by = {e.name: e for e in updater.ENGINES}
+        # 環境のフォルダ = エンジン自身の install が作るもの(h3 の install.sh / install.ps1 は venv、h3image は uv venv .venv、ace は uv sync)
+        self.assertEqual(S.component_steps("h3", models=True, plat="linux")[1].argv[0], f"{by['h3'].env}/bin/python")
+        self.assertEqual(S.component_steps("h3image", models=False, plat="linux")[0].argv[-1], by["h3image"].env)
+        self.assertEqual((by["ace"].env, by["h3"].kind), (".venv", ""))                       # 動画(h3)はどちらの版でも使う
+        for e in updater.ENGINES:
+            if e.kind:
+                self.assertIn(e.name, edition.ENGINE_CHOICES[e.kind])
 
     def test_targets_are_the_studio_and_installed_engines(self):
         (self.root / "components" / "minimax-h3").mkdir(parents=True)
@@ -626,30 +635,37 @@ class TargetsTest(unittest.TestCase):
         picked, bad = updater.select(all_t, "h3image,aivis")
         self.assertEqual((picked, bad), ([], ["aivis"]))            # h3image は入っていないだけ。aivis は対象にできない名前
 
-    def test_installed_parts_lists_only_what_is_there(self):
-        comps = {"h3": {"repo": "minimax-h3"}, "h3image": {"repo": "minimax-h3-image-server"}, "ace": {"repo": "ACE-Step-1.5-fast"},
-                 "aivis": {"repo": "AivisSpeech-Engine"}, "agent": {"enabled": False}}
-        self.assertEqual(updater.installed_parts(self.cfg(comps), "linux"), [])
-        write(self.root / "components" / "minimax-h3" / "app.py")
-        (self.root / "components" / "ACE-Step-1.5-fast").mkdir(parents=True)                  # 空のフォルダは「入っている」に数えない
-        write(self.root / "components" / "AivisSpeech-Engine" / "Linux-x64" / "run")
-        write(self.root / "components" / "mvtools" / ".venv" / "bin" / "python")
-        write(self.root / "creator_agent" / "yuzu_agent" / "__main__.py")
-        self.assertEqual(updater.installed_parts(self.cfg(comps), "linux"), ["h3", "aivis", "mvtools"])
-        self.assertEqual(updater.installed_parts(self.cfg(comps), "win32"), ["h3"])           # Windows は run.exe と Scripts\python.exe
-        comps["agent"] = {"enabled": True}
-        self.assertEqual(updater.installed_parts(self.cfg(comps), "linux"), ["h3", "aivis", "mvtools", "agent"])
-        own = self.cfg(comps, mv={"tools_python": "/usr/bin/python3"})                        # 自分の Python を使う人の道具は触らない
-        self.assertEqual(updater.installed_parts(own, "linux"), ["h3", "aivis", "agent"])
-        ext = self.root / "ext-h3"
-        write(ext / "app.py")
-        comps["h3"] = {"dir": str(ext)}
+    def test_reinstall_only_for_engines_in_use_that_have_their_own_env(self):
+        comps = {"h3": {"repo": "minimax-h3"}, "h3image": {"repo": "minimax-h3-image-server"}, "ace": {"repo": "ACE-Step-1.5-fast"}}
+        h3, ace = self.root / "components" / "minimax-h3", self.root / "components" / "ACE-Step-1.5-fast"
+        write(h3 / "app.py")
+        write(ace / "app.py")
         cfg = self.cfg(comps)
-        parts = updater.installed_parts(cfg, "linux")
-        self.assertIn("h3", parts)
-        self.assertFalse(updater.setup_covers(cfg, "h3", parts))                              # dir のエンジンは setup が触らない → install は update が流す
-        self.assertFalse(updater.setup_covers(cfg, "ace", parts))
-        self.assertTrue(updater.setup_covers(self.cfg({"h3": {"repo": "minimax-h3"}}), "h3", ["h3"]))
+        # フォルダがあるだけ(環境が無い): 環境を作らない
+        self.assertEqual(updater.reinstall_blocker(cfg, "h3", "linux"), "このエンジンの環境(venv フォルダ)がまだ無いので、作りません(環境を作るのは setup です)")
+        self.assertIn("環境(.venv フォルダ)がまだ無い", updater.reinstall_blocker(cfg, "ace", "linux"))
+        # h3 を .venv で動かしている PC: install.sh / install.ps1 は venv を一から作り始めるので、やり直さない
+        write(h3 / ".venv" / "bin" / "python")
+        self.assertIsNone(updater.engine_env(cfg, "h3", "linux"))
+        self.assertTrue(updater.reinstall_blocker(cfg, "h3", "linux"))
+        write(h3 / "venv" / "bin" / "python")
+        write(ace / ".venv" / "bin" / "python")
+        self.assertEqual(updater.engine_env(cfg, "h3", "linux"), h3 / "venv" / "bin" / "python")
+        self.assertEqual((updater.reinstall_blocker(cfg, "h3", "linux"), updater.reinstall_blocker(cfg, "ace", "linux")), ("", ""))
+        self.assertTrue(updater.reinstall_blocker(cfg, "h3", "win32"))                            # Windows は Scripts\python.exe
+        write(h3 / "venv" / "Scripts" / "python.exe")
+        self.assertEqual(updater.reinstall_blocker(cfg, "h3", "win32"), "")
+        # ライト版(目印の LITE): 画像・音楽は sdcpp / acecpp。h3image と ace は、フォルダと環境があっても触らない。動画(h3)はやり直す
+        write(self.root / "LITE", "")
+        lite = self.cfg(comps)
+        self.assertEqual([updater.engine_in_use(lite, n) for n in ("h3", "h3image", "ace")], [True, False, False])
+        self.assertTrue(updater.reinstall_blocker(lite, "ace", "linux").startswith("いまの版(ライト版)では使っていないエンジンなので、環境には触りません"))
+        self.assertEqual(updater.reinstall_blocker(lite, "h3", "linux"), "")
+        # [edition] music = "ace" と選び直していれば、ライト版でも使う
+        self.assertEqual(updater.reinstall_blocker(self.cfg(comps, edition={"music": "ace"}), "ace", "linux"), "")
+        (self.root / "LITE").unlink()
+        self.assertTrue(updater.reinstall_blocker(self.cfg(comps, edition={"lite": True}), "ace", "linux").startswith("いまの版(ライト版)では使っていない"))
+        self.assertEqual(updater.reinstall_blocker(cfg, "aivis", "linux"), "このエンジンは、更新では扱いません")
 
     def test_pending_file_round_trip(self):
         self.assertEqual(updater.load_pending(self.root), {"studio": None, "engines": {}})
@@ -702,7 +718,7 @@ class MainTest(GitCase):
     def setUp(self):
         super().setUp()
         self.studio_remote = Remote(self.tmp, "studio", {"studio.toml": STUDIO_TOML, "studio/__init__.py": '__version__ = "3.1.0"\n',
-                                                         ".gitignore": "components/\nlogs/\nstudio.local.toml\n",
+                                                         ".gitignore": "components/\nlogs/\nstudio.local.toml\n.venv/\nLITE\n",
                                                          "setup.sh": "#!/usr/bin/env bash\necho \"$@\" >> setup-args.log\n"})
         self.root = self.studio_remote.clone(self.tmp / "studio")
         self.h3_remote = Remote(self.tmp, "h3", ENGINE_FILES)
@@ -710,6 +726,8 @@ class MainTest(GitCase):
         self.ace_remote = Remote(self.tmp, "ace", ENGINE_FILES)
         self.ace = self.ace_remote.clone(self.tmp / "my-ace")
         write(self.root / "studio.local.toml", f"[components.ace]\ndir = '{self.ace}'\n")
+        write(self.h3 / "venv" / "bin" / "python")            # エンジンの環境(install がやり直せるのは、これがあるときだけ)
+        write(self.ace / ".venv" / "bin" / "python")
         self.spawned = []
 
     def run_main(self, *argv, probe=None, spawn=None, which=None, plat="linux"):
@@ -798,7 +816,7 @@ class MainTest(GitCase):
         self.assertEqual(self.head(self.root), new)
         self.assertEqual(seen["pending"]["studio"]["to"], new)
         self.assertIn("[スタジオ本体] 更新しました: v3.1.0 → v3.1.1(", out)
-        self.assertIn("環境の更新(setup --no-models): 済みました", out)
+        self.assertIn("管理役の環境(.venv)の更新: 済みました", out)
         self.assertIn("更新が入りました: スタジオ本体", out)
 
     def test_running_studio_stops_everything(self):
@@ -921,38 +939,80 @@ class MainTest(GitCase):
         self.assertIn("zip で入れたスタジオは、ここからは更新できません", out)
         self.assertEqual(self.head(self.h3), new)
 
-    def test_studio_update_with_nothing_installed_runs_no_setup(self):
-        shutil.rmtree(self.root / "components")
-        (self.root / "studio.local.toml").unlink()
-        self.studio_remote.push({"web/app.js": "x\n"}, "新しい版")
+    def test_dependency_change_without_an_env_builds_nothing(self):
+        shutil.rmtree(self.h3 / "venv")                                    # フォルダはあるが、環境はまだ作っていない
+        new = self.h3_remote.push({"requirements.txt": "torch\nnumpy\n"}, "numpy を足す")
         rc, out = self.run_main()
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.spawned, [])
-        self.assertIn("エンジンがまだ入っていないので、setup は実行していません。入れるときは ./setup.sh を実行してください", out)
+        self.assertEqual((rc, self.spawned), (0, []))                       # 取り込みはするが、仕上げは無い
+        self.assertEqual(self.head(self.h3), new)
+        self.assertIn("    依存関係のファイルが変わりましたが、install はやり直しません: このエンジンの環境(venv フォルダ)がまだ無いので、作りません", out)
+        self.assertNotIn("install のやり直し:", out)
         self.assertFalse(updater.pending_path(self.root).exists())
+
+    def test_lite_pc_never_builds_the_engines_it_does_not_use(self):
+        """2026-12-16 の実機(ライト版の Windows ノート): フル版から切り替えたときに残った画像・音楽のエンジンの環境を、更新が一から作った。"""
+        write(self.root / "LITE", "")
+        write(self.root / ".venv" / "bin" / "python")                     # 管理役の環境
+        shutil.rmtree(self.h3 / "venv")
+        self.studio_remote.push({"web/app.js": "x\n"}, "新しい版")
+        self.ace_remote.push({"requirements.txt": "torch\nnumpy\n"}, "numpy を足す")       # ace は環境もあるが、ライト版では使わない
+        calls = []
+
+        def call(argv, **kw):
+            calls.append(argv)
+            return 0
+
+        def spawn(root):                                                   # 仕上げは本物(何を流すかだけを差し替える)
+            with mock.patch.object(U, "find_uv", lambda plat=None, **kw: "/opt/uv"):
+                return U.finish(root, call=call, plat="linux")
+        rc, out = self.run_main(spawn=spawn)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [U.studio_env_argv(self.root, "/opt/uv", "linux")])           # 管理役の環境だけ。setup も install も流さない
+        self.assertIn("[ACE-Step(音楽)] 更新しました: ", out)
+        self.assertIn("install はやり直しません: いまの版(ライト版)では使っていないエンジンなので、環境には触りません", out)
+        self.assertIn("管理役の環境(.venv)の更新: 済みました", out)
+        self.assertFalse(updater.pending_path(self.root).exists())
+
+    def test_engine_whose_env_disappeared_before_the_finish_is_not_reported_as_done(self):
+        self.h3_remote.push({"requirements.txt": "torch\nnumpy\n"}, "numpy を足す")
+
+        def spawn(root):
+            shutil.rmtree(self.h3 / "venv")                                # 控えた後で、環境が無くなった
+            return U.finish(root, call=lambda argv, **kw: 0, plat="linux")
+        rc, out = self.run_main(spawn=spawn)
+        self.assertEqual(rc, 0)
+        self.assertIn("install のやり直し: 行いませんでした(このエンジンの環境(venv フォルダ)がまだ無いので", out)
+        self.assertNotIn("install のやり直し: 済みました", out)
 
 
 class FinishTest(GitCase):
-    """取り込んだ後の仕上げ(--finish): スタジオ本体は setup --no-models を入っているものだけに、エンジンは install のやり直し。"""
+    """取り込んだ後の仕上げ(--finish): スタジオ本体は管理役の環境(.venv)だけ、エンジンは install のやり直し。setup は流さない。"""
 
     def setUp(self):
         super().setUp()
         self.root = self.tmp / "studio"
         write(self.root / "studio.toml", STUDIO_TOML)
-        write(self.root / "setup.sh", "#!/usr/bin/env bash\necho \"$@\" >> setup-args.log\nexit \"${FAKE_SETUP_RC:-0}\"\n")
+        write(self.root / "setup.sh", "#!/usr/bin/env bash\necho \"$@\" >> setup-args.log\n")         # 流れたら分かるように(流れてはいけない)
+        write(self.root / ".venv" / "bin" / "python")
+        self.uv = self.tmp / "bin" / "uv"                                    # にせの uv: 引数を控えるだけ
+        write(self.uv, "#!/usr/bin/env bash\necho \"$@\" >> \"$(dirname \"$0\")/uv-args.log\"\nexit \"${FAKE_UV_RC:-0}\"\n")
+        self.uv.chmod(0o755)
         self.h3 = self.root / "components" / "minimax-h3"
         write(self.h3 / "scripts" / "install.sh", "#!/usr/bin/env bash\necho installed >> install.log\nexit \"${FAKE_INSTALL_RC:-0}\"\n")
+        write(self.h3 / "venv" / "bin" / "python")
         self.ace = self.tmp / "my-ace"
         write(self.ace / "setup.sh", "#!/usr/bin/env bash\necho \"$@\" >> ace-args.log\n")
+        write(self.ace / ".venv" / "bin" / "python")
         write(self.root / "studio.local.toml", f"[components.ace]\ndir = '{self.ace}'\n")
         self._setup = mock.patch.object(U, "load_setup", lambda root: S)       # 一時フォルダには scripts/setup.py が無いので、本物を使う
         self._py312 = mock.patch.object(S, "python312_env", lambda *a, **kw: {})      # 無ければ uv で Python を取りに行く(ネットワーク)
         self._uv = mock.patch.object(S, "ensure_uv_on_path", lambda: True)
-        for p in (self._setup, self._py312, self._uv):
+        self._find_uv = mock.patch.object(U, "find_uv", lambda plat=None, **kw: str(self.uv))
+        for p in (self._setup, self._py312, self._uv, self._find_uv):
             p.start()
 
     def tearDown(self):
-        for p in (self._setup, self._py312, self._uv):
+        for p in (self._setup, self._py312, self._uv, self._find_uv):
             p.stop()
         super().tearDown()
 
@@ -969,36 +1029,55 @@ class FinishTest(GitCase):
     def test_nothing_pending(self):
         self.assertEqual(self.finish(), (0, ""))
 
-    def test_setup_command_lists_only_installed_parts(self):
-        self.assertEqual(U.setup_argv(self.root, ["h3", "aivis"], "linux"), ["bash", "setup.sh", "--no-models", "--only", "h3,aivis"])
-        write(self.root / "setup.bat", "")
-        self.assertEqual(U.setup_argv(self.root, ["h3"], "win32"), ["cmd", "/c", "setup.bat", "--no-models", "--only", "h3"])
-        (self.root / "setup.sh").unlink()
-        self.assertEqual(U.setup_argv(self.root, ["h3"], "linux")[1:], [str(self.root / "scripts" / "setup.py"), "--no-models", "--only", "h3"])
+    def test_studio_env_command_is_the_same_as_setup_step_2(self):
+        py = self.root / ".venv" / "bin" / "python"
+        self.assertEqual(U.studio_env_argv(self.root, "uv", "linux"), ["uv", "pip", "install", "--python", str(py), "-r", str(self.root / "requirements.txt")])
+        self.assertEqual(U.studio_env_argv(self.root, "uv", "win32")[4], str(self.root / ".venv" / "Scripts" / "python.exe"))
+        # setup.sh / setup.bat の [2/3] と同じ(ランチャーが変わったら、ここも揃える)
+        self.assertIn("uv pip install --python .venv/bin/python -r requirements.txt", (ROOT / "setup.sh").read_text(encoding="utf-8"))
+        self.assertIn("uv pip install --python .venv\\Scripts\\python.exe -r requirements.txt", (ROOT / "setup.bat").read_text(encoding="ascii"))
 
-    @unittest.skipIf(sys.platform == "win32", "bash のランチャーで試す")
-    def test_studio_finish_runs_setup_and_covers_engines_in_components(self):
+    @unittest.skipIf(sys.platform == "win32", "bash のにせの uv と install で試す")
+    def test_studio_finish_refreshes_only_its_own_env_and_never_runs_setup(self):
         self.pend(studio=True, engines=("h3", "ace"))
         rc, out = self.finish(plat="linux")
         self.assertEqual(rc, 0)
-        self.assertEqual((self.root / "setup-args.log").read_text().split(), ["--no-models", "--only", "h3,ace"])
-        self.assertIn("入れていない部品は足しません", out)
-        # h3 は components/ にあり、setup が install もやり直したので、もう流さない。ace は dir で外にあり、setup が触らないので、ここで流す
-        self.assertFalse((self.h3 / "install.log").exists())
+        self.assertEqual((self.uv.parent / "uv-args.log").read_text().split(),
+                         ["pip", "install", "--python", str(self.root / ".venv" / "bin" / "python"), "-r", str(self.root / "requirements.txt")])
+        self.assertFalse((self.root / "setup-args.log").exists())
+        self.assertIn("エンジンや道具の環境は作りません。モデルも取得しません。", out)
+        # エンジンの install は、依存関係のファイルが変わったものを、ここで流す(components/ の中でも外でも同じ)
+        self.assertEqual((self.h3 / "install.log").read_text().split(), ["installed"])
         self.assertEqual((self.ace / "ace-args.log").read_text().split(), ["--12gb", "--no-client", "--no-models"])
         self.assertFalse(updater.pending_path(self.root).exists())
 
-    @unittest.skipIf(sys.platform == "win32", "bash のランチャーで試す")
-    def test_failed_setup_stays_pending_and_engines_still_run(self):
+    @unittest.skipIf(sys.platform == "win32", "bash のにせの uv と install で試す")
+    def test_failed_env_refresh_stays_pending_and_engines_still_run(self):
         self.pend(studio=True, engines=("h3",))
-        with mock.patch.dict(os.environ, {"FAKE_SETUP_RC": "7"}):
+        with mock.patch.dict(os.environ, {"FAKE_UV_RC": "7"}):
             rc, out = self.finish(plat="linux")
         self.assertEqual(rc, 1)
-        self.assertIn("setup が終わりませんでした(終了コード 7)", out)
-        self.assertEqual((self.h3 / "install.log").read_text().split(), ["installed"])       # setup が済んでいないので、install は自分で流す
+        self.assertIn("管理役の環境を新しくできませんでした(終了コード 7)", out)
+        self.assertIn("もう一度 ./update.sh を実行すると、続きから進みます", out)
+        self.assertEqual((self.h3 / "install.log").read_text().split(), ["installed"])
         state = updater.load_pending(self.root)
         self.assertTrue(state["studio"])
         self.assertEqual(state["engines"], {})
+
+    def test_without_uv_or_the_studio_env_nothing_runs_and_it_stays_pending(self):
+        self.pend(studio=True)
+        write(self.root / ".venv" / "Scripts" / "python.exe")
+        calls = []
+        with mock.patch.object(U, "find_uv", lambda plat=None, **kw: None):
+            rc, out = self.finish(call=lambda argv, **kw: calls.append(argv) or 0, plat="win32")
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn("uv が見つかりません(管理役の環境を新しくするのに使います)。入れてから、もう一度 .\\update.bat を実行してください(続きから進みます)", out)
+        self.assertIn("winget install --id astral-sh.uv -e --source winget", out)
+        shutil.rmtree(self.root / ".venv")
+        rc, out = self.finish(call=lambda argv, **kw: calls.append(argv) or 0, plat="linux")
+        self.assertEqual((rc, calls), (1, []))
+        self.assertIn(f"管理役の環境がありません({self.root / '.venv' / 'bin' / 'python'})。./setup.sh を実行してください", out)
+        self.assertTrue(updater.load_pending(self.root)["studio"])
 
     @unittest.skipIf(sys.platform == "win32", "bash の install で試す")
     def test_engine_install_failure_stays_pending(self):
@@ -1025,7 +1104,7 @@ class FinishTest(GitCase):
         want = S.component_steps("h3", models=False)[0].argv
         self.assertEqual(calls, [(want, str(self.h3), "1", subprocess.DEVNULL)])
 
-    def test_setup_runs_without_input_so_it_never_stops_to_ask(self):
+    def test_env_refresh_runs_without_input(self):
         self.pend(studio=True)
         calls = []
 
@@ -1034,22 +1113,40 @@ class FinishTest(GitCase):
             return 0
         rc, _out = self.finish(call=call, plat="linux")
         self.assertEqual(rc, 0)
-        argv, kw = calls[0]
-        self.assertEqual(argv, ["bash", "setup.sh", "--no-models", "--only", "h3,ace"])
-        self.assertNotIn("--yes", argv)                       # --yes は、大きな LLM の取得にも「はい」と答えてしまう
-        self.assertIs(kw["stdin"], subprocess.DEVNULL)        # 端末でなければ、setup は聞かずに「いいえ」で進む(起動アイコンの問いなど)
-        self.assertEqual(kw["cwd"], str(self.root))
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls, [(U.studio_env_argv(self.root, str(self.uv), "linux"), {"cwd": str(self.root), "stdin": subprocess.DEVNULL})])
 
-    def test_nothing_installed_runs_no_setup(self):
-        shutil.rmtree(self.root / "components")
-        (self.root / "studio.local.toml").unlink()
-        self.pend(studio=True)
+    def test_engines_not_in_use_or_without_an_env_are_left_alone(self):
+        """控えに残っていても(前の版の update が控えた・控えた後で環境が無くなった)、環境は作らない。控えからは消す。"""
+        write(self.root / "LITE", "")                                                         # ライト版: ace は使わない
+        shutil.rmtree(self.h3 / "venv")                                                       # h3 は環境が無い
+        self.pend(engines=("h3", "ace"))
         calls = []
         rc, out = self.finish(call=lambda argv, **kw: calls.append(argv) or 0, plat="linux")
         self.assertEqual((rc, calls), (0, []))
-        self.assertIn("エンジンがまだ入っていないので、setup は実行しません", out)
+        self.assertIn("install はやり直しません: このエンジンの環境(venv フォルダ)がまだ無いので、作りません", out)
+        self.assertIn("install はやり直しません: いまの版(ライト版)では使っていないエンジンなので、環境には触りません", out)
         self.assertFalse(updater.pending_path(self.root).exists())
+
+
+class FindUvTest(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._t.name).resolve()
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def test_find_uv_looks_where_the_installers_put_it(self):
+        home = self.tmp / "home"
+        none = lambda name: None                                                # noqa: E731
+        self.assertEqual(U.find_uv("linux", which=lambda name: "/usr/bin/uv", home=home, env={}), "/usr/bin/uv")
+        self.assertIsNone(U.find_uv("linux", which=none, home=home, env={}))
+        write(home / ".local" / "bin" / "uv")
+        self.assertEqual(U.find_uv("linux", which=none, home=home, env={}), str(home / ".local" / "bin" / "uv"))
+        self.assertIsNone(U.find_uv("win32", which=none, home=home, env={}))        # Windows は uv.exe
+        links = self.tmp / "appdata" / "Microsoft" / "WinGet" / "Links"
+        write(links / "uv.exe")
+        self.assertEqual(U.find_uv("win32", which=none, home=home, env={"LOCALAPPDATA": str(self.tmp / "appdata")}), str(links / "uv.exe"))
 
 
 class LauncherFilesTest(unittest.TestCase):

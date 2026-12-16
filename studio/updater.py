@@ -10,9 +10,9 @@
   - 手元の変更は消さない。stash も reset もしない。更新で変わるファイルと重なるときは、そのフォルダを飛ばして理由と対処を返す。
   - 取得元に届かない(ネットワークが無い)・git のクローンでない・特定の版に固定している、なども飛ばすだけで、何も変えない。
 
-このファイルは標準ライブラリと studio.config だけで動かす(ほかの studio の部品を読まない)。更新の道具が、ほかの部品の不具合や、
-スタジオ本体を取り込んだ直後の「メモリの中は古いコード、ディスクは新しいコード」という混ざりに巻き込まれないように
-(取り込んだ後の仕上げは scripts/update.py が新しいプロセスで行う)。画面に「更新があります」と出すときも、ここの update_repo(apply=False)を使える。
+このファイルは標準ライブラリと studio.config・studio.edition(どちらも標準ライブラリだけの小さな部品)だけで動かし、どれも最初に読む
+(ほかの studio の部品は読まない)。更新の道具が、ほかの部品の不具合や、スタジオ本体を取り込んだ直後の「メモリの中は古いコード、
+ディスクは新しいコード」という混ざりに巻き込まれないように(取り込んだ後の仕上げは scripts/update.py が新しいプロセスで行う)。画面に「更新があります」と出すときも、ここの update_repo(apply=False)を使える。
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import edition
 from .config import Settings
 
 
@@ -41,14 +42,16 @@ class Engine:
     label: str
     port: int          # 既定のポート(studio.toml と同じ。[components.<名前>] port があればそちら)
     health: str        # 動いているかを確かめる URL のパス(studio/components.py の health_path と同じ)
+    env: str           # エンジン自身の install が作って保つ環境のフォルダ(scripts/setup.py の component_steps と同じ)
+    kind: str = ""     # 版で部品を選ぶ種類(studio/edition.py の image / music)。空 = どちらの版でも使う
 
 
 # 更新の対象にするエンジン: git で取り込む、作者のリポジトリの 3 つ(scripts/setup.py の COMPS で url のあるもの。tests/test_update.py が一致を確かめる)。
 # AivisSpeech は配布版。ライト版の画像・音楽(sdcpp / acecpp。Windows はビルド済みの配布、Linux は取り込んでその場でビルドする)と
 # 拡大の道具は、setup が入れた版のまま使う(取り込み直すとビルドのやり直しが要る)。どれも、ここでは更新しない。
-ENGINES = (Engine("h3", "MiniMax-H3(動画・静止画)", 8611, "/api/status"),
-           Engine("h3image", "MiniMax-H3-Image(画像)", 8633, "/api/health"),
-           Engine("ace", "ACE-Step(音楽)", 8001, "/health"))
+ENGINES = (Engine("h3", "MiniMax-H3(動画・静止画)", 8611, "/api/status", "venv"),
+           Engine("h3image", "MiniMax-H3-Image(画像)", 8633, "/api/health", ".venv", "image"),
+           Engine("ace", "ACE-Step(音楽)", 8001, "/health", ".venv", "music"))
 STUDIO = "studio"
 STUDIO_LABEL = "スタジオ本体"
 
@@ -543,7 +546,7 @@ def update_repo(t: Target, apply: bool = True, run: Callable = subprocess.run, f
 
 
 # ---- 取り込んだ後の仕上げの控え(logs/update_pending.json) ----
-# 取り込み(早送り)は一瞬で終わるが、その後の仕上げ(スタジオ本体: setup --no-models、エンジン: install のやり直し)は時間がかかり、
+# 取り込み(早送り)は一瞬で終わるが、その後の仕上げ(スタジオ本体: 管理役の環境 .venv の更新、エンジン: install のやり直し)は時間がかかり、
 # 回線が切れたり画面を閉じたりで止まることがある。止まると、次の update では「更新はありません」になり、仕上げが抜けたままになる。
 # そこで、取り込んだら「仕上げが残っている」と書いておき、済んだら消す。残っていれば、次の update が続きから行う。
 
@@ -591,8 +594,9 @@ def save_pending(root: Path, state: dict) -> None:
 
 
 def note_pulled(state: dict, o: Outcome) -> bool:
-    """取り込んだ結果から、残っている仕上げを控えに足す。足したら True。スタジオ本体は取り込んだら常に(setup --no-models)、
-    エンジンは依存関係のファイルが変わったときだけ(install のやり直し)。前の控えが残っていれば、その「どこから」を引き継ぐ。"""
+    """取り込んだ結果から、残っている仕上げを控えに足す。足したら True。スタジオ本体は取り込んだら常に(管理役の環境 .venv の更新)、
+    エンジンは依存関係のファイルが変わったときだけ(install のやり直し。やり直してよいかは、呼ぶ側が reinstall_blocker で先に確かめる)。
+    前の控えが残っていれば、その「どこから」を引き継ぐ。"""
     if not o.changed:
         return False
     if o.name == STUDIO:
@@ -606,47 +610,54 @@ def note_pulled(state: dict, o: Outcome) -> bool:
     return False
 
 
-# ---- スタジオ本体を取り込んだ後の setup に渡す「入っているもの」 ----
+# ---- 取り込んだ後の環境の更新: 何をやり直してよいか ----
+# 更新は、いまある環境を新しくするだけで、環境を新しく作ったり、部品を足したりはしない(それは setup の仕事)。
+# 2026-12-16 の実機(ライト版の Windows ノート)では、更新の仕上げに setup --no-models --only <フォルダのあるエンジン> を流したため、
+# ライト版では使わない画像・音楽のエンジン(フル版から切り替えたときに残ったフォルダ)の環境を一から作り、torch と llama.cpp を取得した
+# (--only を付けると setup はライト版の判定もしない)。そこで、スタジオ本体は管理役の環境(.venv)だけを、エンジンは下の 3 つが揃うときだけ
+# install をやり直す。
 
 def _is_win(plat: str = None) -> bool:
     return (plat or sys.platform) == "win32"
 
 
-def _venv_python(venv: Path, plat: str = None) -> Path:
+def venv_python(venv: Path, plat: str = None) -> Path:
     return venv / ("Scripts/python.exe" if _is_win(plat) else "bin/python")
 
 
-def installed_parts(cfg: Settings, plat: str = None) -> list:
-    """setup --no-models --only に渡す名前: いま入っているものだけ(更新は、入れていない部品を足さない。そのまま setup --no-models を
-    流すと、入れていないエンジンの取り込みや、--no-mv で外した道具の導入まで始まる)。順は setup と同じ。
-      - エンジン(h3 / h3image / ace): 使う設定で、フォルダに中身がある
-      - aivis: 使う設定で、配布版の実行ファイルがある
-      - mvtools: setup が作る既定の環境(<components_dir>/mvtools/.venv)がある([mv] tools_python に自分の Python を書いた人は対象外)
-      - agent: 制作エージェントを使う設定([components.agent] enabled = true)"""
-    enabled = cfg.component_names()
-    parts = []
-    for e in ENGINES:
-        d = cfg.component_dir(e.name)
-        try:
-            if e.name in enabled and d.is_dir() and any(d.iterdir()):
-                parts.append(e.name)
-        except OSError:
-            pass
-    if "aivis" in enabled:
-        d = cfg.component_dir("aivis")
-        exe, sub = ("run.exe", "Windows-x64") if _is_win(plat) else ("run", "Linux-x64")
-        if (d / exe).is_file() or (d / sub / exe).is_file():
-            parts.append("aivis")
-    comp = Path(str(cfg.components_dir or "components")).expanduser()
-    mv_venv = (comp if comp.is_absolute() else Path(cfg.root) / comp) / "mvtools" / ".venv"
-    if not str((cfg.mv or {}).get("tools_python") or "").strip() and _venv_python(mv_venv, plat).is_file():
-        parts.append("mvtools")
-    if "agent" in enabled and (Path(cfg.root) / "creator_agent" / "yuzu_agent" / "__main__.py").is_file():
-        parts.append("agent")
-    return parts
+def _engine(name: str) -> Optional[Engine]:
+    return next((e for e in ENGINES if e.name == name), None)
 
 
-def setup_covers(cfg: Settings, name: str, parts: list) -> bool:
-    """上の parts で流した setup --no-models が、そのエンジンの install もやり直したか(--only に入っていて、dir で外の場所を指していない。
-    dir で指したエンジンは setup が「既存を使う」として触らないので、install のやり直しは update が自分で流す)。"""
-    return name in parts and not cfg.components.get(name, {}).get("dir")
+def engine_env(cfg: Settings, name: str, plat: str = None) -> Optional[Path]:
+    """エンジン自身の install が保つ環境の python(h3 は venv、h3image と ace は .venv)。無ければ None。
+    h3 を .venv で動かしている PC もある(管理役は venv、.venv の順に探す)。そこで install を流すと、venv を一から作り始める。"""
+    e = _engine(name)
+    if e is None:
+        return None
+    py = venv_python(cfg.component_dir(name) / e.env, plat)
+    return py if py.is_file() else None
+
+
+def engine_in_use(cfg: Settings, name: str) -> bool:
+    """いまの版で使うエンジンか。ライト版の画像・音楽は sdcpp / acecpp なので、h3image と ace は使わない([edition] image / music で
+    選び直していれば、そちら)。フル版から切り替えた PC には、取り込んだフォルダが残っていることがある。"""
+    e = _engine(name)
+    if e is None or not e.kind:
+        return e is not None
+    return edition.engine(e.kind, cfg) == name
+
+
+def reinstall_blocker(cfg: Settings, name: str, plat: str = None) -> str:
+    """依存関係のファイルが変わったエンジンの install を、やり直さない理由(やり直してよいなら空)。
+    やり直すのは、いまの版で使うエンジンで、その install が作った環境がすでにあるときだけ。"""
+    e = _engine(name)
+    if e is None:
+        return "このエンジンは、更新では扱いません"
+    if not engine_in_use(cfg, name):
+        return (f"いまの版({'ライト版' if edition.is_lite(cfg) else 'フル版'})では使っていないエンジンなので、環境には触りません"
+                "(版を切り替える setup が、そのとき環境を整えます)")
+    if engine_env(cfg, name, plat) is None:
+        return (f"このエンジンの環境({e.env} フォルダ)がまだ無いので、作りません"
+                "(環境を作るのは setup です)")
+    return ""
