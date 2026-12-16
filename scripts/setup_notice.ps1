@@ -22,6 +22,11 @@ $messages = @{
         " .\run.bat だけなら、このままで動きます。",
         " (uv was newly installed. Reopen PowerShell to use uv yourself; .\run.bat works as it is.)"
     )
+    "update_no_venv" = @(
+        " スタジオの環境(.venv)がありません。先に .\setup.bat を実行してください。",
+        " 更新(update.bat)は、setup を済ませたスタジオで使います。",
+        " (The studio environment .venv was not found. Run .\setup.bat first.)"
+    )
 }
 if (-not $messages.ContainsKey($Key)) { exit 1 }
 $rule = "=" * 60

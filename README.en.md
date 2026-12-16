@@ -271,7 +271,7 @@ dir = "/home/you/ACE-Step-1.5-fast"
 
 - For engines with `dir` set, setup skips both cloning and model downloads. The environment and models in that folder are assumed to be ready.
 - Even without `dir`, setup looks for engines you already installed (your home folder and its `AI`, `Documents`, `github`, `src` subfolders; on Windows also each drive root and `\AI`; aliases such as `Diffusers_minimax-h3` included). When it finds one it asks "Use this? [Y/n]" — **press Enter (yes) and it writes the path into `studio.local.toml` for you**, skipping clone and model download. Answer n to leave the file alone and skip that engine (it never re-clones on its own; use `--clone-anyway` for that).
-- For an existing MiniMax-H3, setup checks its quantized caches (in the engine's `models\prequant`: the main `transformer_int8` and the reference-mode `transformer_ref_int8`). If both are there, it just prints "キャッシュ: 本体 ✓ 参照用 ✓" (caches: main ✓ reference ✓). On Windows and on PCs with less than 48GB of RAM, if any are missing it lists them (main about 32GB, reference mode about 32GB; building takes hours) and asks "いま作りますか? [Y/n]" (build them now?). **Press Enter (yes) and it runs the engine's `scripts\prepare_lowvram.py --ref`** (with `--no-ref`, without `--ref`, and the reference-mode cache isn't counted). If you answer n, or setup runs without a terminal, it only prints the command and moves on. If the engine has no venv, it asks you to run the engine's install first; if the engine is too old to have `prepare_lowvram.py`, it asks you to update it first (see "Updating engines"). On Linux with 48GB of RAM or more, the engine can build the caches itself at startup, so setup doesn't ask; it only prints the command with `--keep-source` (prepare deletes the bf16 weights it has quantized, which such a PC may still use). On the full edition (28GiB+ total VRAM) it also checks the 4-bit weights (the standard setup: `transformer_base_pruned_ck_w4a8` and `transformer_ref_pruned_ck_w4a8`); if int8 is there and the 4-bit weights are not, it asks "add the two 4-bit weights of the standard setup (about 25GB)? [y/N]" (default no; adding them makes the standard setup the default; int8 is not deleted; `--h3-4bit` adds them without asking). It does not ask people who have only the 4-bit weights whether to build int8 (use `--h3-best` for Best quality).
+- For an existing MiniMax-H3, setup checks its quantized caches (in the engine's `models\prequant`: the main `transformer_int8` and the reference-mode `transformer_ref_int8`). If both are there, it just prints "キャッシュ: 本体 ✓ 参照用 ✓" (caches: main ✓ reference ✓). On Windows and on PCs with less than 48GB of RAM, if any are missing it lists them (main about 32GB, reference mode about 32GB; building takes hours) and asks "いま作りますか? [Y/n]" (build them now?). **Press Enter (yes) and it runs the engine's `scripts\prepare_lowvram.py --ref`** (with `--no-ref`, without `--ref`, and the reference-mode cache isn't counted). If you answer n, or setup runs without a terminal, it only prints the command and moves on. If the engine has no venv, it asks you to run the engine's install first; if the engine is too old to have `prepare_lowvram.py`, it asks you to update it first (see "Updating (the Studio and the engines)"). On Linux with 48GB of RAM or more, the engine can build the caches itself at startup, so setup doesn't ask; it only prints the command with `--keep-source` (prepare deletes the bf16 weights it has quantized, which such a PC may still use). On the full edition (28GiB+ total VRAM) it also checks the 4-bit weights (the standard setup: `transformer_base_pruned_ck_w4a8` and `transformer_ref_pruned_ck_w4a8`); if int8 is there and the 4-bit weights are not, it asks "add the two 4-bit weights of the standard setup (about 25GB)? [y/N]" (default no; adding them makes the standard setup the default; int8 is not deleted; `--h3-4bit` adds them without asking). It does not ask people who have only the 4-bit weights whether to build int8 (use `--h3-best` for Best quality).
 - For an existing MiniMax-H3-Image, setup checks its main-model cache (in the engine's `models\cache`, e.g. `ckw4a8_adaln_table`; default step count 6, or `H3IMG_STEPS` if you set it in `[components.h3image.env]`) and its text encoder (`models\te`). If either is missing, setup asks "いま作りますか? [Y/n]" (build it now?); Enter (yes) runs the engine's `scripts\prepare_models.py --build-cache 6` (about an hour, uses the GPU; another about 57GB download if the text encoder is missing too). On n, or when not run from a terminal, it only prints the command.
 - If MiniMax-H3-Image has no text encoder and MiniMax-H3 has the 32B one (`models\prequant\te_bnb-4bit_prune1`, built when MiniMax-H3 ran in its 32gb / 48gb tier, i.e. on cards of roughly 20–48GB or in the studio's share mode, which gives it the 32gb tier even on 80–96GB cards; the unpruned encoder built by the 80gb / 96gb tiers is not reused), setup points the image engine at it by writing `H3IMG_TE_DIR` under `[components.h3image.env]` in `studio.local.toml` (the two engines use the same text encoder; this skips the download and the quantization). `unify_te`: when both engines are installed, in the same place (not an external warehouse), with 20GB+ of total VRAM, setup makes the 32B text encoder a single copy: if neither has it, the image engine's preparation builds it at `<H3's te_prequant_dir>/te_bnb-4bit_prune1` (`H3IMG_TE_DIR`) and the video engine uses it on its first start; if only the image engine has it, setup moves it to the video engine's place (same file system only); if only the video engine has it, the image engine uses it; if both have separate copies, nothing is deleted and setup only says so.
 
@@ -608,9 +608,68 @@ There is never enough GPU memory. Load all four engines at once and it overflows
 - **Shared GPU memory**: Windows only. If this grows, VRAM is overflowing.
 - **CPU memory**: total PC usage, including the engine processes. Near 32GB, quantization and the LLM slow down.
 
-## Updating engines (git pull)
+## Updating (the Studio and the engines)
 
-Each engine is a **plain git clone** inside `components\`. To update, `git pull` in that engine's folder and **run that engine's setup again** (finished steps are skipped, so it's quick).
+**Double-click `update.bat`** in the Studio folder (from PowerShell: `.\update.bat`; Linux: `./update.sh`). **The Studio itself and every installed engine are updated in one go.**
+
+Each engine is a **separate git clone** inside `components\`. A `git pull` in the Studio folder updates only the Studio; the engines stay as they were ("Already up to date." says nothing about the engines). `update` updates the Studio and then the engines.
+
+**Stop the Studio first** (`Ctrl+C` in the `run.bat` window, or close that window). If it is running, `update` changes nothing, says so and ends.
+
+```powershell
+.\update.bat              # update the Studio and every installed engine
+.\update.bat --check      # only look whether updates exist (no file is changed; the Studio may keep running)
+.\update.bat --only h3    # only the given targets (studio, h3, h3image, ace; comma-separated)
+```
+
+A window opened by double-clicking stays open until you press a key, so you can read the result (`--no-pause` does not wait).
+
+**What it does**
+
+1. Takes what is new from the source, first for the Studio and then for the installed engines (MiniMax-H3, MiniMax-H3-Image, ACE-Step; the lite edition has MiniMax-H3 only). Engines pointed elsewhere with `dir` in `studio.local.toml` are updated in that folder.
+2. If the Studio itself was updated, runs `setup --no-models` for **the installed parts only** (updates the supervisor's environment `.venv` and checks each engine's environment; nothing new is installed, models are left alone, no questions are asked). An engine's install is run again only when its dependency files (`requirements.txt`, the install scripts) changed.
+3. Prints a summary at the end: **what went from which version to which** (or that there were no updates). The progress is also appended to `logs\update.log`.
+
+The messages are in Japanese. The words of the summary: 更新しました = updated, 更新はありません = already up to date, 更新があります = an update is available (`--check`), 飛ばしました = skipped (that folder was left as it was), 確かめられませんでした = could not check (the source was unreachable), 対処 = what to do (a command you can paste).
+
+```text
+== 更新の結果 ==
+[スタジオ本体] 更新はありません(v3.1.0、1a2b3c4、2026-12-16)
+[MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
+    ・(subject of a change that was taken)
+    ・(subject of a change that was taken)
+    install のやり直し: 要りません(依存関係のファイルは変わっていません)
+
+更新が入りました: MiniMax-H3(動画・静止画)
+スタジオの起動: .\run.bat
+```
+
+(The Studio had no updates; MiniMax-H3 went from `5d6e7f8` to `9a8b7c6` with 2 changes and needed no reinstall because no dependency file changed.)
+
+**When something cannot be taken, nothing is broken**
+
+- **Local changes are never discarded.** Only fast-forwards are taken (the same as `git pull --ff-only`); there is no `stash` and no `reset`. In these cases the folder is **skipped**, with the reason and commands you can paste as they are (the other folders go on):
+  - a file you changed is also changed by the update (changes that do not overlap are kept, and the update is taken)
+  - a file with the same name as one the update adds already exists locally (files ignored by `.gitignore` are not overwritten either)
+  - there are local-only commits, and the folder and its source have diverged
+  - the folder is pinned to a specific version (left at `git checkout <commit>`), or is on a branch with no upstream
+- **No network, or no `git`**: nothing is changed; it says so and ends.
+- **Only an engine is running**: that engine is skipped (stop it and run again).
+- **A file cannot be rewritten** (another app has it open, for example): what was rewritten so far is put back, and `update` says so (close that app and run again).
+- **If it stops midway, run it again.** A setup / install left over after the changes were taken is continued.
+
+**What `update` does not touch**
+
+- **Models**: only the code and the Python environments are updated. When an update needs models rebuilt (noted in that engine's README / changelog), run the "only when models changed" command in the table below.
+- **AivisSpeech** (a release build), **the lite edition's image and music engines** (`sdcpp`, `acecpp`; they stay at the version setup installed) and **the bundled LLM**: not targets.
+- **Engines that are not installed**: none is added (that is `setup`'s job).
+- **A Studio installed from a ZIP** (no `.git`): the Studio itself cannot be updated (extract the new version's ZIP again, or install it again with `git clone`). Its engines are updated.
+
+When moving up from a version that does not have `update.bat` / `update.sh` yet, run `git pull` in the Studio folder once, and then run it.
+
+### Updating by hand (when `update` cannot be used)
+
+These are the steps `update` performs. For an engine, `git pull` in its folder and **run that engine's setup again** (finished steps are skipped, so it's quick).
 
 **Stop the supervisor before updating** (`Ctrl+C` in the `run.bat` window). For engines pointed elsewhere with `dir` in `studio.local.toml`, do it in that folder.
 
@@ -620,7 +679,7 @@ Each engine is a **plain git clone** inside `components\`. To update, `git pull`
 | MiniMax-H3-Image | `components\minimax-h3-image-server` | `git pull` → `uv pip install --python .venv\Scripts\python.exe -r requirements-windows.txt` (Linux: `uv pip install --python .venv/bin/python -r requirements.txt`) → only when models changed, `.venv\Scripts\python.exe scripts\prepare_models.py` (Linux: `.venv/bin/python scripts/prepare_models.py`) |
 | ACE-Step | `components\ACE-Step-1.5-fast` | `git pull` → `.\setup.bat --12gb` (Linux: `./setup.sh --12gb --no-client`). If you also installed the XL models, drop `--12gb` |
 | AivisSpeech | `components\AivisSpeech-Engine` | Not git (a release build). Delete the folder and run the Studio's `setup` again to download it fresh |
-| Creator agent | `creator_agent\` (bundled) | Updated together with the Studio (`git pull` → `setup --no-models` below). The `components\agent` folder from v2.4 and earlier is no longer used and can be deleted |
+| Creator agent | `creator_agent\` (bundled) | Updated together with the Studio (`update`, or `git pull` → `setup --no-models` below). The `components\agent` folder from v2.4 and earlier is no longer used and can be deleted |
 
 For example, to update MiniMax-H3 on Windows:
 
@@ -641,7 +700,7 @@ git pull
 .\setup.bat --no-models
 ```
 
-`--no-models` updates the supervisor's environment (`.venv`), clones any missing engines, and checks each engine's environment (quick if already done). Engine models are left alone.
+`--no-models` updates the supervisor's environment (`.venv`), clones any missing engines, and checks each engine's environment (quick if already done). Engine models are left alone. (`update` does not clone missing engines; it does the same for the installed parts only.)
 
 setup keeps the edition (full or lite) that is installed (if the full engines are installed, it does not ask about the lite edition). A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed. `--full` first shows what is missing and how much it will download, and asks (Enter = no; `--yes` skips the question). On a PC that was lite from the start this is a large download: about 123GB for images, 15GB for music and 152GB for video int8 (about 85GB with `--no-ref`).
 

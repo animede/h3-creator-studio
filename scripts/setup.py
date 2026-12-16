@@ -545,7 +545,7 @@ def plan_existing_h3(h3_dir: Path, want_ref: bool = True, env: dict = None, plat
         say("    " + format_command(component_steps("h3", models=False, plat=plat)[0].argv, plat))
         return None
     if not h3cache.has_prepare_script(h3_dir):
-        say("  このエンジンは古く、キャッシュを作る scripts/prepare_lowvram.py がありません。README の「エンジンの更新(git pull)」で"
+        say("  このエンジンは古く、キャッシュを作る scripts/prepare_lowvram.py がありません。update(update.bat / update.sh。README の「更新(スタジオとエンジン)」)で"
             "更新してから、setup をもう一度実行してください")
         return None
     keep_source = False

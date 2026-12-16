@@ -378,11 +378,11 @@ def install_h3_4bit(cfg: Settings, tools, d: Path, prequant: Path, step_env: dic
     py = py or h3_python(d)
     tools.say("\n[h3] 標準の構成の 4bit の重み(Kijai の W4A8 の 2 つ、約 24GB の取得)")
     if not (d / "scripts" / "convert_kijai_w4a8.py").is_file():
-        tools.say("  このエンジンは古く、変換の scripts/convert_kijai_w4a8.py がありません。README の「エンジンの更新(git pull)」で"
+        tools.say("  このエンジンは古く、変換の scripts/convert_kijai_w4a8.py がありません。update(update.bat / update.sh。README の「更新(スタジオとエンジン)」)で"
                   "更新してから、setup をもう一度実行してください")
         return False
     if want_vae and not (d / "scripts" / "convert_comfy_vae_fp16.py").is_file():
-        tools.say("  このエンジンは古く、映像 VAE の変換の scripts/convert_comfy_vae_fp16.py がありません。README の「エンジンの更新(git pull)」で"
+        tools.say("  このエンジンは古く、映像 VAE の変換の scripts/convert_comfy_vae_fp16.py がありません。update(update.bat / update.sh。README の「更新(スタジオとエンジン)」)で"
                   "更新してから、setup をもう一度実行してください")
         return False
     if not install_w4a8_caches(d, py, prequant, tools, True, step_env):
@@ -535,7 +535,7 @@ def install_h3_high48(cfg: Settings, tools, d: Path, prequant: Path, step_env: d
         finish_source()
         return True
     if not (d / "core" / "pruned.py").is_file() or not HIGH48_BUILD_SCRIPT.is_file():
-        tools.say("  このエンジンは古く(core/pruned.py がありません)、高画質(48GB)の重みを作れません。README の「エンジンの更新(git pull)」で"
+        tools.say("  このエンジンは古く(core/pruned.py がありません)、高画質(48GB)の重みを作れません。update(update.bat / update.sh。README の「更新(スタジオとエンジン)」)で"
                   "更新してから、setup をもう一度実行してください")
         return False
     hub = h3cache.hf_hub_cache({**os.environ, **env})

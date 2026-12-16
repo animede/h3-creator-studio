@@ -270,7 +270,7 @@ dir = "/home/you/ACE-Step-1.5-fast"
 
 - `dir` を書いたエンジンは、setup が取り込みもモデル取得も飛ばす。そのフォルダに環境とモデルが済んでいることが前提。
 - 書かなくても、setup は既に入れてあるエンジンを探す(ホーム直下と、ホームの `AI` `Documents` `github` `src`、Windows では各ドライブの直下と `\AI`。`Diffusers_minimax-h3` のような別名も)。見つけると「これを使いますか? [Y/n]」と聞き、**Enter(はい)で `studio.local.toml` に場所を自動で書いて**、取り込みもモデル取得も飛ばす。n なら書かずに、そのエンジンを飛ばす(勝手に取り込み直さない。取り込み直すなら `--clone-anyway`)。
-- 既存の MiniMax-H3 は、setup が量子化キャッシュ(エンジンの `models\prequant` の、本体 `transformer_int8` と参照モード用 `transformer_ref_int8`)を確かめる。揃っていれば「キャッシュ: 本体 ✓ 参照用 ✓」と出るだけ。Windows と RAM 48GB 未満の PC で足りなければ、何が無いか(本体 約 32GB、参照モード用 約 32GB。作るのに数時間)を出して「いま作りますか? [Y/n]」と聞き、**Enter(はい)でエンジンの `scripts\prepare_lowvram.py --ref` を流す**(`--no-ref` なら `--ref` を付けず、参照モード用は数えない)。n のときと自動実行(端末でない)のときは、作るコマンドだけを出して先へ進む。エンジンの venv が無ければ、先にエンジンの install を、`prepare_lowvram.py` の無い古いエンジンなら、先に更新(下の「エンジンの更新」)を求める。RAM 48GB 以上の Linux では、エンジンが起動時に作れるので聞かない(作っておくコマンドを `--keep-source` 付きで出すだけ。prepare は量子化した bf16 の重みを消すため)。 総 VRAM 28GiB 以上のフル版では、4bit(標準の構成。`transformer_base_pruned_ck_w4a8` と `transformer_ref_pruned_ck_w4a8`)も確かめ、int8 があって 4bit が無ければ「標準の構成の 4bit の重み 2 つ(約 25GB)を足しますか? [y/N]」と聞く(既定は足さない。足すと設定の既定が標準の構成になる。int8 は消さない。`--h3-4bit` なら聞かずに足す)。4bit だけの人には int8 を作るかを聞かない(最高画質を足すなら `--h3-best`)。
+- 既存の MiniMax-H3 は、setup が量子化キャッシュ(エンジンの `models\prequant` の、本体 `transformer_int8` と参照モード用 `transformer_ref_int8`)を確かめる。揃っていれば「キャッシュ: 本体 ✓ 参照用 ✓」と出るだけ。Windows と RAM 48GB 未満の PC で足りなければ、何が無いか(本体 約 32GB、参照モード用 約 32GB。作るのに数時間)を出して「いま作りますか? [Y/n]」と聞き、**Enter(はい)でエンジンの `scripts\prepare_lowvram.py --ref` を流す**(`--no-ref` なら `--ref` を付けず、参照モード用は数えない)。n のときと自動実行(端末でない)のときは、作るコマンドだけを出して先へ進む。エンジンの venv が無ければ、先にエンジンの install を、`prepare_lowvram.py` の無い古いエンジンなら、先に更新(下の「更新(スタジオとエンジン)」)を求める。RAM 48GB 以上の Linux では、エンジンが起動時に作れるので聞かない(作っておくコマンドを `--keep-source` 付きで出すだけ。prepare は量子化した bf16 の重みを消すため)。 総 VRAM 28GiB 以上のフル版では、4bit(標準の構成。`transformer_base_pruned_ck_w4a8` と `transformer_ref_pruned_ck_w4a8`)も確かめ、int8 があって 4bit が無ければ「標準の構成の 4bit の重み 2 つ(約 25GB)を足しますか? [y/N]」と聞く(既定は足さない。足すと設定の既定が標準の構成になる。int8 は消さない。`--h3-4bit` なら聞かずに足す)。4bit だけの人には int8 を作るかを聞かない(最高画質を足すなら `--h3-best`)。
 - 既存の MiniMax-H3-Image は、setup が本体のキャッシュ(エンジンの `models\cache\ckw4a8_adaln_table` など。既定のステップ数 6、`[components.h3image.env]` に `H3IMG_STEPS` を書いていればその値)と、テキストエンコーダ(`models\te`)を確かめる。無ければ「いま作りますか? [Y/n]」と聞き、Enter(はい)でエンジンの `scripts\prepare_models.py --build-cache 6` を流す(1 時間ほど、GPU を使う。テキストエンコーダも無ければ、さらに約 57GB を取得する)。n のときと自動実行のときは、作るコマンドだけを出す。
 - MiniMax-H3-Image にテキストエンコーダが無く、MiniMax-H3 が 32B のテキストエンコーダ(`models\prequant\te_bnb-4bit_prune1`。MiniMax-H3 が 32gb / 48gb 級、つまり およそ VRAM 20〜48GB のカードか、スタジオの共有モード(80〜96GB のカードでも 32gb 級になる)で動いたときに作られる。80gb / 96gb 級が作る層を減らさないエンコーダは使わない)を持っていれば、setup はそれを使うよう `studio.local.toml` の `[components.h3image.env]` に `H3IMG_TE_DIR` を書く(2 つのエンジンのテキストエンコーダは同じもの。約 57GB の取得と量子化を省く)。
 
@@ -607,9 +607,64 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 - **共有 GPU メモリ**: Windows だけ。ここが増えたら、VRAM があふれている合図。
 - **CPU メモリ**: エンジンのプロセスが使っている分も含めた、PC 全体の使用量。32GB に近づくと、量子化や LLM が遅くなる。
 
-## エンジンの更新(git pull)
+## 更新(スタジオとエンジン)
 
-各エンジンは、`components\` の中の **普通の git のクローン**。更新は、そのエンジンのフォルダで `git pull` して、**そのエンジンのセットアップをもう一度**実行する(済んでいる所は飛ばすので、短く終わる)。
+スタジオのフォルダの **`update.bat` をダブルクリック**する(PowerShell からは `.\update.bat`、Linux は `./update.sh`)。**スタジオ本体と、入っているエンジンが、1 回でまとめて新しくなる。**
+
+各エンジンは、`components\` の中の **別々の git のクローン**。スタジオのフォルダで `git pull` しても、新しくなるのはスタジオ本体だけで、エンジンは古いまま残る(「Already up to date.」と出ても、エンジンのことではない)。`update` は、スタジオ本体とエンジンを順に更新する。
+
+**先にスタジオを止める**(`run.bat` の画面で `Ctrl+C`、またはその画面を閉じる)。動いていると、何も変えずに、そう知らせて終わる。
+
+```powershell
+.\update.bat              # スタジオ本体と、入っているエンジンを更新する
+.\update.bat --check      # 更新があるかを確かめるだけ(ファイルは何も変えない。スタジオが動いていてもよい)
+.\update.bat --only h3    # 対象を絞る(studio・h3・h3image・ace をカンマ区切りで)
+```
+
+ダブルクリックで開いた画面は、結果を読めるように、キーを押すまで閉じない(`--no-pause` を付けると待たない)。
+
+**すること**
+
+1. スタジオ本体 → エンジン(MiniMax-H3・MiniMax-H3-Image・ACE-Step のうち、入っているもの。ライト版は MiniMax-H3 だけ)の順に、取得元の新しい分を取り込む。`studio.local.toml` の `dir` で別の場所を指しているエンジンは、その場所で更新する。
+2. スタジオ本体が新しくなったら、`setup --no-models` を、**入っているものだけ**を対象に実行する(管理役の環境 `.venv` の更新と、各エンジンの環境の確認。入れていない部品は足さず、モデルは触らず、質問もしない)。エンジンは、依存関係のファイル(`requirements.txt` や install のスクリプト)が変わったときだけ、そのエンジンの install をやり直す。
+3. 最後に、**何がどの版からどの版になったか**(無ければ「更新はありません」)をまとめて出す。経過は `logs\update.log` にも残る。
+
+```text
+== 更新の結果 ==
+[スタジオ本体] 更新はありません(v3.1.0、1a2b3c4、2026-12-16)
+[MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
+    ・(取り込んだ変更の件名)
+    ・(取り込んだ変更の件名)
+    install のやり直し: 要りません(依存関係のファイルは変わっていません)
+
+更新が入りました: MiniMax-H3(動画・静止画)
+スタジオの起動: .\run.bat
+```
+
+**取り込めないときは、何も壊さずに知らせる**
+
+- **手元の変更は消さない。** 取り込みは「早送り」だけ(`git pull --ff-only` と同じ)で、`stash` も `reset` もしない。次のときは、そのフォルダを **飛ばして**、理由と、そのまま貼り付けられる対処のコマンドを出す(ほかのフォルダは続ける)。
+  - 自分で変えたファイルが、更新で変わるファイルと重なる(重ならない変更は、残したまま取り込む)
+  - 更新で新しく入るファイルと同じ名前のファイルが、手元にある(`.gitignore` で無視しているファイルも上書きしない)
+  - 手元にだけあるコミットがあって、取得元と分かれている
+  - 特定の版に固定している(`git checkout <コミット>` のまま)か、取得元の決まっていない枝にいる
+- **ネットワークにつながっていない・`git` が無い** ときは、何も変えずに、そう知らせて終わる。
+- **エンジンだけが動いている** ときは、そのエンジンを飛ばす(止めてから、もう一度実行する)。
+- **書き換えられないファイルがある**(ほかのアプリが開いている など)ときは、途中まで書き換えた分を元に戻して、そう知らせる(そのアプリを閉じてから、もう一度実行する)。
+- **途中で止まったら、もう一度実行する。** 取り込んだ後の setup / install が残っていれば、続きから行う。
+
+**`update` が触らないもの**
+
+- **モデル**: 新しくするのは、コードと Python の環境だけ。モデルの作り直しが要る更新(そのエンジンの README / 更新履歴に書いてある)のときは、下の表の「モデルの更新があるときだけ」のコマンドを実行する。
+- **AivisSpeech**(配布版)、**ライト版の画像と音楽のエンジン**(`sdcpp`・`acecpp`。setup が入れた版のまま使う)、**同梱 LLM**: 対象にしない。
+- **入れていないエンジン**: 足さない(足すのは `setup`)。
+- **ZIP で入れたスタジオ**(`.git` が無い)の本体: 更新できない(新しい版の ZIP を展開し直すか、`git clone` で入れ直す)。エンジンは更新する。
+
+`update.bat` / `update.sh` が入る前の版から上げるときは、最初の 1 回だけ、スタジオのフォルダで `git pull` してから実行する。
+
+### 手で更新する(update を使えないとき)
+
+`update` がしていることを、自分で行う手順。エンジンは、そのフォルダで `git pull` して、**そのエンジンのセットアップをもう一度**実行する(済んでいる所は飛ばすので、短く終わる)。
 
 **更新の前に、管理役を止める**(`run.bat` の画面で `Ctrl+C`)。`studio.local.toml` の `dir` で別の場所を指しているエンジンは、その場所のフォルダで行う。
 
@@ -619,7 +674,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 | MiniMax-H3-Image | `components\minimax-h3-image-server` | `git pull` → `uv pip install --python .venv\Scripts\python.exe -r requirements-windows.txt`(Linux: `uv pip install --python .venv/bin/python -r requirements.txt`)→ モデルの更新があるときだけ `.venv\Scripts\python.exe scripts\prepare_models.py`(Linux: `.venv/bin/python scripts/prepare_models.py`) |
 | ACE-Step | `components\ACE-Step-1.5-fast` | `git pull` → `.\setup.bat --12gb`(Linux: `./setup.sh --12gb --no-client`)。XL モデルも入れているなら `--12gb` を外す |
 | AivisSpeech | `components\AivisSpeech-Engine` | git ではない(配布版)。フォルダを消して、Studio の `setup` をもう一度実行すると、取得し直す |
-| 制作エージェント | `creator_agent\`(同梱) | Studio 自身の更新(下の `git pull` → `setup --no-models`)で一緒に新しくなる。v2.4 までの `components\agent` は使わなくなったので消してよい |
+| 制作エージェント | `creator_agent\`(同梱) | Studio 自身の更新(`update`、または下の `git pull` → `setup --no-models`)で一緒に新しくなる。v2.4 までの `components\agent` は使わなくなったので消してよい |
 
 たとえば Windows で MiniMax-H3 を更新するなら:
 
@@ -640,7 +695,7 @@ git pull
 .\setup.bat --no-models
 ```
 
-`--no-models` は管理役の環境(`.venv`)の更新と、足りないエンジンの取り込み、各エンジンの環境の確認(済んでいれば短く終わる)をする。エンジンのモデルは触らない。
+`--no-models` は管理役の環境(`.venv`)の更新と、足りないエンジンの取り込み、各エンジンの環境の確認(済んでいれば短く終わる)をする。エンジンのモデルは触らない。(`update` は、足りないエンジンを取り込まない。入っているものだけを対象にして、同じことをする。)
 
 setup は入っている版(フル版かライト版か)のまま進める(フル版のエンジンが入っていれば、ライト版にするかは聞かない)。以前の setup でライト版に切り替わってしまった PC は、`setup.bat --full`(Linux は `./setup.sh --full`)でフル版に戻せる(LITE の目印と、setup が書いた `[edition]`・`H3_PROFILE` の行を外す。入っているフル版のエンジンと重みは使い、無いものは入れる)。`--full` は最初に、足りないものと取得の量を見せて聞く(Enter は「いいえ」。`--yes` なら聞かずに進む)。最初からライト版だった PC では大きなダウンロードで、画像 約 123GB・音楽 約 15GB・動画の int8 約 152GB(`--no-ref` は約 85GB)です。
 

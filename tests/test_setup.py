@@ -1021,7 +1021,7 @@ class ExistingH3CacheTest(unittest.TestCase):
         (self.d / "scripts" / "prepare_lowvram.py").unlink()              # 2026-11-18 より古いエンジン
         self.assertIsNone(S.plan_existing_h3(self.d, True, {}, "linux"))
         S.ask_yes.assert_not_called()
-        self.assertIn("エンジンの更新(git pull)", self.text())
+        self.assertIn("update(update.bat / update.sh。README の「更新(スタジオとエンジン)」)で更新してから", self.text())
 
     def test_a_big_ram_host_is_only_told_how(self):
         """Linux で RAM 48GB 以上なら、エンジンが起動時に bf16 から作れる。prepare は bf16 の重みを消すので勧めず、残すコマンドだけを出す。"""
