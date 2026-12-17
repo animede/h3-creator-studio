@@ -3,7 +3,15 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.2.0 (2026-12-17 JST)** — adds `update.bat` / `update.sh`, which update the studio and its installed engines in one go. A new version of the video engine (MiniMax-H3) also makes video faster on low-VRAM PCs.
+**Latest: v3.3.0 (2026-12-17 JST)** — adds `[llm] resident`, a setting that keeps the bundled LLM on the GPU. Fixes prompt enhancement in the Video tab failing on fresh installs with "the official skill reference ... was not found".
+
+- **Keep the bundled LLM resident on the GPU** (`resident = "auto"`, or the GiB to give the LLM, under `[llm]` in `studio.local.toml`): the bundled LLM is loaded onto the GPU at startup and stays there; the video and other engines get only the remaining VRAM. The creator agent answers at once even in the middle of a generation, at the cost of somewhat slower generation (agent quality or generation time: your choice). The default is `off`, and without the setting the studio runs exactly as before. `auto` decides by total VRAM (a 12GB card runs 26B A4B without the expert cache in about 4GB, a 16GB card in about 7GB; E4B / 12B are loaded fully). Combinations that leave the engines under 6GB (an 8GB card, 12GB + E4B and so on) are refused and the studio runs as before. The engine panel shows a "Resident on GPU x GiB" tag. Dev-box emulation on 2026-12-17 (a 48GB card made to look like 16GB / 12GB, 26B A4B): at 16GB a 5-second video takes the same 32.5 s and a chat reply during generation takes 11.5 s (12 tokens/s); at 12GB a video goes from 32.5 to 36.6 s (+13%, decode 10 to 15 s). See the `resident` row in "[Configuration](#configuration)".
+- **The official skill reference for video prompt enhancement is fetched automatically**: since August 2026 the video engine (MiniMax-H3) has needed three files of the official skill (`skills_cache\h3-prompt-writing`) to enhance prompts, but the studio's setup and update never fetched them, so on a fresh install the Video tab's enhance failed with "the official skill reference ... was not found. Fetch it first with ...". Now, when you press enhance, at the end of setup and at the end of `update.bat`, the studio fetches them with the engine's own script if they are missing (a few seconds, once). If the fetch fails, it says so with the command to run by hand. Confirmed on a Windows RTX 4060 Laptop 8GB (lite edition).
+
+- To move up from v3.2.0, double-click `update.bat` (`./update.sh` on Linux). From v3.1.0, run `git pull` in the studio folder once first, then `update.bat`. No extra model downloads.
+- Not yet confirmed: `resident` measured on real 12GB / 16GB cards (on a real 8GB card, only that the refusal warning shows and the studio runs as before).
+
+**Added in 3.2.0 (2026-12-17)** — adds `update.bat` / `update.sh`, which update the studio and its installed engines in one go. A new version of the video engine (MiniMax-H3) also makes video faster on low-VRAM PCs.
 
 - **Update everything with `update.bat`**: double-click `update.bat` in the studio folder (`./update.sh` on Linux) to update the studio and each installed engine (separate git clones under `components\`) in turn. Until now `git pull` in the studio folder left the engines old. Local changes are never discarded; a folder that cannot be updated is skipped with the reason and a command to fix it. See "[Updating (the Studio and the engines)](#updating-the-studio-and-the-engines)".
 - **Faster video on low-VRAM PCs** (video engine update): the VAE decodes several tiles per pass, so decoding, which used to take 43-115 s depending on free RAM, now takes about 43-49 s. The per-scene preparation (text-encoder reload, reference-image encode) is lighter too. On a Windows RTX 4060 Laptop 8GB (GPU at about 35 W), music-video scenes after the first go from about 228 s to about 193 s each. A decode failure after unloading is also fixed. `update.bat` updates the video engine as well.
@@ -645,7 +653,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.2.0、1a2b3c4、2026-12-17)
+[スタジオ本体] 更新はありません(v3.3.0、1a2b3c4、2026-12-17)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
