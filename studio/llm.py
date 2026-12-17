@@ -56,24 +56,38 @@ MODELS = {
 # 12B(密、Q4_0 約 7.6GB)は VRAM 8GB 級で E4B より大きく正確(dev.to の実測: 4 ツール 500 問で 12B 485 / E4B 思考あり 435)。思考は要らない(速さ優先)
 MOE_MIN_RAM_HINT = "RAM 32GB 以上"
 # MoE のモデルの載せ方: (必要な空き VRAM MiB, llama-server の追加の引数, 説明)。上から順に、空きが収まる最初のもの。どれにも収まらなければ CPU 専用。
-# 数値は実測(gemma-4-26b-a4b-low-vram-guide: 4GB 級 3.7GB / 6GB 級 6.1GB / 8GB 級 7.8GB / 全部 GPU 12.4GB)に、KV と計算用の余白を足したもの
+# 数値は、投影ファイル(mmproj)を GPU に置かないときに実際に使う量(nvidia-smi のプロセスの使用量。文脈 32k。2026-12-17 に RTX PRO 5000 で実測:
+# 全部 GPU 12.25GB / キャッシュ 3.9GB 7.54GB(まとめ読み 2048 は 8.07GB)/ キャッシュ 2.6GB 6.24GB(6.77GB)/ キャッシュなし 3.64GB(4.17GB))に
+# 0.15GB ほどの余白を足したもの。投影ファイルを GPU に置くときは MMPROJ_MIB を足して判定する(moe_args)。
+# 「キャッシュ 1GB + KV q8_0」の級は、同じ実測でキャッシュなしより遅かった(20 t/s 対 43 t/s)ので外した。
 # まとめ読み(prefill)の単位。エキスパートを RAM に置く級では、まとめ読みのたびに重みを GPU に送るので、単位を大きくして送る回数を減らす
 # (2026-12-04 の実測、エージェントの 6,335 トークン: キャッシュ 2.6GB 12.9 → 6.3 秒、キャッシュなし 17.7 → 7.9 秒。docs/llm-26b-tiers-20261204.md)。
 # 計算用の領域が約 0.5GB 増える。キャッシュを削って入れると生成が 20〜30% 落ち、ふだんのターン(読み込みは増えた分だけ、生成は毎回)では
 # かえって遅くなったので、キャッシュは削らず、VRAM に余裕があるときだけ足す(しきい値 = 使う量 + 約 0.3GB)。
 BIG_UBATCH = ["-ub", "2048", "-b", "2048"]
 MOE_TIERS = (
-    (13500, [], "全部 GPU"),
-    (9100, ["-cmoe", "--moe-cache-mib", "3900"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 3.9GB をキャッシュ、まとめ読み 2048"),
-    (8800, ["-cmoe", "--moe-cache-mib", "3900"], "エキスパートは CPU、VRAM に 3.9GB をキャッシュ"),
-    (7800, ["-cmoe", "--moe-cache-mib", "2600"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 2.6GB をキャッシュ、まとめ読み 2048"),
-    (7000, ["-cmoe", "--moe-cache-mib", "2600"], "エキスパートは CPU、VRAM に 2.6GB をキャッシュ"),
-    (4700, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0、まとめ読み 2048"),
-    (4600, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"], "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0"),
-    (4400, ["-cmoe"] + BIG_UBATCH, "エキスパートは CPU(キャッシュなし)、まとめ読み 2048"),
-    (3900, ["-cmoe"], "エキスパートは CPU(キャッシュなし)"),
+    (12400, [], "全部 GPU"),
+    (8200, ["-cmoe", "--moe-cache-mib", "3900"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 3.9GB をキャッシュ、まとめ読み 2048"),
+    (7700, ["-cmoe", "--moe-cache-mib", "3900"], "エキスパートは CPU、VRAM に 3.9GB をキャッシュ"),
+    (6900, ["-cmoe", "--moe-cache-mib", "2600"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 2.6GB をキャッシュ、まとめ読み 2048"),
+    (6400, ["-cmoe", "--moe-cache-mib", "2600"], "エキスパートは CPU、VRAM に 2.6GB をキャッシュ"),
+    (4300, ["-cmoe"] + BIG_UBATCH, "エキスパートは CPU(キャッシュなし)、まとめ読み 2048"),
+    (3800, ["-cmoe"], "エキスパートは CPU(キャッシュなし)"),
 )
-MMPROJ_ON_GPU_MIN_MIB = 7000   # これより小さい級では、投影ファイル(1.2GB)を CPU に置く
+MMPROJ_MIB = 1300              # 投影ファイル(mmproj-F16、1.2GB)を GPU に置くときに増える VRAM(実測 1.29GB)
+# 同梱 LLM を GPU に置いたままにする([llm] resident)。生成の間も降ろさず、エンジンには残りの VRAM だけを利用枠として渡す。
+# auto のときに LLM が使ってよい VRAM(MiB)を、総 VRAM(MiB)の級で決める(上から順に、総 VRAM がその値以上の最初のもの)。
+# 2026-12-17 の開発機の模擬(MV の 1 場面、ライト版の構成): 16GB + キャッシュ 2.6GB(投影は CPU)は動画の損なし、12GB + キャッシュなしは +14%、
+# 16GB + キャッシュ 3.9GB(残り 5.5GB)はデコードが 5 倍かかって使えない。
+RESIDENT_AUTO_MIB = (
+    (40 * 1024, 13700),    # 40GB 以上: 全部 GPU(投影も GPU)
+    (22 * 1024, 9500),     # 24GB 級: キャッシュ 3.9GB + まとめ読み(投影も GPU)
+    (14 * 1024, 7000),     # 16GB 級: キャッシュ 2.6GB + まとめ読み(投影は CPU)。エンジンには約 8GB が残る
+    (10 * 1024, 4400),     # 12GB 級: キャッシュなし + まとめ読み(投影は CPU)。エンジンには約 6.5GB が残る
+)
+RESIDENT_DENSE_MIB = {"e4b": 5600, "12b": 8700}      # 密なモデルを全部 GPU に載せたときの VRAM(Q4_0 + 文脈 32k + 投影)
+RESIDENT_OTHER_MIB = 1200        # 画面表示・ドライバなど、エンジンにも LLM にも渡せない分(Windows の WDDM で約 1GB)
+RESIDENT_MIN_ENGINE_MIB = 6000   # エンジンに最低これだけ残す(ライト版の動画の構成が動く下限。残り 5.5GB ではデコードが 5 倍かかった)
 IMAGE_MAX_SIDE = 1024      # LLM に渡す画像は、長辺をこれまでに縮める
 FIT_TARGET_MIB = 1536      # --fit が GPU に残す余白(MiB)
 N_CTX = 32768             # 画像 edit のプロンプト強化が 1 万トークンを超えるので 8192 では足りず、制作エージェント(26B は固定部分だけで約 1 万)には 16384 でも狭かった。
@@ -282,16 +296,53 @@ def model_of(cfg: Settings) -> dict:
 
 def moe_args(free_mib: Optional[int], mmproj: bool = False) -> Optional[list]:
     """MoE のモデル(26B A4B)を GPU で動かすときの追加の引数(MOE_TIERS)。空き VRAM が分からなければ全部 GPU。どの級にも収まらなければ None(CPU 専用)。
-    小さい級で投影ファイルを付けるときは、投影を CPU に置く(1.2GB を VRAM から外す)。"""
+    投影ファイルを付けるときは、級(キャッシュの大きさ)を優先し、その級に投影の分(MMPROJ_MIB)も収まれば投影も GPU、収まらなければ投影を CPU に置く。"""
     if free_mib is None:
         return list(MOE_TIERS[0][1])
     for need, args, _ in MOE_TIERS:
         if free_mib >= need:
-            out = list(args)
-            if mmproj and need < MMPROJ_ON_GPU_MIN_MIB:
-                out += ["--no-mmproj-offload"]
-            return out
+            if mmproj and free_mib < need + MMPROJ_MIB:
+                return list(args) + ["--no-mmproj-offload"]
+            return list(args)
     return None
+
+
+def parse_resident(value) -> Optional[Union[str, int]]:
+    """[llm] resident の値。off / 空 → None(今までどおり)。auto / on → "auto"(総 VRAM の級で決める)。数 → LLM が使ってよい VRAM(GiB → MiB)。"""
+    v = str(value if value is not None else "off").strip().lower()
+    if v in ("", "off", "false", "no", "0"):
+        return None
+    if v in ("auto", "on", "true", "yes"):
+        return "auto"
+    try:
+        return int(float(v) * 1024)
+    except ValueError:
+        log.warning("[llm] resident = %r は読めません(off / auto / GiB の数)。off として扱います", value)
+        return None
+
+
+def resident_budget_mib(setting, total_mib: Optional[int], model: dict) -> tuple:
+    """LLM を GPU に置いたままにするとき、LLM が使ってよい VRAM(MiB)。(MiB, None) か (None, 断る理由)。
+    auto は RESIDENT_AUTO_MIB(MoE)か RESIDENT_DENSE_MIB(密なモデル)。数で指定されたらそれ。どちらも、エンジンに RESIDENT_MIN_ENGINE_MIB が残らなければ断る。"""
+    if setting is None:
+        return None, None
+    if not total_mib:
+        return None, "総 VRAM が分からない(nvidia-smi が無い)ので、LLM を GPU に置いたままにはしません"
+    if setting == "auto":
+        if model.get("moe"):
+            budget = next((mib for floor, mib in RESIDENT_AUTO_MIB if total_mib >= floor), None)
+        else:
+            budget = RESIDENT_DENSE_MIB.get(model.get("key"))
+        if budget is None:
+            return None, f"{model['label']} を GPU に置いたままにするには総 VRAM が足りません({total_mib // 1024}GiB)"
+    else:
+        budget = int(setting)
+    left = total_mib - RESIDENT_OTHER_MIB - budget
+    if left < RESIDENT_MIN_ENGINE_MIB:
+        hint = "" if model.get("moe") else "(26B A4B は VRAM を小さく抑えられます: [llm] model = \"26b-a4b\")"
+        return None, (f"{model['label']} に VRAM {budget / 1024:.1f}GiB を渡すと、エンジンに {max(0, left) / 1024:.1f}GiB しか残らないので"
+                      f"(最低 {RESIDENT_MIN_ENGINE_MIB / 1024:.0f}GiB)、GPU に置いたままにはしません{hint}")
+    return budget, None
 
 
 def moe_tier_label(free_mib: Optional[int]) -> str:
@@ -396,11 +447,15 @@ def shrink_image(data: bytes, mime: str, max_side: int = IMAGE_MAX_SIDE) -> tupl
 
 
 def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: bool = False, mmproj: Optional[Path] = None,
-                  model: Optional[dict] = None, free_mib: Optional[int] = None, slot_dir: Optional[Path] = None) -> list:
+                  model: Optional[dict] = None, free_mib: Optional[int] = None, slot_dir: Optional[Path] = None,
+                  resident_mib: Optional[int] = None) -> list:
     """cpu_only: CUDA 版の llama-server を、GPU に 1 層も載せずに起動する(環境変数 CPU_ONLY_ENV と組み合わせる)。
     mmproj: 画像・音声を読む投影ファイル(あれば付ける。CPU 専用でも付ける)。
-    model: MODELS の 1 つ(無ければ E4B)。MoE のモデルは --fit でなく MOE_TIERS で載せ方を決める(free_mib = 空き VRAM)。思考は model["reasoning"]。"""
+    model: MODELS の 1 つ(無ければ E4B)。MoE のモデルは --fit でなく MOE_TIERS で載せ方を決める(free_mib = 空き VRAM)。思考は model["reasoning"]。
+    resident_mib: GPU に置いたままにするときに LLM が使ってよい VRAM。MoE はその中に収まる級(空き VRAM ではなく)、密なモデルは全部 GPU(--fit は使わない)。"""
     model = model or MODELS["e4b"]
+    if resident_mib is not None:
+        free_mib = resident_mib
     cmd = [str(exe), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(port), "-c", str(model.get("ctx") or N_CTX),
            "-t", str(max(4, (os.cpu_count() or 8) // 2)), "--reasoning", "on" if model.get("reasoning") else "off",
            "--reasoning-format", "auto"]            # 思考は reasoning_content に分け、content には答えだけ(要求ごとに enable_thinking で思考を足されても崩れない)
@@ -416,6 +471,8 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
             cmd += ["-ngl", "0", "--fit", "off"]
         else:
             cmd += ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off"] + extra
+    elif gpu and resident_mib is not None:
+        cmd += ["-ngl", "99", "--fit", "off"]
     elif gpu:
         if mode == "auto":     # 空き VRAM に入る層数だけ GPU へ(他のエンジンが載っていても共存できる)
             cmd += ["--fit", "on", "--fit-target", str(FIT_TARGET_MIB)]
@@ -495,11 +552,37 @@ class Llm:
         self._start_lock = asyncio.Lock()
         self._keep_gpu: Optional[bool] = None      # keeps_gpu の結果(総 VRAM は変わらないので 1 回だけ調べる)
         self._slot_name: Optional[str] = None      # いまの子プロセスの KV キャッシュの保存ファイル名(None = 保存しない)
+        self.resident_mib: Optional[int] = None    # GPU に置いたままにするときに使ってよい VRAM([llm] resident。configure_resident が決める。None = 今までどおり)
         self.kv_restored = 0                       # 最後の起動で戻せた KV のトークン数(画面・検査用)
 
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def resident(self) -> bool:
+        return self.resident_mib is not None
+
+    def configure_resident(self, total_mib: Optional[int]) -> Optional[str]:
+        """[llm] resident を読み、LLM を GPU に置いたままにできるか決める(起動時に 1 回)。できなければ理由を返す(今までどおり動く)。"""
+        setting = parse_resident(self.cfg.llm.get("resident"))
+        if setting is None:
+            return None
+        try:
+            model = model_of(self.cfg)
+        except LlmError as e:
+            return e.message
+        if not use_gpu(self.mode):
+            return "GPU を使わない設定([llm] gpu = off か nvidia-smi が無い)なので、LLM を GPU に置いたままにはしません"
+        ram = host_ram_gib()
+        if model["min_ram_gib"] and ram is not None and ram < model["min_ram_gib"]:
+            return f"{model['label']} は {MOE_MIN_RAM_HINT} の PC 向けです(この PC は {ram:.0f}GB)。GPU に置いたままにはしません"
+        budget, why = resident_budget_mib(setting, total_mib, model)
+        if budget is None:
+            return why
+        self.resident_mib = budget
+        self._keep_gpu = True
+        return None
 
     def running(self) -> bool:
         return self._external or (self._proc is not None and procman.is_alive(self._proc))
@@ -564,6 +647,8 @@ class Llm:
             return self.base_url
 
     async def keeps_gpu(self) -> bool:
+        if self.resident:
+            return True
         if self._keep_gpu is None:
             self._keep_gpu = await asyncio.to_thread(keeps_gpu, self.cfg) if await asyncio.to_thread(use_gpu, self.mode) else False
             if self._keep_gpu:
@@ -599,7 +684,7 @@ class Llm:
     async def _start(self) -> None:
         gpu = await asyncio.to_thread(use_gpu, self.mode)
         # GPU の仕事が走っている(待っている)間は、GPU を隠して CPU だけで動かす(VRAM に余裕がある PC では GPU のまま)
-        cpu_only = gpu and bool(self.busy()) and not await self.keeps_gpu()
+        cpu_only = gpu and bool(self.busy()) and not await self.keeps_gpu()      # GPU に置いたまま(resident)なら、いつも GPU
         model = model_of(self.cfg)
         ram = host_ram_gib()
         if model["min_ram_gib"] and ram is not None and ram < model["min_ram_gib"]:
@@ -630,9 +715,11 @@ class Llm:
             log.warning("%s(画像・音声は読めません。テキストの chat は動きます)", e.message)
             mmproj = None
         free = await asyncio.to_thread(smi_mib, "free")
-        log.info("LLM: %s / %s%s / GPU 設定 %s%s / 空き VRAM %s MiB%s", exe, gguf.name, f" + {mmproj.name}" if mmproj else "", self.mode,
+        tier = self.resident_mib if self.resident else free
+        log.info("LLM: %s / %s%s / GPU 設定 %s%s / 空き VRAM %s MiB%s%s", exe, gguf.name, f" + {mmproj.name}" if mmproj else "", self.mode,
                  "(GPU の仕事の間は CPU 専用)" if cpu_only else "", free,
-                 f" / {model['label']}: {moe_tier_label(free)}" if model["moe"] and gpu and not cpu_only else "")
+                 f" / GPU に置いたまま(VRAM {self.resident_mib / 1024:.1f}GiB まで)" if self.resident else "",
+                 f" / {model['label']}: {moe_tier_label(tier)}" if model["moe"] and gpu and not cpu_only else "")
         try:
             await self._spawn(exe, gguf, gpu, cpu_only, mmproj)
         except LlmError as e:
@@ -648,7 +735,8 @@ class Llm:
         free = await asyncio.to_thread(smi_mib, "free") if gpu and not cpu_only else None
         model = model_of(self.cfg)
         slot_dir = self._slot_dir()
-        cmd = build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model, free, slot_dir)
+        cmd = build_command(exe, gguf, self.port, gpu, self.mode, cpu_only, mmproj, model, free, slot_dir,
+                            self.resident_mib if gpu and not cpu_only else None)
         self._slot_name = kv_slot_name(gguf, cmd) if slot_dir else None
         spec = LlmSpec(dir=exe.parent, port=self.port, label=f"LLM({model['label']})", cmd=cmd,
                        env_add=dict(CPU_ONLY_ENV) if cpu_only else {})
@@ -735,7 +823,7 @@ class Llm:
         """止めてよい待機中の子プロセスか(自分で起動した・使っている chat が無い・起動中でも止めている最中でもない)。RAM の少ない PC で、
         GPU の仕事の前に止めるのに使う(次の chat で起動し直す)。"""
         return (self._proc is not None and not self._external and self._users == 0 and not self._starting and not self._releasing
-                and procman.is_alive(self._proc))
+                and not self.resident and procman.is_alive(self._proc))
 
     def panel(self) -> dict:
         """エンジンの欄に出す軽い状態(nvidia-smi を呼ばない): state = stopped / starting / ready-gpu / ready-cpu、RAM(プロセスの RSS)、VRAM(分からないので null)。"""
@@ -750,7 +838,9 @@ class Llm:
         return {"label": "同梱 LLM", "state": state, "external": self._external, "port": self.port, "in_use": self._users,
                 "model": str(self.cfg.llm.get("model") or "e4b").strip().lower(),      # 画面のモデルの欄が、エージェントからの切り替えに追いつくため
                 "waiting_gpu": self._waiting > 0,
-                "rss_mib": round(rss / 1048576) if rss else None, "vram_mib": None, "can_stop": bool(self._proc is not None and not self._external),
+                "rss_mib": round(rss / 1048576) if rss else None, "vram_mib": None,
+                "resident": self.resident, "resident_mib": self.resident_mib,      # GPU に置いたまま([llm] resident。画面に札を出す。止めるボタンは出さない)
+                "can_stop": bool(self._proc is not None and not self._external and not self.resident),
                 "error": self._error, "download": dict(self._download) if self._download else None,
                 "storage": storage.simple_state("llm", self.cfg)}       # 外付けに置いたとき(内蔵なら null)
 
@@ -898,5 +988,5 @@ class Llm:
                 "free_vram_mib": smi_mib("free"), "starts": self.starts, "port": self.port,
                 "gguf": str(gguf) if gguf else None, "mmproj": str(mmproj) if mmproj else None, "binary": str(binary) if binary else None,
                 "in_use": self._users, "gpu_work": bool(self.busy()), "waiting_gpu": self._waiting > 0, "low_ram": self.low_ram,
-                "keep_gpu": self._keep_gpu, "error": self._error,
+                "keep_gpu": self._keep_gpu, "resident": self.resident, "resident_mib": self.resident_mib, "error": self._error,
                 "download": dict(self._download) if self._download else None}

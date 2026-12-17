@@ -37,6 +37,7 @@ def _read_toml(path: Path) -> dict:
 LLM_DEFAULTS = {"port": 8701, "gpu": "auto", "gguf": "", "mmproj": "", "llama_server": "", "tools_dir": "components/llm",
                 "model": "e4b", "reasoning": "auto",      # model = "e4b"(既定)/ "12b" / "26b-a4b"(studio/llm.py の MODELS)。reasoning = auto(モデルの既定)/ on / off
                 "keep_gpu": "auto",       # 生成中も LLM を GPU に置いたままにするか。auto = 総 VRAM 64GB 以上の PC だけ / on / off
+                "resident": "off",        # LLM を起動時に GPU へ載せて置いたままにし、エンジンには残りの VRAM だけを渡す。off / auto / GiB の数(studio/llm.py)
                 "save_kv": "on"}          # LLM を入れ替える前後で KV キャッシュを保存・復元する(<tools_dir>/slots、26B で 1 ファイル約 1.2GB)。off で使わない
 # 編集タブの書き出しの AI 拡大(studio/upscale.py)。tools_dir = 道具(Real-ESRGAN・RTX VSR の venv)の置き場所、max_edge = 拡大後の長辺の上限(px)
 UPSCALE_DEFAULTS = {"tools_dir": "components/upscale", "max_edge": 3840, "rtxvsr_quality": "ULTRA"}

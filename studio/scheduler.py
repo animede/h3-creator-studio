@@ -29,6 +29,10 @@ log = logging.getLogger("studio.scheduler")
 
 STATES = ("stopped", "starting", "ready", "unloaded", "stopping", "error")
 GPU_FREE_MARGIN_MIB = 1536     # 空き確認: 基準 + 1.5GiB まで下がれば OK(share の判定の余白も同じ)
+# 同梱 LLM を GPU に置いたまま(exclusive。[llm] resident)のとき、エンジンの利用枠 = 総 VRAM − 基準(LLM と他のアプリの使用量)− この余白。
+# share の 1.5GiB より小さいのは、載せるエンジンが 1 つだけで、H3 の利用枠からはさらに CUDA の文脈の分(components.H3_OVERHEAD_GIB)を引くため
+# (2026-12-17 の模擬: 12GB + キャッシュなしの 26B で、この計算の上限 6.4GB は +10%、1GB 小さい 5.5GB はデコードが 5 倍だった)
+RESIDENT_LLM_MARGIN_MIB = 512
 GPU_FREE_WAIT_S = 60
 SHARE_MIN_TOTAL_MIB = 40 * 1024     # auto: 総 VRAM がこれ以上なら share
 
@@ -177,6 +181,8 @@ class Scheduler:
         # RAM の少ない PC: 切り替えで降ろしたエンジンのプロセスも止める([gpu] stop_on_switch。main が起動時に決める)。降ろしただけのプロセスは
         # RAM を持ったままで、RAM 16GB の PC では次のエンジンの読み込みの途中で、エラーも出さずに落ちていた(2026-11-28、T2I の後の MV)
         self.stop_on_switch = False
+        # 同梱 LLM を GPU に置いたまま([llm] resident。main が LLM を起動してから True にする): exclusive でも、エンジンに残りの VRAM を利用枠として渡す
+        self.llm_resident = False
         self.residents: dict = {}                # GPU に載っているエンジンの名前 -> Resident(exclusive では高々 1 つ)
         self.baseline_mib: Optional[int] = None
         self.operations: dict = {}
@@ -562,6 +568,13 @@ class Scheduler:
             return None
         return max(0, self.total_mib - self._baseline() - GPU_FREE_MARGIN_MIB)
 
+    def resident_llm_budget_mib(self) -> Optional[int]:
+        """exclusive で同梱 LLM を GPU に置いたままのとき、1 つだけ載せるエンジンに渡す利用枠: 総 VRAM − 基準(LLM 込み)− 余白。
+        基準は、どのエンジンも載っていないときの使用量なので、先に起動した LLM の分が入っている。総 VRAM か基準が分からなければ None(渡さない)。"""
+        if not self.llm_resident or self.mode == "share" or not self.total_mib or self.baseline_mib is None:
+            return None
+        return max(0, self.total_mib - self.baseline_mib - RESIDENT_LLM_MARGIN_MIB)
+
     def _pinned(self, c: Component) -> bool:
         """降ろせないエンジン(止められない外部の ACE など)。"""
         return c.external and not c.spec.can_unload
@@ -825,9 +838,14 @@ class Scheduler:
                 op.add(f"{spec.label} は既に動いているので、そのまま使います")
             else:
                 budget_env, note = {}, ""
+                resident_budget = self.resident_llm_budget_mib() if spec.uses_gpu else None
                 if self.mode == "share" and spec.uses_gpu:      # share: 利用枠を環境変数でエンジンへ渡す(エンジンはその範囲に収まるよう自分で選ぶ)
                     c.budget_mib = self._budget_of(c)
                     budget_env, note = spec.budget_env(c.budget_mib), f"VRAM の利用枠 {c.budget_mib / 1024:.1f}GiB。"
+                elif resident_budget is not None:               # exclusive で同梱 LLM を GPU に置いたまま: 残りの VRAM を利用枠にして渡す
+                    c.budget_mib = resident_budget
+                    budget_env, note = spec.budget_env(c.budget_mib), f"同梱 LLM を GPU に置いたままなので、VRAM の利用枠は {c.budget_mib / 1024:.1f}GiB。"
+                if note:
                     small = (getattr(spec, "budget_note", None) or (lambda mib: None))(c.budget_mib)       # 利用枠が構成に要る量より小さい(落とさずに知らせる)
                     if small:
                         log.warning("%s: %s", spec.label, small)

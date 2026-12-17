@@ -388,7 +388,8 @@ function renderLlm(l) {
   if (!llmRow) {
     const row = el("div", "row");
     llmRow = { label: el("span", "label", t("同梱 LLM")), badge: el("span", "badge"), ext: el("span", "tag ext", t("外部")),
-      port: el("span", "meta"), rss: el("span", "meta"), dl: el("span", "meta"), btns: el("span", "btns"), store: buildStoreBox("llm") };
+      res: el("span", "tag", t("GPU に常駐")), port: el("span", "meta"), rss: el("span", "meta"), dl: el("span", "meta"), btns: el("span", "btns"), store: buildStoreBox("llm") };
+    llmRow.res.title = t("起動時に GPU へ載せて置いたままにしています([llm] resident)。エンジンには残りの VRAM だけを渡します");
     llmRow.bStop = el("button", "", LANG === "en" ? "Stop" : "停止");      // i18n-skip エンジンの行と同じ(状態の「停止」と鍵を分ける)
     llmRow.bStop.title = t("止めても、次に LLM を使うときに自動で起動し直します");
     llmRow.bStop.onclick = async () => {
@@ -397,7 +398,7 @@ function renderLlm(l) {
     };
     llmRow.btns.append(llmRow.bStop);
     llmRow.model = buildLlmModelBox();
-    row.append(llmRow.label, llmRow.badge, llmRow.ext, llmRow.port, llmRow.rss, llmRow.dl, llmRow.btns, llmRow.store.box, llmRow.model.box);
+    row.append(llmRow.label, llmRow.badge, llmRow.ext, llmRow.res, llmRow.port, llmRow.rss, llmRow.dl, llmRow.btns, llmRow.store.box, llmRow.model.box);
     $("rows").append(row);
   }
   renderLlmModelBox(llmRow.model, l);
@@ -406,6 +407,8 @@ function renderLlm(l) {
   llmRow.badge.className = "badge " + (l.download ? "starting" : state.startsWith("ready") ? "ready" : state);
   llmRow.dl.textContent = l.download ? llmDownloadText(l.download) : "";
   llmRow.ext.hidden = !l.external;
+  llmRow.res.hidden = !l.resident;
+  if (l.resident) llmRow.res.textContent = t("GPU に常駐") + (l.resident_mib ? ` ${gib(l.resident_mib)} GiB` : "");
   llmRow.port.textContent = l.port ? `:${l.port}` : "";
   llmRow.rss.textContent = l.rss_mib != null ? `RSS ${gib(l.rss_mib)} GiB` : "";
   llmRow.rss.title = l.error || "";

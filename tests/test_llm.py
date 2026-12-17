@@ -111,25 +111,57 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(llm_mod.model_of(types.SimpleNamespace(llm={}))["key"], "e4b")       # 既定は今までどおり E4B
         with self.assertRaises(llm_mod.LlmError):
             llm_mod.model_of(types.SimpleNamespace(llm={"model": "70b"}))
+        # 級の数値は 2026-12-17 の実測(投影ファイルを GPU に置かないときのプロセスの使用量 + 余白)
         self.assertEqual(llm_mod.moe_args(None), [])                                            # 空きが分からなければ全部 GPU
         self.assertEqual(llm_mod.moe_args(20000), [])
-        self.assertEqual(llm_mod.moe_args(9000), ["-cmoe", "--moe-cache-mib", "3900"])          # キャッシュは削らない
-        self.assertEqual(llm_mod.moe_args(9500), ["-cmoe", "--moe-cache-mib", "3900", "-ub", "2048", "-b", "2048"])     # 余裕があればまとめ読みを大きく
-        self.assertEqual(llm_mod.moe_args(7500), ["-cmoe", "--moe-cache-mib", "2600"])
-        self.assertEqual(llm_mod.moe_args(7900), ["-cmoe", "--moe-cache-mib", "2600", "-ub", "2048", "-b", "2048"])
+        self.assertEqual(llm_mod.moe_args(7800), ["-cmoe", "--moe-cache-mib", "3900"])          # キャッシュは削らない
+        self.assertEqual(llm_mod.moe_args(8300), ["-cmoe", "--moe-cache-mib", "3900", "-ub", "2048", "-b", "2048"])     # 余裕があればまとめ読みを大きく
+        self.assertEqual(llm_mod.moe_args(6500), ["-cmoe", "--moe-cache-mib", "2600"])
+        self.assertEqual(llm_mod.moe_args(7000), ["-cmoe", "--moe-cache-mib", "2600", "-ub", "2048", "-b", "2048"])
         self.assertEqual(llm_mod.moe_args(4500), ["-cmoe", "-ub", "2048", "-b", "2048"])
         self.assertEqual(llm_mod.moe_args(4000), ["-cmoe"])
-        self.assertEqual(llm_mod.moe_args(7900, mmproj=True)[-1], "2048")                       # 7GB 級以上は投影も GPU
-        self.assertEqual(llm_mod.moe_args(4800, mmproj=True)[-1], "--no-mmproj-offload")
-        self.assertEqual(llm_mod.moe_args(5000, mmproj=True), ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0",
-                                                               "-ub", "2048", "-b", "2048", "--no-mmproj-offload"])
-        self.assertEqual(llm_mod.moe_args(4000), ["-cmoe"])
+        self.assertEqual(llm_mod.moe_args(9600, mmproj=True)[-1], "2048")                       # 級に投影の 1.3GB も収まれば投影も GPU
+        self.assertEqual(llm_mod.moe_args(7000, mmproj=True), ["-cmoe", "--moe-cache-mib", "2600", "-ub", "2048", "-b", "2048", "--no-mmproj-offload"])   # 収まらなければ投影は CPU(級は下げない)
+        self.assertEqual(llm_mod.moe_args(4000, mmproj=True), ["-cmoe", "--no-mmproj-offload"])
         self.assertIsNone(llm_mod.moe_args(2000))                                               # 収まらない → CPU 専用
-        self.assertEqual(llm_mod.moe_tier_label(9000), llm_mod.MOE_TIERS[2][2])
+        self.assertEqual(llm_mod.moe_tier_label(7800), llm_mod.MOE_TIERS[2][2])
+
+    def test_resident_setting_and_budget(self):
+        self.assertIsNone(llm_mod.parse_resident(None))
+        self.assertIsNone(llm_mod.parse_resident("off"))
+        self.assertEqual(llm_mod.parse_resident("auto"), "auto")
+        self.assertEqual(llm_mod.parse_resident(True), "auto")
+        self.assertEqual(llm_mod.parse_resident("7"), 7 * 1024)
+        self.assertIsNone(llm_mod.parse_resident("big"))                                        # 読めなければ off
+        moe, e4b, b12 = llm_mod.MODELS["26b-a4b"], {**llm_mod.MODELS["e4b"], "key": "e4b"}, {**llm_mod.MODELS["12b"], "key": "12b"}
+        self.assertEqual(llm_mod.resident_budget_mib(None, 16380, moe), (None, None))          # off
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 16380, moe)[0], 7000)             # 16GB 級: キャッシュ 2.6GB(投影は CPU)
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 12282, moe)[0], 4400)             # 12GB 級: キャッシュなし
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 24564, moe)[0], 9500)
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 49140, moe)[0], 13700)
+        self.assertIn("総 VRAM が足りません", llm_mod.resident_budget_mib("auto", 8188, moe)[1])   # 8GB 級は断る
+        self.assertIn("総 VRAM が分からない", llm_mod.resident_budget_mib("auto", None, moe)[1])
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 16380, e4b)[0], 5600)             # 密なモデルは全部 GPU
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 16380, b12)[0], 8700)
+        why = llm_mod.resident_budget_mib("auto", 12282, e4b)[1]                                 # 12GB + E4B はエンジンに 6GB 残らない
+        self.assertIn("しか残らない", why)
+        self.assertIn("26b-a4b", why)
+        self.assertEqual(llm_mod.resident_budget_mib(8 * 1024, 16380, moe)[0], 8 * 1024)       # 数で指定
+        self.assertIn("しか残らない", llm_mod.resident_budget_mib(10 * 1024, 16380, moe)[1])
+
+    def test_build_command_resident(self):
+        m = llm_mod.MODELS["26b-a4b"]
+        cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", mmproj=Path("/p.gguf"), model=m,
+                                    free_mib=30000, resident_mib=7000)
+        self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "2600",
+                                                   "-ub", "2048", "-b", "2048", "--no-mmproj-offload"])      # 空き VRAM ではなく、渡してよい量で級を決める
+        dense = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=llm_mod.MODELS["e4b"], resident_mib=5600)
+        self.assertEqual(dense[dense.index("-ngl"):], ["-ngl", "99", "--fit", "off"])           # 密なモデルは全部 GPU(--fit は使わない)
+        self.assertNotIn("--fit-target", dense)
 
     def test_build_command_moe_model(self):
         m = llm_mod.MODELS["26b-a4b"]
-        cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=9000)
+        cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=7800)
         self.assertEqual(cmd[cmd.index("--reasoning"):cmd.index("--reasoning") + 4], ["--reasoning", "on", "--reasoning-format", "auto"])
         self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "3900"])
         self.assertNotIn("--fit-target", cmd)
@@ -340,6 +372,26 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await llm.release_before_gpu())
             stop.assert_not_called()
 
+    def test_resident_llm_keeps_the_gpu_and_is_not_stopped(self):
+        """[llm] resident: 置いたままにできる PC では keeps_gpu が True になり、RAM の少ない PC の「待機中の LLM を止める」の対象にもならない。"""
+        llm = Llm(make_cfg(self.root, resident="auto", model="26b-a4b"), transport=chat_transport([]), poll_s=0.01, settle_s=0)
+        with mock.patch.object(llm_mod, "use_gpu", return_value=True), mock.patch.object(llm_mod, "host_ram_gib", return_value=64.0):
+            self.assertIsNone(llm.configure_resident(16380))
+        self.assertEqual((llm.resident, llm.resident_mib), (True, 7000))
+        self.assertTrue(asyncio.run(llm.keeps_gpu()))
+        with mock.patch.object(llm_mod.procman, "is_alive", return_value=True):
+            llm._proc, llm._gpu = fake_proc(), True
+            self.assertFalse(llm.idle_stoppable())
+            self.assertEqual((llm.panel()["resident"], llm.panel()["can_stop"]), (True, False))
+        # 置いたままにできない PC: 理由を返し、今までどおり
+        small = Llm(make_cfg(self.root, resident="auto", model="26b-a4b"), transport=chat_transport([]), poll_s=0.01, settle_s=0)
+        with mock.patch.object(llm_mod, "use_gpu", return_value=True), mock.patch.object(llm_mod, "host_ram_gib", return_value=16.0):
+            self.assertIn("RAM 32GB", small.configure_resident(16380))
+        self.assertFalse(small.resident)
+        off = Llm(make_cfg(self.root), transport=chat_transport([]), poll_s=0.01, settle_s=0)
+        self.assertIsNone(off.configure_resident(16380))
+        self.assertFalse(off.resident)
+
     def test_keeps_gpu_decision(self):
         cfg = make_cfg(self.root, keep_gpu="auto")
         self.assertTrue(llm_mod.keeps_gpu(cfg, 97887))              # 96GB 級: 生成中も GPU に置いたまま
@@ -369,8 +421,9 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cmd[cmd.index("--slot-save-path") + 1], "/s")
         self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), cmd), "gemma-26b-c32768-f16.bin")
         q8 = llm_mod.build_command(Path("/x/llama-server"), Path("/m/gemma-26b.gguf"), 8701, True, "auto", model=llm_mod.MODELS["26b-a4b"], free_mib=5000)
-        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), q8), "gemma-26b-c32768-q8_0.bin")     # KV の型が違う級とは混ぜない
         self.assertNotIn("--slot-save-path", q8)
+        q8 += ["-ctk", "q8_0", "-ctv", "q8_0"]        # KV を q8_0 にした起動(いまの級の表には無いが、ファイル名で型を分ける)
+        self.assertEqual(llm_mod.kv_slot_name(Path("/m/gemma-26b.gguf"), q8), "gemma-26b-c32768-q8_0.bin")     # KV の型が違う級とは混ぜない
 
     async def test_kv_cache_is_saved_before_stop_and_restored_after_start(self):
         """止める前に、いちばん長く読み込んだスロットの KV を保存し、起動したらスロット 0 に戻す。短すぎる・処理中のスロットは保存しない。"""

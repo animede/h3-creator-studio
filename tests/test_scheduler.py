@@ -387,3 +387,49 @@ class ClosedExternalTest(unittest.IsolatedAsyncioTestCase):
         await s.ensure("h3image")
         self.assertEqual(set(s.residents), {"h3image"})
         self.assertEqual(s.comps["h3"].state, "stopped")
+
+
+class ResidentLlmTest(unittest.IsolatedAsyncioTestCase):
+    """同梱 LLM を GPU に置いたまま([llm] resident)の exclusive: 載せるエンジンに、残りの VRAM を利用枠として渡す。"""
+
+    class FakeEnv(Fake):
+        def start(self, sp, extra_env=None):
+            self.calls.append(("start", sp.name, dict(extra_env or {})))
+            return super().start(sp)
+
+    def make(self, used_mib: int, resident: bool):
+        fake = self.FakeEnv()
+        h3 = spec("h3", port=11)
+        h3.budget_env = lambda mib: {"BUDGET": str(mib)}
+        specs = {"h3": h3, "aivis": spec("aivis", uses_gpu=False, can_unload=False, port=14)}
+        patches = [mock.patch.object(S, "http_get_json", fake.get), mock.patch.object(S, "http_post", fake.post),
+                   mock.patch.object(S.procman, "start", fake.start), mock.patch.object(S.procman, "stop", fake.stop),
+                   mock.patch.object(S.procman, "adopt_if_running", lambda sp: None),
+                   mock.patch.object(S.procman, "is_alive", lambda p: p is not None),
+                   mock.patch.object(S.procman, "log_tail", lambda n, k=20: "")]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        monitor = types.SimpleNamespace(snapshot=lambda: {"gpu": {"used_mib": used_mib, "total_mib": 16380}})
+        s = Scheduler(specs, monitor=monitor, poll_s=0.01, mode="exclusive", total_mib=16380)
+        s.llm_resident = resident
+        return s, fake
+
+    async def test_the_engine_gets_the_remaining_vram_as_its_budget(self):
+        s, fake = self.make(used_mib=7400, resident=True)          # LLM 約 6.8GB + 画面表示 0.6GB が載っている
+        await s.ensure("h3")
+        start = next(c for c in fake.calls if c[0] == "start")
+        self.assertEqual(start, ("start", "h3", {"BUDGET": str(16380 - 7400 - S.RESIDENT_LLM_MARGIN_MIB)}))
+        self.assertEqual(s.comps["h3"].budget_mib, 16380 - 7400 - S.RESIDENT_LLM_MARGIN_MIB)
+        self.assertEqual(s.gpu_resident, "h3")                      # exclusive の常駐の扱いは今までどおり
+
+    async def test_without_a_resident_llm_nothing_changes(self):
+        s, fake = self.make(used_mib=7400, resident=False)
+        await s.ensure("h3")
+        self.assertEqual(next(c for c in fake.calls if c[0] == "start"), ("start", "h3", {}))
+        self.assertIsNone(s.comps["h3"].budget_mib)
+
+    async def test_cpu_engines_get_no_budget(self):
+        s, fake = self.make(used_mib=7400, resident=True)
+        await s.ensure("aivis")
+        self.assertEqual(next(c for c in fake.calls if c[0] == "start"), ("start", "aivis", {}))

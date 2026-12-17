@@ -113,6 +113,7 @@ async def lifespan(app: FastAPI):
     sched.monitor = monitor
     monitor.start()
     sched.configure_gpu(settings.gpu_mode)       # exclusive / share を、総 VRAM(監視の最初の値)で決める
+    await _start_resident_llm(llm, sched, monitor)   # [llm] resident: LLM を先に GPU へ載せ、エンジンには残りの VRAM を渡す(載るまで待つ)
     runner.start()
     await sched.adopt_running()
     if "agent" in sched.comps and agent_installed(settings):      # 制作エージェントは入っていれば最初から動かす(CPU だけ)
@@ -130,6 +131,27 @@ async def lifespan(app: FastAPI):
     await llm.stop()
     monitor.stop()
     ledger.close()
+
+
+async def _start_resident_llm(llm, sched, monitor) -> None:
+    """[llm] resident のとき、同梱 LLM をエンジンより先に GPU へ載せて置いたままにする。LLM の分を含んだ VRAM の使用量を監視に読ませてから、
+    管理役の割り当て(scheduler)に知らせる(エンジンの利用枠 = 総 VRAM − その使用量 − 余白)。できないときは理由を記録して、今までどおり動く。"""
+    log_ = logging.getLogger("studio.main")
+    why = llm.configure_resident(getattr(sched, "total_mib", None))
+    if why:
+        log_.warning("同梱 LLM を GPU に置いたままにはしません: %s", why)
+        return
+    if not llm.resident:
+        return
+    try:
+        await llm.ensure_running(projector=True)       # 投影ファイルがあれば最初から付ける(後から付け直すと VRAM の使用量が変わる)
+    except Exception as e:  # noqa: BLE001  LLM が無くても管理役は動く
+        llm.resident_mib = None
+        log_.warning("同梱 LLM を GPU に載せられなかったので、今までどおり必要なときに起動します: %s", e)
+        return
+    await asyncio.to_thread(monitor.poll)              # LLM が取った VRAM を、エンジンの利用枠の基準に入れる
+    sched.llm_resident = True
+    log_.info("同梱 LLM を GPU に置いたままにします(VRAM %.1fGiB まで)。エンジンには残りの VRAM を利用枠として渡します", llm.resident_mib / 1024)
 
 
 app = FastAPI(title=edition.app_name(), version=__version__, lifespan=lifespan)

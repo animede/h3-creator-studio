@@ -75,6 +75,8 @@ const I18N_EN = {
   "準備完了(GPU)": "Ready (GPU)",
   "準備完了(CPU)": "Ready (CPU)",
   "同梱 LLM": "Bundled LLM",
+  "GPU に常駐": "Resident on GPU",
+  "起動時に GPU へ載せて置いたままにしています([llm] resident)。エンジンには残りの VRAM だけを渡します": "Loaded onto the GPU at startup and kept there ([llm] resident). The engines get only the remaining VRAM",
   "止めても、次に LLM を使うときに自動で起動し直します": "Stopping is safe: it restarts automatically the next time the LLM is needed",
   "スタジオのプロンプト強化・作詞・読み取りと、制作エージェントが共有します。替えると読み込み直しに数十秒かかります": "Shared by the studio (prompt enhancement, lyrics, reading media) and the Creator Agent. Switching reloads the model, which takes tens of seconds",
   "同梱 LLM が使用中か起動中なので、いまは替えられません": "The bundled LLM is in use or starting, so it cannot be switched now",
