@@ -11,7 +11,7 @@ import logging
 
 import httpx
 
-from . import config, edition, fluxprompt
+from . import config, edition, fluxprompt, h3skill
 from .handlers import sdcpp
 from .handlers.common import error_text
 from .handlers.h3image import _upload as _upload_asset
@@ -152,6 +152,10 @@ async def _enhance(ctx, name: str, tab: str, text: str, mode, seconds, task, lan
         try:
             async with httpx.AsyncClient(base_url=spec.base_url, timeout=TIMEOUT_S, transport=ctx.transport) as c:
                 if tab == "video":
+                    # エンジンの h3-official モードが読む公式スキルの参照(skills_cache)。無い PC では取ってから頼む(取れなければ、手で取る案内)
+                    why = await h3skill.ensure(getattr(spec, "dir", None))
+                    if why:
+                        raise EnhanceError(503, f"{spec.label} がプロンプトを強化するのに要る{why}")
                     return await _enhance_video(c, text, mode, seconds, task, lang)
                 return await _enhance_image(c, ctx.ledger, text, list(references))
         except JobFailed as e:       # 参照画像のアップロードの失敗

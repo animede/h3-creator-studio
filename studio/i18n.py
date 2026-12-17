@@ -343,6 +343,7 @@ EN = {
         "{0} has no manager LLM configured. Enhancement works only with a {1} started by the manager "
         "(if it is running externally, stop it and start it again from the manager)",
     "{} がプロンプトを強化できませんでした: {}": "{0} could not enhance the prompt: {1}",
+    "{} がプロンプトを強化するのに要る{}": "{0} needs this to enhance prompts: {1}",
     "mode は {}、task は {} のいずれかです": "mode must be one of {0}, and task one of {1}",
     "tab は image か video です": "tab must be image or video",
     "プロンプトを入力してください": "Enter a prompt",

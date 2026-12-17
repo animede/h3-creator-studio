@@ -39,7 +39,7 @@ from typing import Callable, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from studio import updater  # noqa: E402
+from studio import h3skill, updater  # noqa: E402
 
 SUMMARY_SUBJECTS = 5          # まとめに出す件名の数
 SUBJECT_CHARS = 56            # 件名を 1 行に収める長さ(日本語は 1 文字が 2 桁。120 桁の画面で折り返さない)
@@ -166,6 +166,21 @@ def install_engine(cfg, name: str, setup, call: Callable = subprocess.call) -> b
             say(f"  失敗しました: {step.label}(終了コード {rc})。上の出力に原因が出ています")
             return False
     return True
+
+
+def ensure_h3_skill(cfg, plat: str = None, run: Callable = subprocess.run) -> Optional[bool]:
+    """動画のプロンプト強化に要る公式スキルの参照(MiniMax-H3 の skills_cache)が無ければ取る。古い setup はこれを取っていなかった
+    (2026-12-17)。h3 が無い・そろっている → None。取れなくても更新の結果には数えない(次の強化のときにもう一度取る)。"""
+    try:
+        d = cfg.component_dir("h3")
+    except Exception:  # noqa: BLE001  h3 が設定に無い
+        return None
+    if not d or not Path(d).is_dir() or h3skill.ready(d):
+        return None
+    say("\n== 動画のプロンプト強化に要る公式スキルの参照(MiniMax-H3 の skills_cache)を取ります ==")
+    ok, msg = h3skill.fetch(d, run=run, plat=plat)
+    say("  " + msg)
+    return ok
 
 
 def finish(root: Path, call: Callable = subprocess.call, plat: str = None) -> int:
@@ -459,6 +474,7 @@ def main(argv: list = None, root: Path = None, probe: Callable = None, spawn: Ca
     print_summary(outcomes, before, after, args.check, plat, not_done)
     if args.check:
         return 1 if any(o.problem for o in outcomes) else 0
+    ensure_h3_skill(cfg, plat)
     return 1 if any(o.problem for o in outcomes) or updater.has_pending(after) else 0
 
 

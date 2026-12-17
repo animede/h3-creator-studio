@@ -48,7 +48,7 @@ from typing import Callable, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from studio import edition, h3cache, h3config, h3imgcache, lite_setup, storage  # noqa: E402
+from studio import edition, h3cache, h3config, h3imgcache, h3skill, lite_setup, storage  # noqa: E402
 from studio.config import Settings, load_settings  # noqa: E402
 
 AIVIS_VERSION = "1.2.0"
@@ -495,6 +495,17 @@ def python312_env(plat: str = None, which: Callable = shutil.which, run: Callabl
 H3_CACHE_LABEL = {"base": "本体(transformer_int8、約 32GB。T2VA・FL2VA・T2I)",
                   "ref": "参照モード用(transformer_ref_int8、約 32GB。MV・参照画像のショート動画・動画タブの参照モード)"}
 H3_CACHE_DISK_GB = {"base": 37, "ref": 37}      # 作るのに要るディスクの空き(どちらも書く 32GB + 取得中のシャード 1 つ分 4.7GB。12-12 に実物で測った)
+
+
+def ensure_h3_skill(h3_dir: Path) -> bool:
+    """動画のプロンプト強化に要る公式スキルの参照(エンジンの skills_cache/h3-prompt-writing)が無ければ取る(エンジンの scripts/fetch_h3_skill.py)。
+    取れなくても setup は止めない(次の強化のときにもう一度取る。手で取るコマンドを出す)。"""
+    if h3skill.ready(h3_dir):
+        return True
+    say("\n>>> h3: 公式プロンプトスキルの参照の取得(scripts/fetch_h3_skill.py。動画のプロンプト強化に要ります)")
+    ok, msg = h3skill.fetch(h3_dir)
+    say("    " + msg)
+    return ok
 
 
 def h3_venv_python(h3_dir: Path, plat: str = None) -> Optional[Path]:
@@ -2576,6 +2587,8 @@ def _main(argv: list = None) -> int:
                 step.env.update(extra_env)
                 if not run_step(step, d):
                     return 1
+        if "h3" in sources:
+            ensure_h3_skill(sources["h3"].path)
         if h3_build is not None:
             say(f"\n[h3] {COMPS['h3'].label}(既存のエンジン: {sources['h3'].path})")
             say("  ※ 量子化キャッシュを作ります。数時間かかります(止めても、できあがったキャッシュは次に飛ばします。作りかけの分は最初から作り直します)")

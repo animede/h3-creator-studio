@@ -113,6 +113,48 @@ class EnhanceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({k: v[0] for k, v in form.items()},
                          {"text": "猫が走る", "mode": "h3-official", "task": "ref2va", "lang": "en", "seconds": "8"})
 
+    async def test_video_fetches_the_official_skill_reference_first(self):
+        """エンジンの h3-official モードが読む公式スキルの参照(skills_cache)が無い PC では、強化を頼む前に取る。取れなければ、手で取る案内で断る。"""
+        from studio import h3skill
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        engine = Path(tmp.name)
+        (engine / "scripts").mkdir()
+        (engine / "scripts" / "fetch_h3_skill.py").write_text("# stub")
+        order = []
+
+        def fake_run(argv, cwd=None, **kw):
+            order.append("fetch")
+            h3skill.cache_dir(engine).mkdir(parents=True)
+            for n in h3skill.FILES:
+                (h3skill.cache_dir(engine) / n).write_text("x")
+            import subprocess
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        def handler(r):
+            order.append("post")
+            return httpx.Response(200, json={"result": "ok", "mode": "h3-official"})
+        runner, _ = self.runner(handler)
+        runner.ctx.sched.comps["h3"].spec.dir = engine
+        with mock.patch.object(h3skill.subprocess, "run", fake_run):
+            out = await enhance_prompt(runner, "video", "猫が走る")
+        self.assertEqual((out["text"], order), ("ok", ["fetch", "post"]))
+        with mock.patch.object(h3skill.subprocess, "run", fake_run):          # そろっていれば取らない
+            await enhance_prompt(runner, "video", "猫が走る")
+        self.assertEqual(order, ["fetch", "post", "post"])
+        # 取れない(ネットワークが無い): 強化は頼まず、手で取るコマンドを添えて断る
+        for n in h3skill.FILES:
+            (h3skill.cache_dir(engine) / n).unlink()
+        import subprocess
+        runner, _ = self.runner(handler)
+        runner.ctx.sched.comps["h3"].spec.dir = engine
+        with mock.patch.object(h3skill.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout="", stderr="[FAIL] URLError")):
+            with self.assertRaises(EnhanceError) as cm:
+                await enhance_prompt(runner, "video", "猫が走る")
+        self.assertEqual(cm.exception.status, 503)
+        self.assertIn("fetch_h3_skill.py", cm.exception.message)
+        self.assertEqual(order, ["fetch", "post", "post"])
+
     async def test_image_t2i(self):
         runner, _ = self.runner(lambda r: httpx.Response(200, json={"prompt": "A cat.", "aspect_ratio": "16:9", "suggested_width": 1344, "suggested_height": 768}))
         out = await enhance_prompt(runner, "image", "猫")
