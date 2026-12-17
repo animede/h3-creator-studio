@@ -56,16 +56,31 @@ MODELS = {
 # 12B(密、Q4_0 約 7.6GB)は VRAM 8GB 級で E4B より大きく正確(dev.to の実測: 4 ツール 500 問で 12B 485 / E4B 思考あり 435)。思考は要らない(速さ優先)
 MOE_MIN_RAM_HINT = "RAM 32GB 以上"
 # MoE のモデルの載せ方: (必要な空き VRAM MiB, llama-server の追加の引数, 説明)。上から順に、空きが収まる最初のもの。どれにも収まらなければ CPU 専用。
-# 数値は、投影ファイル(mmproj)を GPU に置かないときに実際に使う量(nvidia-smi のプロセスの使用量。文脈 32k。2026-12-17 に RTX PRO 5000 で実測:
-# 全部 GPU 12.25GB / キャッシュ 3.9GB 7.54GB(まとめ読み 2048 は 8.07GB)/ キャッシュ 2.6GB 6.24GB(6.77GB)/ キャッシュなし 3.64GB(4.17GB))に
-# 0.15GB ほどの余白を足したもの。投影ファイルを GPU に置くときは MMPROJ_MIB を足して判定する(moe_args)。
-# 「キャッシュ 1GB + KV q8_0」の級は、同じ実測でキャッシュなしより遅かった(20 t/s 対 43 t/s)ので外した。
+# 数値は実測(gemma-4-26b-a4b-low-vram-guide: 4GB 級 3.7GB / 6GB 級 6.1GB / 8GB 級 7.8GB / 全部 GPU 12.4GB)に、KV と計算用の余白を足したもの
 # まとめ読み(prefill)の単位。エキスパートを RAM に置く級では、まとめ読みのたびに重みを GPU に送るので、単位を大きくして送る回数を減らす
 # (2026-12-04 の実測、エージェントの 6,335 トークン: キャッシュ 2.6GB 12.9 → 6.3 秒、キャッシュなし 17.7 → 7.9 秒。docs/llm-26b-tiers-20261204.md)。
 # 計算用の領域が約 0.5GB 増える。キャッシュを削って入れると生成が 20〜30% 落ち、ふだんのターン(読み込みは増えた分だけ、生成は毎回)では
 # かえって遅くなったので、キャッシュは削らず、VRAM に余裕があるときだけ足す(しきい値 = 使う量 + 約 0.3GB)。
 BIG_UBATCH = ["-ub", "2048", "-b", "2048"]
 MOE_TIERS = (
+    (13500, [], "全部 GPU"),
+    (9100, ["-cmoe", "--moe-cache-mib", "3900"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 3.9GB をキャッシュ、まとめ読み 2048"),
+    (8800, ["-cmoe", "--moe-cache-mib", "3900"], "エキスパートは CPU、VRAM に 3.9GB をキャッシュ"),
+    (7800, ["-cmoe", "--moe-cache-mib", "2600"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 2.6GB をキャッシュ、まとめ読み 2048"),
+    (7000, ["-cmoe", "--moe-cache-mib", "2600"], "エキスパートは CPU、VRAM に 2.6GB をキャッシュ"),
+    (4700, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0、まとめ読み 2048"),
+    (4600, ["-cmoe", "--moe-cache-mib", "1024", "-ctk", "q8_0", "-ctv", "q8_0"], "エキスパートは CPU、VRAM に 1GB をキャッシュ、KV は q8_0"),
+    (4400, ["-cmoe"] + BIG_UBATCH, "エキスパートは CPU(キャッシュなし)、まとめ読み 2048"),
+    (3900, ["-cmoe"], "エキスパートは CPU(キャッシュなし)"),
+)
+MMPROJ_ON_GPU_MIN_MIB = 7000   # これより小さい級では、投影ファイル(1.2GB)を CPU に置く
+# GPU に置いたまま([llm] resident)のときだけ使う級の表。空き VRAM ではなく「LLM に渡してよい量」に収める必要があるので、
+# 投影ファイル(mmproj)を GPU に置かないときに実際に使う量(nvidia-smi のプロセスの使用量。文脈 32k。2026-12-17 に RTX PRO 5000 で実測:
+# 全部 GPU 12.25GB / キャッシュ 3.9GB 7.54GB(まとめ読み 2048 は 8.07GB)/ キャッシュ 2.6GB 6.24GB(6.77GB)/ キャッシュなし 3.64GB(4.17GB))に
+# 0.15GB ほどの余白を足したもの。投影ファイルは、級に MMPROJ_MIB も収まるときだけ GPU に置く(moe_args)。
+# 「キャッシュ 1GB + KV q8_0」の級は、同じ実測でキャッシュなしより遅かった(20 t/s 対 43 t/s)ので入れていない。
+# resident を使わないときは今までどおり MOE_TIERS(空き VRAM で決める)。
+RESIDENT_MOE_TIERS = (
     (12400, [], "全部 GPU"),
     (8200, ["-cmoe", "--moe-cache-mib", "3900"] + BIG_UBATCH, "エキスパートは CPU、VRAM に 3.9GB をキャッシュ、まとめ読み 2048"),
     (7700, ["-cmoe", "--moe-cache-mib", "3900"], "エキスパートは CPU、VRAM に 3.9GB をキャッシュ"),
@@ -74,7 +89,7 @@ MOE_TIERS = (
     (4300, ["-cmoe"] + BIG_UBATCH, "エキスパートは CPU(キャッシュなし)、まとめ読み 2048"),
     (3800, ["-cmoe"], "エキスパートは CPU(キャッシュなし)"),
 )
-MMPROJ_MIB = 1300              # 投影ファイル(mmproj-F16、1.2GB)を GPU に置くときに増える VRAM(実測 1.29GB)
+MMPROJ_MIB = 1300              # 投影ファイル(mmproj-F16、1.2GB)を GPU に置くときに増える VRAM(実測 1.29GB。RESIDENT_MOE_TIERS の判定に足す)
 # 同梱 LLM を GPU に置いたままにする([llm] resident)。生成の間も降ろさず、エンジンには残りの VRAM だけを利用枠として渡す。
 # auto のときに LLM が使ってよい VRAM(MiB)を、総 VRAM(MiB)の級で決める(上から順に、総 VRAM がその値以上の最初のもの)。
 # 2026-12-17 の開発機の模擬(MV の 1 場面、ライト版の構成): 16GB + キャッシュ 2.6GB(投影は CPU)は動画の損なし、12GB + キャッシュなしは +14%、
@@ -294,16 +309,19 @@ def model_of(cfg: Settings) -> dict:
     return out
 
 
-def moe_args(free_mib: Optional[int], mmproj: bool = False) -> Optional[list]:
+def moe_args(free_mib: Optional[int], mmproj: bool = False, resident: bool = False) -> Optional[list]:
     """MoE のモデル(26B A4B)を GPU で動かすときの追加の引数(MOE_TIERS)。空き VRAM が分からなければ全部 GPU。どの級にも収まらなければ None(CPU 専用)。
-    投影ファイルを付けるときは、級(キャッシュの大きさ)を優先し、その級に投影の分(MMPROJ_MIB)も収まれば投影も GPU、収まらなければ投影を CPU に置く。"""
+    小さい級で投影ファイルを付けるときは、投影を CPU に置く(1.2GB を VRAM から外す)。
+    resident(GPU に置いたまま、free_mib = LLM に渡してよい量)のときは RESIDENT_MOE_TIERS で、投影は級に MMPROJ_MIB も収まるときだけ GPU に置く。"""
+    tiers = RESIDENT_MOE_TIERS if resident else MOE_TIERS
     if free_mib is None:
-        return list(MOE_TIERS[0][1])
-    for need, args, _ in MOE_TIERS:
+        return list(tiers[0][1])
+    for need, args, _ in tiers:
         if free_mib >= need:
-            if mmproj and free_mib < need + MMPROJ_MIB:
-                return list(args) + ["--no-mmproj-offload"]
-            return list(args)
+            out = list(args)
+            if mmproj and (free_mib < need + MMPROJ_MIB if resident else need < MMPROJ_ON_GPU_MIN_MIB):
+                out += ["--no-mmproj-offload"]
+            return out
     return None
 
 
@@ -345,10 +363,11 @@ def resident_budget_mib(setting, total_mib: Optional[int], model: dict) -> tuple
     return budget, None
 
 
-def moe_tier_label(free_mib: Optional[int]) -> str:
+def moe_tier_label(free_mib: Optional[int], resident: bool = False) -> str:
+    tiers = RESIDENT_MOE_TIERS if resident else MOE_TIERS
     if free_mib is None:
-        return MOE_TIERS[0][2]
-    return next((label for need, _, label in MOE_TIERS if free_mib >= need), "CPU 専用")
+        return tiers[0][2]
+    return next((label for need, _, label in tiers if free_mib >= need), "CPU 専用")
 
 
 def find_gguf(cfg: Settings) -> Optional[Path]:
@@ -452,7 +471,7 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
     """cpu_only: CUDA 版の llama-server を、GPU に 1 層も載せずに起動する(環境変数 CPU_ONLY_ENV と組み合わせる)。
     mmproj: 画像・音声を読む投影ファイル(あれば付ける。CPU 専用でも付ける)。
     model: MODELS の 1 つ(無ければ E4B)。MoE のモデルは --fit でなく MOE_TIERS で載せ方を決める(free_mib = 空き VRAM)。思考は model["reasoning"]。
-    resident_mib: GPU に置いたままにするときに LLM が使ってよい VRAM。MoE はその中に収まる級(空き VRAM ではなく)、密なモデルは全部 GPU(--fit は使わない)。"""
+    resident_mib: GPU に置いたままにするときに LLM が使ってよい VRAM。MoE はその中に収まる級(RESIDENT_MOE_TIERS。空き VRAM ではなく)、密なモデルは全部 GPU(--fit は使わない)。"""
     model = model or MODELS["e4b"]
     if resident_mib is not None:
         free_mib = resident_mib
@@ -466,7 +485,7 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
     if gpu and cpu_only:
         cmd += ["-ngl", "0", "--fit", "off"]
     elif gpu and model.get("moe"):
-        extra = moe_args(free_mib, mmproj is not None)
+        extra = moe_args(free_mib, mmproj is not None, resident=resident_mib is not None)
         if extra is None:                            # どの級にも収まらない: CPU 専用と同じ(VRAM を使わない)
             cmd += ["-ngl", "0", "--fit", "off"]
         else:
@@ -719,7 +738,7 @@ class Llm:
         log.info("LLM: %s / %s%s / GPU 設定 %s%s / 空き VRAM %s MiB%s%s", exe, gguf.name, f" + {mmproj.name}" if mmproj else "", self.mode,
                  "(GPU の仕事の間は CPU 専用)" if cpu_only else "", free,
                  f" / GPU に置いたまま(VRAM {self.resident_mib / 1024:.1f}GiB まで)" if self.resident else "",
-                 f" / {model['label']}: {moe_tier_label(tier)}" if model["moe"] and gpu and not cpu_only else "")
+                 f" / {model['label']}: {moe_tier_label(tier, self.resident)}" if model["moe"] and gpu and not cpu_only else "")
         try:
             await self._spawn(exe, gguf, gpu, cpu_only, mmproj)
         except LlmError as e:
