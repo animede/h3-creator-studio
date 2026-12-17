@@ -3,7 +3,18 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.1.0 (2026-12-13 JST)** — fixes for the lite edition and setup, and two more setups for the video engine (MiniMax-H3). The "preview" label that 3.0.0 carried is gone.
+**Latest: v3.2.0 (2026-12-17 JST)** — adds `update.bat` / `update.sh`, which update the studio and its installed engines in one go. A new version of the video engine (MiniMax-H3) also makes video faster on low-VRAM PCs.
+
+- **Update everything with `update.bat`**: double-click `update.bat` in the studio folder (`./update.sh` on Linux) to update the studio and each installed engine (separate git clones under `components\`) in turn. Until now `git pull` in the studio folder left the engines old. Local changes are never discarded; a folder that cannot be updated is skipped with the reason and a command to fix it. See "[Updating (the Studio and the engines)](#updating-the-studio-and-the-engines)".
+- **Faster video on low-VRAM PCs** (video engine update): the VAE decodes several tiles per pass, so decoding, which used to take 43-115 s depending on free RAM, now takes about 43-49 s. The per-scene preparation (text-encoder reload, reference-image encode) is lighter too. On a Windows RTX 4060 Laptop 8GB (GPU at about 35 W), music-video scenes after the first go from about 228 s to about 193 s each. A decode failure after unloading is also fixed. `update.bat` updates the video engine as well.
+- **No more false "VRAM overflow" warning**: on Windows, the staging buffer the engine allocates when a generation starts (about 1.5GB on an 8GB PC) counts as "shared GPU memory", so the warning showed for about 40 s on every generation even with VRAM to spare. It now shows only when dedicated VRAM is nearly full.
+- **Closed engines are noticed**: when an engine started outside the studio was closed, its jobs kept failing with "cannot connect". The studio now checks that it responds before use and restarts it if not.
+- **Short-video scripts**: new writing rules keep wide landscapes with a horizon (a sunset sea, say) from coming out turned on their side. If the LLM returns the same direction for consecutive scenes, it is asked to rewrite once, and any left over is shown as a warning on the project.
+
+- To move up from v3.1.0: once, run `git pull` in the studio folder, then double-click `update.bat` (on Linux, `git pull` then `./update.sh`). No extra model downloads.
+- Not yet confirmed: the warning fix on a real PC; the engine speed-up on GPUs other than 8GB (16GB, 12GB and so on).
+
+**Added in 3.1.0 (2026-12-13)** — fixes for the lite edition and setup, and two more setups for the video engine (MiniMax-H3). The "preview" label that 3.0.0 carried is gone.
 
 **Important fixes**
 
@@ -634,7 +645,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.1.0、1a2b3c4、2026-12-16)
+[スタジオ本体] 更新はありません(v3.2.0、1a2b3c4、2026-12-17)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
