@@ -3,7 +3,17 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.4.0 (2026-12-19 JST)** — an update of the video engine (MiniMax-H3) makes video faster on the lite edition with 8GB of VRAM. On an RTX 4060 Laptop 8GB, a music-video scene (second scene onward) goes from about 167 s to about 111 s. The studio itself is unchanged; updating the engine with `update.bat` brings it in.
+**Latest: v3.4.1 (2026-12-20 JST)** — on the lite edition with 8GB of VRAM, the music-video decode no longer varies from 41 to 142 s per scene (a video engine update). Also fixes `update.bat` sometimes skipping the engine update.
+
+- **The decode settles at 40 to 53 s**: right before the decode, the engine looks at free VRAM to decide how many tiles to send through the decoder at once. On an 8GB card the free VRAM sits right at the boundary (3.8 to 4.2 GiB), and after the Windows headroom (2.5 GiB) the scenes split into batches of 3, 2 and 1. Fewer tiles per batch means re-reading the decoder weights (4.5 GiB) from the SSD more often (with 16GB of RAM they do not stay in RAM). The batch decision now treats the headroom as 1.0 GiB, so this free VRAM gives batches of 4. VRAM does not overflow (PyTorch peak 2.9 to 3.7GB, no growth in shared memory).
+- Measured on 2026-12-19/20 (Windows RTX 4060 Laptop 8GB / 16GB RAM, lite edition, music-video scenes at 768x448 with 141 to 175 frames, GPU about 35 W): mean 184 s per scene (150 to 240 s) -> **about 125 s for 141 frames** (about 110 s for 5 s, the same as v3.4.0's 111 s measurement). Decode 41 to 142 s -> 40 to 53 s. The log showed batches of 4 in every scene.
+- **`update.bat` no longer skips the engine**: the video engine's `scripts\install.bat` can look "changed locally" on Windows without any edit (it is stored in the repository with CRLF line endings), so when v3.4.0 changed that file the update said "a locally changed file overlaps a file the update changes" and skipped the engine. The engine now keeps that file as it was, and the studio no longer counts files that differ only in line endings as overlapping.
+- SageAttention on RTX 40 cards (added in v3.4.0) was confirmed on a real Windows PC to arrive through `update.bat` and to be used (`check_install.py`, and `attn_backend: sage` in the engine log).
+
+- From v3.2.0, v3.3.0 or v3.4.0, double-click `update.bat` (`./update.sh` on Linux). No extra model downloads. If you tried v3.4.0 with `H3_VAE_TILE_BATCH = '4'` under `[components.h3.env]` in `studio.local.toml`, you can remove that line (keeping it behaves the same).
+- Not yet confirmed: decode times on real Windows PCs with other VRAM sizes (6GB, 12GB). The decision is unchanged on Linux (same output as before).
+
+**What 3.4.0 (2026-12-19) added** — an update of the video engine (MiniMax-H3) makes video faster on the lite edition with 8GB of VRAM. On an RTX 4060 Laptop 8GB, a music-video scene (second scene onward) goes from about 167 s to about 111 s. The studio itself is unchanged; updating the engine with `update.bat` brings it in.
 
 - **New lite defaults**: LoRA is fused into the weights (`H3_LORA_FUSE=2`) and the FF is computed in chunks of 4096 (`H3_FF_CHUNK=4096`). Denoising is about 9-10% shorter.
 - **SageAttention (quantized attention) on RTX 40 cards too**: until now only RTX 50 (sm_120) used it, and RTX 40 cards ran PyTorch's standard attention. On RTX 40 (sm_89) the engine now runs one small attention against the standard one at startup (about 1 s) and uses SageAttention only if the results match. If they do not match, if it is not installed, or on other GPU generations, the engine runs standard attention as before. On Windows the engine's install now installs a prebuilt SageAttention wheel and triton-windows (`update.bat` re-runs the engine's install, so nothing extra to do). If that fails, it only warns and runs as before.
@@ -663,7 +673,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.4.0、1a2b3c4、2026-12-19)
+[スタジオ本体] 更新はありません(v3.4.1、1a2b3c4、2026-12-20)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
