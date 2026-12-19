@@ -192,6 +192,24 @@ class UpdateRepoTest(GitCase):
                 self.assertIn(f'変更を残すなら: git -C "{repo}" stash → もう一度 update → git -C "{repo}" stash pop', o.advice)
                 self.assertEqual(o.commits, 1)                                                # 取得元に新しいものがあることは分かる
 
+    def test_line_ending_only_difference_is_not_a_local_change(self):
+        # 改行(CR)だけが違うファイルは、手元の変更として重なりに数えない(Windows で取り出し方によって CRLF になっただけのもの。
+        # 2026-12-19、RTX 4060 Laptop の Windows で minimax-h3 の scripts/install.bat がこれでエンジンの更新を止めていた)
+        remote, repo, t = self.engine("h3", {"scripts/install.bat": "@echo off\nrem old\n", "b.txt": "b\n"})
+        (repo / "scripts/install.bat").write_bytes(b"@echo off\r\nrem old\r\n")
+        self.assertIn("scripts/install.bat", git(repo, "status", "--porcelain"))           # git には変えたファイルに見える
+        mine = write(repo / "b.txt", "手元で変えた\n")
+        new = remote.push({"scripts/install.bat": "@echo off\nrem new\n"}, "install.bat を変える")
+        o = updater.update_repo(t, apply=False)
+        self.assertEqual(o.status, updater.AVAILABLE, o.reason)                            # 確かめるだけなら、何も触らない
+        self.assertEqual((repo / "scripts/install.bat").read_bytes(), b"@echo off\r\nrem old\r\n")
+        o = updater.update_repo(t)
+        self.assertEqual(o.status, updater.UPDATED, o.reason)
+        self.assertEqual(self.head(repo), new)
+        self.assertEqual((repo / "scripts/install.bat").read_text(encoding="utf-8"), "@echo off\nrem new\n")
+        self.assertEqual(mine.read_text(encoding="utf-8"), "手元で変えた\n")                # 本当の手元の変更は残す
+        self.assertEqual(o.kept_changes, 1)
+
     def test_untracked_file_in_the_way_is_skipped_and_untouched(self):
         remote, repo, t = self.engine()
         old = self.head(repo)

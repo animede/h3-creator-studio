@@ -491,6 +491,15 @@ def update_repo(t: Target, apply: bool = True, run: Callable = subprocess.run, f
     o.deps_changed = any(is_dep_file(f) for f in o.files)
     incoming = set(o.files)
     blocked = [f for f in local if f in incoming]
+    # 改行(CR)だけの差: Windows では、取り出し方や git の改行の設定によって、中身が同じで改行だけ CRLF になったファイルが
+    # 「手元で変えた」に見える(2026-12-19、minimax-h3 の scripts/install.bat がこれでエンジンの更新を止めた)。手元の変更では
+    # ないので重なりとは数えず、取り込む前に HEAD の内容へ戻す(失うものは改行の違いだけ。戻さないと git の早送りが断る)
+    eol_only = [f for f in blocked if git("diff", "--quiet", "--ignore-cr-at-eol", "HEAD", "--", f).ok]
+    if eol_only:
+        if apply and not git("checkout", "HEAD", "--", *eol_only).ok:
+            eol_only = []                          # 戻せなければ、今までどおり重なりとして断る
+        blocked = [f for f in blocked if f not in eol_only]
+        local = [f for f in local if f not in eol_only]
     collide = _in_the_way(t.path, [f for f in added if f not in local], incoming)     # 更新で新しく入るファイルの場所にある、管理外のファイル
     o.kept_changes = len(local)
     if blocked or collide:
