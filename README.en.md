@@ -3,7 +3,17 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.3.0 (2026-12-17 JST)** — adds `[llm] resident`, a setting that keeps the bundled LLM on the GPU. Fixes prompt enhancement in the Video tab failing on fresh installs with "the official skill reference ... was not found".
+**Latest: v3.4.0 (2026-12-19 JST)** — an update of the video engine (MiniMax-H3) makes video faster on the lite edition with 8GB of VRAM. On an RTX 4060 Laptop 8GB, a music-video scene (second scene onward) goes from about 167 s to about 111 s. The studio itself is unchanged; updating the engine with `update.bat` brings it in.
+
+- **New lite defaults**: LoRA is fused into the weights (`H3_LORA_FUSE=2`) and the FF is computed in chunks of 4096 (`H3_FF_CHUNK=4096`). Denoising is about 9-10% shorter.
+- **SageAttention (quantized attention) on RTX 40 cards too**: until now only RTX 50 (sm_120) used it, and RTX 40 cards ran PyTorch's standard attention. On RTX 40 (sm_89) the engine now runs one small attention against the standard one at startup (about 1 s) and uses SageAttention only if the results match. If they do not match, if it is not installed, or on other GPU generations, the engine runs standard attention as before. On Windows the engine's install now installs a prebuilt SageAttention wheel and triton-windows (`update.bat` re-runs the engine's install, so nothing extra to do). If that fails, it only warns and runs as before.
+- Measured on 2026-12-19 (Windows RTX 4060 Laptop 8GB, GPU about 43 W, lite edition, a music-video scene at 768x448, 5 s, second scene onward): about 167 s per scene (v3.3.0) -> about 158 s (new defaults) -> **about 111 s** (+ SageAttention). Denoising about 117 -> 106 -> 62 s. Frames look the same, with no black-out or noise, and VRAM does not grow. RTX 50 and RTX PRO Blackwell cards already used SageAttention, so their speed does not change.
+
+- From v3.2.0 or v3.3.0, double-click `update.bat` (`./update.sh` on Linux). Apart from the SageAttention and triton-windows wheels, there are no extra model downloads. From v3.1.0, run `git pull` in the studio folder once first, then `update.bat`.
+- To check that it is active, run `venv\Scripts\python scripts\check_install.py` in the engine folder and look for "H3_ATTN_BACKEND=sage".
+- Not yet confirmed: SageAttention arriving through `update.bat` on a real Windows PC (the 111 s above was measured with it installed by hand); Linux RTX 40 cards (there is no prebuilt Linux wheel, so the engine's `scripts/install.sh --sage` builds it); RTX 30 and older are not targeted (standard attention).
+
+**What 3.3.0 (2026-12-17) added** — adds `[llm] resident`, a setting that keeps the bundled LLM on the GPU. Fixes prompt enhancement in the Video tab failing on fresh installs with "the official skill reference ... was not found".
 
 - **Keep the bundled LLM resident on the GPU** (`resident = "auto"`, or the GiB to give the LLM, under `[llm]` in `studio.local.toml`): the bundled LLM is loaded onto the GPU at startup and stays there; the video and other engines get only the remaining VRAM. The creator agent answers at once even in the middle of a generation, at the cost of somewhat slower generation (agent quality or generation time: your choice). The default is `off`, and without the setting the studio runs exactly as before. `auto` decides by total VRAM (a 12GB card runs 26B A4B without the expert cache in about 4GB, a 16GB card in about 7GB; E4B / 12B are loaded fully). Combinations that leave the engines under 6GB (an 8GB card, 12GB + E4B and so on) are refused and the studio runs as before. The engine panel shows a "Resident on GPU x GiB" tag. Dev-box emulation on 2026-12-17 (a 48GB card made to look like 16GB / 12GB, 26B A4B): at 16GB a 5-second video takes the same 32.5 s and a chat reply during generation takes 11.5 s (12 tokens/s); at 12GB a video goes from 32.5 to 36.6 s (+13%, decode 10 to 15 s). See the `resident` row in "[Configuration](#configuration)".
 - **The official skill reference for video prompt enhancement is fetched automatically**: since August 2026 the video engine (MiniMax-H3) has needed three files of the official skill (`skills_cache\h3-prompt-writing`) to enhance prompts, but the studio's setup and update never fetched them, so on a fresh install the Video tab's enhance failed with "the official skill reference ... was not found. Fetch it first with ...". Now, when you press enhance, at the end of setup and at the end of `update.bat`, the studio fetches them with the engine's own script if they are missing (a few seconds, once). If the fetch fails, it says so with the command to run by hand. Confirmed on a Windows RTX 4060 Laptop 8GB (lite edition).
@@ -653,7 +663,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.3.0、1a2b3c4、2026-12-17)
+[スタジオ本体] 更新はありません(v3.4.0、1a2b3c4、2026-12-19)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
