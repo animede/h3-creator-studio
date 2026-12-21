@@ -228,6 +228,8 @@ class Agent:
         self.stopping = False
         self.production = Production(config,store,mcp)
         self.budgets = Budgets(store)
+        self.made_for_request = {}    # 会話 → (依頼の原文, [(画像/曲, 素材 ID)])。続きのターンに、この依頼で作った素材を全部渡す
+        self.force_next = set()       # 次の run の最初の応答をツール呼び出しに限る会話(続きのターンで残りの生成を始めさせる)
         self.reviewing = set()        # 自動の品質確認をしている会話(小さい LLM の判定で再生成を自動で始めないため)
         self.drafts = {}                  # 会話 → 返事の下書き(stream で届いた分)。画面が短い間隔で読む(GET /api/chats/{id}/draft)
         self.latest_images_only = set()
@@ -324,15 +326,31 @@ class Agent:
         self.store.event(chat, "notice", {"text": f"日本語の指示を MiniMax 公式の書き方(英語)に直しました: {fixed[:300]}"})
         return fixed
 
+    def started_since_request(self, chat):
+        """最新の依頼の後に始めた生成のツール名(続きのターンをまたいで数える)。"""
+        names = set()
+        for ev in reversed(self.store.snapshot(chat)["events"]):
+            if ev.get("kind") == "user":
+                break
+            if ev.get("kind") == "tool_start" and str(ev.get("name", "")).startswith("generate_"):
+                names.add(ev["name"])
+        return names
+
     def remaining_generations(self, chat, started, available):
-        """最新の依頼にあるのに、このターンでまだ始めていない生成(画像・音楽)。素材 ID や MV・動画を含む依頼は対象外
-        (「その画像と曲 04f6… で MV」の画像・曲は素材で、作る物ではない。MV の続きは queue_follow_up が進める)。"""
+        """最新の依頼にあるのに、まだ始めていない生成(画像・音楽)。素材 ID を含む依頼・素材が添付された依頼・「その画像」のように
+        手元の素材を指す言い方は対象外(「その画像と曲 04f6… で MV」の画像・曲は素材で、作る物ではない)。
+        2026-12-21: MV を含む依頼を丸ごと対象外にしていたら、「画像と音楽を作って、それで MV」が音楽だけ作り、続きのターンで
+        「キャラクターの画像がありません」と聞いて止まった(ラップトップでは動画 1 本で終わった)。"""
+        events = self.store.snapshot(chat)["events"]
+        last_user = next((ev for ev in reversed(events) if ev.get("kind") == "user"), None)
         request = str((self.store.production(chat).get("requests") or [""])[-1]).lower()
         if (not request or MATERIAL_ID.search(request) or not GENERATION_VERBS.search(request)
-                or any(word in request for word in self.FOLLOW_UP_WORDS)):
+                or (last_user and last_user.get("attachments"))):
             return []
+        started = set(started) | self.started_since_request(chat)
         return [tool for tool, words in GENERATION_WORDS.items()
-                if tool in available and tool not in started and any(word in request for word in words)]
+                if tool in available and tool not in started
+                and any(word in request and not re.search(r"(この|その|あの|添付の?|手元の)[^、。,]{0,6}" + re.escape(word), request) for word in words)]
 
     def started_message(self, chat, started):
         """生成を受け付けたときの定型の返事(会話の言語で)。何を・どの ID で始めたか、指示、完了の知らせ方、自動確認の有無。"""
@@ -346,7 +364,8 @@ class Agent:
             prompt = origin_text(args)
             if prompt:
                 lines.append(("Prompt: " if en else "指示: ") + (prompt[:160] + "…" if len(prompt) > 160 else prompt))
-        project = any(name in ("create_music_video", "create_short_video", "retry_scene", "generate_trial", "recover_project") for name, _, _ in started)
+        # 試作は単発のジョブなので、小さい LLM では自動で確認しない(queue_review)。確認すると書かない(2026-12-21)
+        project = any(name in ("create_music_video", "create_short_video", "retry_scene", "recover_project") for name, _, _ in started)
         review = mode == "on" or (mode == "auto" and (project or not self.weak_eye()))
         started_idx = {int(args["index"]) for name, args, _ in started if name == "retry_scene" and str(args.get("index", "")).isdigit()}
         pending = [i for i in self.pending_revisions(chat) if i not in started_idx] if started_idx else []
@@ -492,7 +511,8 @@ class Agent:
             vision = bool(capabilities.get('vision'))
             invalid_streak = 0
             forced = False       # 「本文に書くだけ」の言い直しは、応答ごとに 1 回(ツールを実際に呼んだら次の応答でまた言い直せる)
-            started_turn, extra_asked, force_required = set(), False, False
+            started_turn, extra_asked, force_required = set(), False, chat in self.force_next
+            self.force_next.discard(chat)
             nudges = 0           # ターン全体では 3 回まで(2026-12-04: 「確認します」→ get_job → 「生成を開始します」で終わる、を 1 回の言い直しでは救えなかった)
             for _ in range(24):
                 self.store.status(chat, "thinking")
@@ -938,7 +958,7 @@ class Agent:
 
     # 依頼の続きがありそうな言葉(画像・曲を作った後に、それを使う制作を頼んでいる)
     FOLLOW_UP_WORDS = ("mv", "ミュージックビデオ", "music video", "動画", "ビデオ", "video", "ショート", "short")
-    FOLLOW_UP_TOOLS = {"generate_image", "generate_music"}
+    FOLLOW_UP_TOOLS = {"generate_image", "generate_music", "generate_trial"}   # 試作: 2026-12-21 ラップトップで MV の依頼が試作 1 本で終わった
 
     def queue_follow_up(self, watch, result):
         """単発の生成(画像・曲)が、もっと大きい依頼の途中の 1 歩なら、完了したところで LLM に依頼の続きを進めさせる。
@@ -964,6 +984,9 @@ class Agent:
                 break
         if started is None or tool not in self.FOLLOW_UP_TOOLS:
             return False
+        # 試作は、自動確認が見る(大きい LLM)ならその確認に任せる。小さい LLM は確認しないので、ここで本制作へ進める
+        if tool == 'generate_trial' and self.store.review_mode(chat) != 'off' and not self.weak_eye():
+            return False
         if any(ev.get('kind') == 'user' for ev in events[started:]):
             return False
         request = next((ev.get('text') or '' for ev in reversed(events[:started]) if ev.get('kind') == 'user'), '')
@@ -972,23 +995,46 @@ class Agent:
         ids = [o.get('id') for obj in result['objects'] if isinstance(obj, dict) for o in obj.get('outputs', []) if isinstance(o, dict) and o.get('id')]
         if not ids:
             return False
+        label = {'generate_image': '画像', 'generate_trial': '試作の動画'}.get(tool, '曲')
+        kept_request, made = self.made_for_request.get(chat, (None, []))
+        made = (made if kept_request == request else []) + [(label, i) for i in ids if (label, i) not in made]
+        self.made_for_request[chat] = (request, made)
+        # 同じ依頼のほかの生成(画像と音楽を両方頼んだときの、もう一方)がまだ走っていたら、それが終わってから続ける
+        # (片方だけで続けると、もう一方が無いまま MV を作ろうとして止まる)
+        running = self.store.db.execute("SELECT count(*) FROM watches WHERE chat=? AND type='job' AND active=1 AND id!=?",
+                                        (chat, watch['id'])).fetchone()[0]
+        if running:
+            self.store.event(chat, 'notice', {'text': f'{watch["id"]} が完了しました(素材 ID: {", ".join(ids)})。同じ依頼のほかの生成が終わったら、続きを進めます。'})
+            return True
         fingerprint = hashlib.sha256(('follow_up' + chat + watch['id']).encode()).hexdigest()
-        data = {'type': 'follow_up', 'id': watch['id'], 'kind': watch['kind'], 'tool': tool, 'outputs': ids, 'request': request[:500]}
+        data = {'type': 'follow_up', 'id': watch['id'], 'kind': watch['kind'], 'tool': tool, 'outputs': ids,
+                'made': [f'{l} {i}' for l, i in made], 'request': request[:500]}
         self.store.execute("INSERT OR IGNORE INTO reviews VALUES (?,?,?,?)", (fingerprint, chat, json.dumps(data, ensure_ascii=False), 'queued'))
         self.store.event(chat, 'notice', {'text': f'{watch["id"]} が完了しました(素材 ID: {", ".join(ids)})。依頼の続きを進めます。'})
         return True
 
     async def follow_up(self, chat, id_, data):
-        """queue_follow_up が積んだ続き。生成した素材の ID を渡して 1 ターン回す(確認ではないので画像は添付しない)。"""
-        what = '画像' if data.get('tool') == 'generate_image' else '曲'
+        """queue_follow_up が積んだ続き。この依頼で作った素材の ID を渡して 1 ターン回す(確認ではないので画像は添付しない)。
+        依頼にある生成がまだ残っていれば(「画像と音楽を作って、それで MV」で音楽だけ作った)、先にそれを始めさせる。"""
+        made = data.get('made') or [f'{"画像" if data.get("tool") == "generate_image" else "曲"} {i}' for i in data['outputs']]
+        missing = self.remaining_generations(chat, set(), {t["function"]["name"] for t in self.schemas()})
         # 「本文で聞かない」: 2026-12-21 に E4B が設定を並べて「開始しますか?」と聞き、承認カードと二重の確認になった
         try:
+            if data.get('tool') == 'generate_trial':
+                step = ('試作ができました。依頼の本制作(MV なら create_music_video)に、試作と同じ画像・曲・画風で今すぐ進んでください'
+                        '(利用者は承認カードで試作を見てから決めます)。試作の素材 ID は本制作には渡しません。')
+            elif missing:
+                kinds = "と".join(GENERATION_LABELS[m] for m in missing)
+                step = (f'依頼にある{kinds}の生成がまだ始まっていません。まず {", ".join(missing)} を呼んで始めてください'
+                        f'(完成したら、この会話で続きを進めます)。')
+                self.force_next.add(chat)
+            else:
+                step = ('この依頼に、まだ実行していない手順(これらの素材を使う制作など)があれば、これらの素材 ID を使って今すぐツールを呼んで進めてください。'
+                        '手順が残っていなければ、ツールは呼ばずに完了を一言だけ伝えてください。')
             self.store.message(chat, {'role': 'user', '_internal': True, 'content':
-                f'さきほど始めた{what}の生成が完了しました。素材 ID: {", ".join(data["outputs"])}(ジョブ ID {data["id"]} は素材 ID ではありません)。\n'
-                f'利用者の依頼: 「{data["request"]}」\n'
-                f'この依頼に、まだ実行していない手順(この{what}を使う制作など)があれば、この素材 ID を使って今すぐツールを呼んで進めてください。'
-                f'生成の開始は承認カードが利用者に確認するので、本文で「開始しますか?」と聞かずに、そのままツールを呼んでください。'
-                f'手順が残っていなければ、ツールは呼ばずに完了を一言だけ伝えてください。'})
+                f'さきほど始めた生成が完了しました。この依頼で作った素材: {"、".join(made)}(ジョブ ID は素材 ID ではありません)。\n'
+                f'利用者の依頼: 「{data["request"]}」\n' + step +
+                '生成の開始は承認カードが利用者に確認するので、本文で「開始しますか?」と聞かずに、そのままツールを呼んでください。'})
             outcome = await self.run(chat)
             self.store.execute("UPDATE reviews SET state=? WHERE id=?", ('done' if outcome == 'completed' else str(outcome or 'failed'), id_))
         except asyncio.CancelledError:

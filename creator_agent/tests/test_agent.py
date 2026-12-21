@@ -701,3 +701,26 @@ async def test_asking_to_confirm_the_start_is_nudged_to_call_the_tools(config):
     assert [n for n, _ in mcp.calls] == ["generate_image"]
     assert "承認カード" in json.dumps(llm.requests[1], ensure_ascii=False)
     store.db.close()
+
+
+async def test_image_and_song_for_a_music_video_are_both_started(config):
+    """「画像と音楽を作って、それで MV」でも、音楽だけで終えず画像も始める(2026-12-21: 音楽だけ作り、続きで「画像がありません」と止まった)。"""
+    agent, store, mcp, llm, chat = setup(config, call("generate_music", {"caption": "joyful Christmas pop"}),
+                                         call("generate_image", {"prompt": "a joyful Christmas scene"}, "call2"))
+    jobs_per_tool(mcp)
+    store.set_auto(chat, True)
+    agent.submit(chat, "クリスマスは楽しい、をテーマに画像と音楽を作って、それで16:9のMVを作ってください。")
+    await agent.tasks[chat]
+    assert [n for n, _ in mcp.calls if n.startswith("generate_")] == ["generate_music", "generate_image"]
+    store.db.close()
+
+
+def test_materials_pointed_at_are_not_generated(config):
+    agent, store, mcp, llm, chat = setup(config)
+    available = {"generate_image", "generate_music"}
+    for text, expected in [("その画像と曲で MV を作って", []), ("この画像で、曲を作って MV にして", ["generate_music"]),
+                           ("画像と音楽を作って、それで MV", ["generate_image", "generate_music"])]:
+        store.event(chat, "user", {"text": text, "attachments": []})
+        memo = store.production(chat); memo["requests"] = [text]; store.save_production(chat, memo)
+        assert agent.remaining_generations(chat, set(), available) == expected, text
+    store.db.close()

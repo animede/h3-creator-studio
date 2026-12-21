@@ -141,3 +141,53 @@ def test_trial_style_is_limited_to_the_studio_styles():
     styles = next(set(ast.literal_eval(n.value).keys()) for n in ast.parse(src).body
                   if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'STYLES')
     assert set(SCHEMAS['generate_trial'][1]['properties']['style']['enum']) == styles
+
+
+async def test_follow_up_waits_for_the_other_generation_and_passes_both_materials(config):
+    """画像と音楽を両方頼んだ MV は、片方の完成では続けず、両方そろってから両方の素材 ID で続ける。"""
+    agent, store, mcp, llm, chat = setup(config, call('create_music_video', {'image_id': 'img-9', 'song_id': 'aud-3'}))
+    mcp.tools['create_music_video'] = tool('create_music_video', {'song_id': {'type': 'string'}, 'image_id': {'type': 'string'}}, ['song_id', 'image_id'])
+    request = '画像と音楽を作って、それで MV を作ってください'
+    store.message(chat, {'role': 'user', 'content': request})
+    store.event(chat, 'user', {'text': request, 'attachments': []})
+    for name, job in (('generate_music', 'job-m'), ('generate_image', 'job-i')):
+        store.event(chat, 'tool_start', {'name': name, 'args': {}})
+        store.event(chat, 'tool_result', {'name': name, 'text': json.dumps({'job_id': job, 'status': 'queued'}), 'assets': []})
+    store.execute("INSERT INTO watches VALUES (?,?,?,?,?,?)", (chat, 'job', 'job-i', '', '{}', 1))      # 画像はまだ生成中
+    music = agent.media.normalize({'content': [{'type': 'text', 'text': '{"job_id":"job-m","status":"completed","outputs":[{"id":"aud-3"}]}'}]})
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-m', 'kind': ''}, music)
+    assert store.db.execute('SELECT count(*) FROM reviews').fetchone()[0] == 0                         # 画像を待つ
+    store.execute("UPDATE watches SET active=0 WHERE id='job-i'")
+    image = agent.media.normalize({'content': [{'type': 'text', 'text': '{"job_id":"job-i","status":"completed","outputs":[{"id":"img-9"}]}'}, preview()]})
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-i', 'kind': ''}, image)
+    agent.start_reviews()
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a['name'] == 'create_music_video'
+    sent = json.dumps(llm.requests[0], ensure_ascii=False)
+    assert '曲 aud-3' in sent and '画像 img-9' in sent
+    agent.decide(chat, a['id'], False)
+    await task
+    store.db.close()
+
+
+async def test_trial_finished_on_a_small_llm_moves_on_to_the_music_video(config):
+    """MV の依頼の試作が終わったら、小さい LLM でも止まらず本制作を承認カードで出す(2026-12-21: ラップトップで試作 1 本で終わった)。"""
+    agent, store, mcp, llm, chat = setup(config, call('create_music_video', {'image_id': 'img-9', 'song_id': 'aud-3'}))
+    mcp.tools['create_music_video'] = tool('create_music_video', {'song_id': {'type': 'string'}, 'image_id': {'type': 'string'}}, ['song_id', 'image_id'])
+    agent.weak_eye = lambda: True
+    request = '画像と音楽を作って、それで MV を作ってください'
+    store.message(chat, {'role': 'user', 'content': request})
+    store.event(chat, 'user', {'text': request, 'attachments': []})
+    store.event(chat, 'tool_start', {'name': 'generate_trial', 'args': {}})
+    store.event(chat, 'tool_result', {'name': 'generate_trial', 'text': json.dumps({'job_id': 'job-t', 'status': 'queued'}), 'assets': []})
+    done = agent.media.normalize({'content': [{'type': 'text', 'text': '{"job_id":"job-t","status":"completed","outputs":[{"id":"vid-1"}]}'}, preview()]})
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-t', 'kind': ''}, done)
+    agent.start_reviews()
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a['name'] == 'create_music_video'
+    assert '試作ができました' in json.dumps(llm.requests[0], ensure_ascii=False)
+    agent.decide(chat, a['id'], False)
+    await task
+    store.db.close()
