@@ -25,14 +25,18 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 import httpx
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 
-from studio import __version__, media
+from studio import __version__, media, styles
 from studio.config import settings
+
+# 画風は studio/styles.py の id だけ(MCP の入力スキーマで enum になる)。2026-12-21: 自由な文字列だったので、Gemma 4 E4B が
+# create_music_video / generate_trial に style="photorealistic" を書き、studio が 400 で断った
+StyleId = Literal[tuple(styles.STYLES)]
 
 DEFAULT_URL = f"http://{'127.0.0.1' if settings.host in ('', '0.0.0.0', '::') else settings.host}:{settings.port}"
 OUTPUTS_DIR = settings.root / "outputs"
@@ -354,7 +358,7 @@ async def upload_media(path: str) -> dict:
 
 
 async def generate_image(prompt: str, width: int = 1024, height: int = 1024, reference_ids: Optional[list[str]] = None,
-                         steps: Optional[int] = None, seed: Optional[int] = None, style: str = "none",
+                         steps: Optional[int] = None, seed: Optional[int] = None, style: StyleId = "none",
                          wait: bool = True, timeout_s: int = 600) -> list[Union[str, Image]]:
     """Make an image with MiniMax-H3-Image. With reference_ids (gallery image ids, up to 16) it edits / combines those images
     following the prompt; without, it draws from text. width/height 256-4096 (rounded to 32). steps: 2, 3 or 6 (default 6, best quality).
@@ -526,7 +530,7 @@ async def pick_video_resolution(resolution: Optional[str], image_ids: list) -> t
 async def generate_video(prompt: str, mode: str = "t2va", seconds: float = 5, resolution: Optional[str] = None,
                          reference_ids: Optional[list[str]] = None, first_image_id: Optional[str] = None,
                          last_image_id: Optional[str] = None, vocal_lock: bool = False, seed: Optional[int] = None,
-                         style: str = "none", finish: str = "standard", wait: bool = True, timeout_s: int = 1800) -> list[Union[str, Image]]:
+                         style: StyleId = "none", finish: str = "standard", wait: bool = True, timeout_s: int = 1800) -> list[Union[str, Image]]:
     """Make one 5-15 second clip with sound with MiniMax-H3 (for a whole song use create_music_video). On 8-12GB GPUs keep
     seconds=5 unless the user asks for more. The size limit depends on the PC and on the studio's H3 setup (for example a
     32GB GPU in the standard setup allows about 1344x768 for 15 s). If the studio refuses (the message contains "switch to Best
@@ -642,7 +646,7 @@ def _finish(value) -> str:
 
 
 async def create_music_video(song_id: str, image_id: str, character: str = "", concept: str = "", aspect: str = "16:9",
-                             quality: str = "fast", lipsync: bool = True, style: str = "none", background_text: str = "auto",
+                             quality: str = "fast", lipsync: bool = True, style: StyleId = "none", background_text: str = "auto",
                              seed: Optional[int] = None, ignore_face_check: bool = False, finish: str = "standard") -> dict:
     """Start a music video from a song (gallery audio id) and one character image (gallery image id). The studio splits the song
     into 5-10 second scenes, writes the direction with its LLM and renders each scene with MiniMax-H3; with lipsync=true the
@@ -661,7 +665,7 @@ async def create_music_video(song_id: str, image_id: str, character: str = "", c
 
 async def create_short_video(story: str = "", narration: str = "", song_id: str = "", images: Optional[list[dict]] = None,
                              aspect: str = "9:16", quality: str = "fast", length_s: Optional[float] = None, subtitles: bool = True,
-                             style: str = "none", final_audio: str = "auto", ignore_face_check: bool = False,
+                             style: StyleId = "none", final_audio: str = "auto", ignore_face_check: bool = False,
                              finish: str = "standard") -> dict:
     """Start a short story video of 30 seconds or more (length_s 30-3600). For ONE clip of 5-15 seconds, use generate_video
     instead (mode "ref2va" with reference_ids=[the image] and <Picture 1> in the prompt, or "fl2va" with first_image_id).

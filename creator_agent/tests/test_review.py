@@ -6,7 +6,7 @@ import io
 import json
 
 from PIL import Image
-from test_agent import config, setup, call, pending
+from test_agent import config, setup, call, pending, tool
 
 
 def preview():
@@ -82,3 +82,62 @@ async def test_failed_model_review_is_not_marked_done(config):
     assert store.db.execute('SELECT state FROM reviews').fetchone()[0]=='failed'
     assert store.chat(chat)['status']=='idle'
     store.db.close()
+
+
+def started_image_job(store, chat, request):
+    store.message(chat, {'role': 'user', 'content': request})
+    store.event(chat, 'user', {'text': request, 'attachments': []})
+    store.event(chat, 'tool_start', {'name': 'generate_image', 'args': {'prompt': 'a woman with long black hair'}})
+    store.event(chat, 'tool_result', {'name': 'generate_image', 'text': '{"job_id": "job-1", "status": "queued"}', 'assets': []})
+
+
+def finished_image(agent):
+    return agent.media.normalize({'content': [{'type': 'text', 'text': '{"job_id":"job-1","status":"completed","outputs":[{"id":"img-9"}]}'}, preview()]})
+
+
+async def test_finished_image_continues_the_request_to_make_a_music_video(config):
+    # 2026-12-21: 「画像を生成して、その画像と曲で MV を作って」が画像の完成で止まった
+    agent, store, mcp, llm, chat = setup(config, call('create_music_video', {'image_id': 'img-9', 'song_id': 'song-1', 'aspect': '16:9'}))
+    mcp.tools['create_music_video'] = tool('create_music_video', {'song_id': {'type': 'string'}, 'image_id': {'type': 'string'}, 'aspect': {'type': 'string'}}, ['song_id', 'image_id'])
+    started_image_job(store, chat, '黒髪の女性の画像を生成して、その画像と曲 song-1 で MV を作ってください')
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-1', 'kind': ''}, finished_image(agent))
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-1', 'kind': ''}, finished_image(agent))
+    assert store.db.execute('SELECT count(*) FROM reviews').fetchone()[0] == 1
+    agent.start_reviews()
+    task = agent.tasks[chat]
+    a = await pending(agent, store, chat)
+    assert a['name'] == 'create_music_video'                         # 続きは承認カードを通る
+    sent = json.dumps(llm.requests[0], ensure_ascii=False)
+    assert 'img-9' in sent and 'song-1' in sent
+    agent.decide(chat, a['id'], False)
+    await task
+    assert store.chat(chat)['status'] == 'idle'
+    assert any('依頼の続きを進めます' in (e.get('text') or '') for e in store.snapshot(chat)['events'] if e['kind'] == 'notice')
+    store.db.close()
+
+
+async def test_finished_image_does_not_continue_a_request_for_just_an_image(config):
+    agent, store, mcp, llm, chat = setup(config)
+    started_image_job(store, chat, '黒髪の女性の画像を生成して')
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-1', 'kind': ''}, finished_image(agent))
+    assert all(json.loads(r[0]).get('type') != 'follow_up' for r in store.db.execute('SELECT data FROM reviews'))
+    store.db.close()
+
+
+async def test_finished_image_does_not_continue_after_a_newer_request(config):
+    agent, store, mcp, llm, chat = setup(config)
+    started_image_job(store, chat, '画像を生成して、その画像で MV を作って')
+    store.event(chat, 'user', {'text': 'やっぱり MV はやめて、画像だけでいいです', 'attachments': []})
+    agent.queue_review({'chat': chat, 'type': 'job', 'id': 'job-1', 'kind': ''}, finished_image(agent))
+    assert all(json.loads(r[0]).get('type') != 'follow_up' for r in store.db.execute('SELECT data FROM reviews'))
+    store.db.close()
+
+
+def test_trial_style_is_limited_to_the_studio_styles():
+    # 2026-12-21: E4B が generate_trial の style に 'photorealistic' を書き、studio が 400 で断った
+    import ast, pathlib
+    from yuzu_agent.production import SCHEMAS
+    src = (pathlib.Path(__file__).resolve().parents[2] / 'studio' / 'styles.py').read_text(encoding='utf-8')
+    styles = next(set(ast.literal_eval(n.value).keys()) for n in ast.parse(src).body
+                  if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'STYLES')
+    assert set(SCHEMAS['generate_trial'][1]['properties']['style']['enum']) == styles

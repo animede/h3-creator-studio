@@ -27,12 +27,13 @@ def obj(properties, required=()):
 
 S = {'type':'string','maxLength':3000}
 ID = {'type':'string','minLength':1,'maxLength':128,'pattern':'^[a-zA-Z0-9_-]+$'}
+STYLE = {'enum':['none','real','cinema','drama','anime','illust','sketch','watercolor','oil','cg3d']}   # studio の画風(studio/styles.py)
 BRIEF = obj({
     'title':S, 'purpose':S, 'concept':S, 'character':S,
     'image_id':ID, 'song_id':ID,
     'aspect':{'enum':['16:9','9:16','1:1','4:5','5:4']},
     'quality':{'enum':['low','fast','standard','high']}, 'lipsync':{'type':'boolean'},
-    'style':{'enum':['none','real','cinema','drama','anime','illust','sketch','watercolor','oil','cg3d']},
+    'style':STYLE,
     'workflow':{'enum':['trial_first','full']},
     'decisions':{'type':'array','items':S,'maxItems':30},
     'avoid':{'type':'array','items':S,'maxItems':20},
@@ -51,7 +52,7 @@ SCHEMAS = {
  'inspect_video': ('登録済み動画をCPUで技術検査。音声の有無、黒画面0.5秒、静止2秒、無音0.7秒以上の区間を測定。10分以内。演出の可能性があり自動不合格にしない。動きの自然さ・リップシンクは未判定。',obj({'media_id':ID},['media_id'])),
  'update_production': ('制作メモの要約(目的・世界観・人物・設定・決定・避けること・次の作業)を部分更新し永続保存する。既定案とユーザー決定をdecisionsで区別。不明項目を創作しない。段階(stage)や依頼の原文はコードが記録するので書かない。', obj({'changes':BRIEF},['changes'])),
  'record_scene_check': ('実際に見た最新のシーンフレームの判定を保存する。preview_scenesを先に呼ぶ。takeの変更・再生成後は再確認が必要。verdictは pass(合格)/revise(要修正)/uncertain(判定保留)の英語で。issuesは問題点の配列(無ければ[])。', obj({'project_id':ID,'kind':{'enum':['mv','short']},'index':{'type':'integer','minimum':1},'verdict':{'enum':['pass','revise','uncertain']},'issues':{'type':'array','items':S,'maxItems':12},'fix':S},['project_id','index','verdict','issues'])),
- 'generate_trial': ('本制作前の5秒・512pxの代表シーンを生成する。曲全体のMVではない。承認が必要。人物参照画像と具体的な英語promptを指定。', obj({'prompt':S,'image_id':ID,'aspect':{'enum':['16:9','9:16','1:1','4:5','5:4']},'style':S,'seed':{'type':'integer','minimum':0}},['prompt','image_id'])),
+ 'generate_trial': ('本制作前の5秒・512pxの代表シーンを生成する。曲全体のMVではない。承認が必要。人物参照画像と具体的な英語promptを指定。', obj({'prompt':S,'image_id':ID,'aspect':{'enum':['16:9','9:16','1:1','4:5','5:4']},'style':STYLE,'seed':{'type':'integer','minimum':0}},['prompt','image_id'])),
  'describe_character': ('Studioの画像解析で人物特徴を取得。source=vision/prompt/defaultを区別して扱う。会話LLMで十分見えるなら不要。',obj({'image_id':ID},['image_id'])),
  'analyze_materials': ('人物と曲の事前解析を一度の承認でまとめて行う。画像はStudio画像認識、曲は登録情報または音声解析。両方とも省略は禁止。',
     {**obj({'image_id':ID,'song_id':ID}), 'anyOf':[{'required':['image_id']},{'required':['song_id']}]}),

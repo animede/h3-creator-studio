@@ -76,6 +76,16 @@ class McpServerTest(unittest.TestCase):
         gen = next(t for t in tools if t.name == "generate_image")
         self.assertEqual(gen.input_schema["required"], ["prompt"])
 
+    def test_style_is_limited_to_the_studio_styles(self):
+        # 2026-12-21: 自由な文字列だったので、Gemma 4 E4B が style="photorealistic" を書き、studio が 400 で断った
+        from studio import styles
+        tools = asyncio.run(ms.build_server().list_tools())
+        with_style = {t.name: t.input_schema["properties"]["style"] for t in tools if "style" in t.input_schema.get("properties", {})}
+        self.assertEqual(sorted(with_style), ["create_music_video", "create_short_video", "generate_image", "generate_video"])
+        for name, schema in with_style.items():
+            self.assertEqual(schema["enum"], list(styles.STYLES), name)
+            self.assertEqual(schema["default"], styles.STYLE_NONE, name)
+
     def test_not_running_message_reaches_agent(self):
         def refuse(request):
             raise httpx.ConnectError("refused")

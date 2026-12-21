@@ -317,7 +317,7 @@ def test_history_budget_follows_context_size():
     small, large = history_budget(16384, fixed), history_budget(32768, fixed)
     assert 3000 <= small < large <= 65000
     assert history_budget(1000, fixed) == 3000                     # 固定部分だけで溢れても最低限は残す
-    assert 2000 < estimate_tokens(SYSTEM) < 3500                   # 実測 2676(Gemma 4 のトークナイザ)
+    assert 2000 < estimate_tokens(SYSTEM) < 3600                   # 実測 2676(Gemma 4 のトークナイザ)。2026-12-21: 承認カードと複数生成の 2 行で見積もり 3531
 
 
 def test_scene_lists_written_as_strings_are_parsed():
@@ -344,7 +344,9 @@ def test_mentions_tool_detects_tool_names_in_prose():
     assert mentions_tool("素材を確認しました。これらの確認を行います。", schemas)
     assert mentions_tool("次に動画の生成を進めます。", schemas)
     assert not mentions_tool("確認が済んだら教えてください。", schemas)
-    assert not mentions_tool("この設定で生成を開始しますか？", schemas)                    # 問いかけは宣言ではない
+    assert mentions_tool("この設定で生成を開始しますか？", schemas)                        # 開始の確認は承認カードが取る(2026-12-21: UD-Q4_K_XL が案を並べて確かめ、止まった)
+    assert mentions_tool("これらの設定で、まず音楽と代表画像を生成を開始してもよろしいでしょうか？", schemas)
+    assert not mentions_tool("画風はアニメと映画のどちらにしますか？", schemas)              # 足りない情報を聞く問いかけは答えを待つ
     assert not mentions_tool("retry_scene でシーン 4 を直してよろしいでしょうか", schemas)
     assert not mentions_tool("よろしいですか？\n生成を開始します。", schemas)             # ユーザーに聞いている返事は答えを待つ
     assert not mentions_tool("制作の目的を教えてください。これらの情報をもとに、制作の初期案を作成いたします。", schemas)
@@ -638,4 +640,64 @@ async def test_dropped_history_is_announced_once(config):
     agent.submit(chat, "その次"); await agent.tasks[chat]
     notices = [e for e in store.snapshot(chat)["events"] if e["kind"] == "notice" and "古いやりとり" in e["text"]]
     assert len(notices) == 1
+    store.db.close()
+
+
+def jobs_per_tool(mcp):
+    async def call(name, args):
+        mcp.calls.append((name, args))
+        return {"content": [{"type": "text", "text": json.dumps({"job_id": f"job-{name}", "status": "running"})}]}
+    mcp.call = call
+    mcp.tools["generate_music"] = tool("generate_music", {"caption": {"type": "string"}, "wait": {"type": "boolean"}}, ["caption"])
+
+
+async def test_second_generation_of_one_request_is_started_too(config):
+    """「画像と音楽を作って」で 1 つ目だけ呼んだら、1 回だけ LLM に続けさせて 2 つ目も始める(2026-12-21: Q4_0 は 3 回とも片方だけ)。"""
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "a joyful Christmas scene"}),
+                                         call("generate_music", {"caption": "joyful Christmas pop"}, "call2"))
+    jobs_per_tool(mcp)
+    store.set_auto(chat, True)
+    agent.submit(chat, "クリスマスは楽しい、から画像と音楽を作って")
+    await agent.tasks[chat]
+    assert [n for n, _ in mcp.calls if n.startswith("generate_")] == ["generate_image", "generate_music"]
+    assert len(llm.requests) == 2
+    assert "音楽の生成がまだ始まっていません" in json.dumps(llm.requests[1], ensure_ascii=False)
+    replies = [e["text"] for e in store.snapshot(chat)["events"] if e["kind"] == "assistant"]
+    assert replies[0].startswith("画像の生成を始めました") and replies[1].startswith("曲の生成を始めました")
+    assert store.chat(chat)["status"] == "idle"
+    store.db.close()
+
+
+async def test_second_generation_is_asked_only_once(config):
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "a joyful Christmas scene"}),
+                                         call("generate_image", {"prompt": "another one"}, "call2"))
+    jobs_per_tool(mcp)
+    store.set_auto(chat, True)
+    agent.submit(chat, "クリスマスの画像と音楽を作って")
+    await agent.tasks[chat]
+    assert len(llm.requests) == 2                                   # 2 回目も音楽を呼ばなかったら、そこで終える
+    store.db.close()
+
+
+async def test_materials_named_in_an_mv_request_are_not_generated(config):
+    """「その画像と曲 04f6… で MV」の画像・曲は素材。画像を作った後に音楽を作らせない(MV の続きは完了後の follow-up が進める)。"""
+    agent, store, mcp, llm, chat = setup(config, call("generate_image", {"prompt": "a woman with long black hair"}))
+    jobs_per_tool(mcp)
+    store.set_auto(chat, True)
+    agent.submit(chat, "女性の画像を生成して、その画像と曲 04f6d272b3fe で MV を作って")
+    await agent.tasks[chat]
+    assert len(llm.requests) == 1
+    store.db.close()
+
+
+async def test_asking_to_confirm_the_start_is_nudged_to_call_the_tools(config):
+    """本文で「生成を開始してもよろしいでしょうか?」と聞いたら、承認カードが確認すると伝えて呼ばせる(2026-12-21: UD-Q4_K_XL が 3 回とも止まった)。"""
+    agent, store, mcp, llm, chat = setup(config, {"role": "assistant", "content": "案です。この設定で画像の生成を開始してもよろしいでしょうか？"},
+                                         call("generate_image", {"prompt": "a joyful Christmas scene"}))
+    jobs_per_tool(mcp)
+    store.set_auto(chat, True)
+    agent.submit(chat, "クリスマスの画像を作って")
+    await agent.tasks[chat]
+    assert [n for n, _ in mcp.calls] == ["generate_image"]
+    assert "承認カード" in json.dumps(llm.requests[1], ensure_ascii=False)
     store.db.close()
