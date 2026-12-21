@@ -3,7 +3,13 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.5.0 (2026-12-21 JST)** — the bundled Gemma 4 E4B is now the UD-Q4_K_XL quant (unsloth), which calls tools more reliably. The production agent now carries a one-sentence request such as "make an image, then a music video with it" or "make an image and a song" through without stopping halfway.
+**Latest: v3.5.1 (2026-12-21 JST)** — in the production agent, "make an image and a song, then a music video with them" no longer ends after the single trial clip, or stops after making only the song with "there is no character image".
+
+- **Continues after the trial**: when the trial of a request that includes a music video finishes, the agent starts the music video (the approval card lets you look at the trial first). With the small bundled LLM the trial was not reviewed automatically, yet the reply said "It will be reviewed automatically when finished"; that line now appears only when a review really follows.
+- **Waits until both the image and the song are ready**, and **counts a missing image or song even in a music-video request** (wording that points at existing material, such as "with that image", is still not counted).
+- On 2026-12-21 on the development machine (bundled E4B UD-Q4_K_XL, auto approval): song → image → material analysis → trial → music video started, in 205 s. Details in [docs/release-notes/v3.5.1.md](docs/release-notes/v3.5.1.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
+
+**What 3.5.0 (2026-12-21) added** — the bundled Gemma 4 E4B is now the UD-Q4_K_XL quant (unsloth), which calls tools more reliably. The production agent now carries a one-sentence request such as "make an image, then a music video with it" or "make an image and a song" through without stopping halfway.
 
 - **E4B is now UD-Q4_K_XL (~4.4GB → ~5.1GB)**: on a request that needs two tools, the old Q4_0 called only one (5 times out of 5); the new one called both every time. The loop of recording the same verdict dozens of times during the quality check is about halved. VRAM +0.17GB (4.97GB with a 32k context and the projector). The image/audio projector is still the ggml-org one. The new E4B is downloaded the first time the LLM is used after the update (or by `setup --llm`); if it cannot be downloaded, the local Q4_0 is used.
 - **Continues the request when a generation finishes**: "generate an image of a black-haired woman, then make a music video with that image and the song" stopped once the image was done. When an image or song finishes and the request goes on to a music video or video, the agent now takes one more turn with the new material (the heavy generation still asks for approval on the card).
@@ -684,7 +690,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.5.0、1a2b3c4、2026-12-21)
+[スタジオ本体] 更新はありません(v3.5.1、1a2b3c4、2026-12-21)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
