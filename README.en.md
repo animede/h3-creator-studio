@@ -3,7 +3,18 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.4.1 (2026-12-20 JST)** — on the lite edition with 8GB of VRAM, the music-video decode no longer varies from 41 to 142 s per scene (a video engine update). Also fixes `update.bat` sometimes skipping the engine update.
+**Latest: v3.5.0 (2026-12-21 JST)** — the bundled Gemma 4 E4B is now the UD-Q4_K_XL quant (unsloth), which calls tools more reliably. The production agent now carries a one-sentence request such as "make an image, then a music video with it" or "make an image and a song" through without stopping halfway.
+
+- **E4B is now UD-Q4_K_XL (~4.4GB → ~5.1GB)**: on a request that needs two tools, the old Q4_0 called only one (5 times out of 5); the new one called both every time. The loop of recording the same verdict dozens of times during the quality check is about halved. VRAM +0.17GB (4.97GB with a 32k context and the projector). The image/audio projector is still the ggml-org one. The new E4B is downloaded the first time the LLM is used after the update (or by `setup --llm`); if it cannot be downloaded, the local Q4_0 is used.
+- **Continues the request when a generation finishes**: "generate an image of a black-haired woman, then make a music video with that image and the song" stopped once the image was done. When an image or song finishes and the request goes on to a music video or video, the agent now takes one more turn with the new material (the heavy generation still asks for approval on the card).
+- **Starts both the image and the song, and does not ask to start in the reply**: fixed "make an image and a song" starting only one of them, and the agent listing a plan and asking "shall I start?" and then stopping (the approval card asks that).
+- **Style is one of the 10 styles**: the LLM wrote `photorealistic` as the style and the studio refused it (400). It now chooses from none / real / cinema and the other 10 styles.
+- On 2026-12-21 on the development machine (bundled E4B), "generate an image, then make a music video with it and the song (no trial)" went through to the finished music video and the quality check of all 8 scenes without a hand. Runs of "make an image and a song" that started both: Q4_0 0/3 → 3/3, UD-Q4_K_XL 0/3 → 2/3 (the remaining one asked about the mood of the song). Details in [docs/release-notes/v3.5.0.md](docs/release-notes/v3.5.0.md) (Japanese).
+
+- To upgrade from v3.2.0 to v3.4.1, double-click `update.bat` (`./update.sh` on Linux). The new E4B (~5.1GB) is downloaded the first time the LLM is used. The old Q4_0 is not deleted automatically. No LLM change if you chose 26B A4B or 12B.
+- Not yet checked: a real laptop with 8GB of VRAM (whether the LLM fits on the GPU, how fast it answers on the CPU during a generation).
+
+**What 3.4.1 (2026-12-20) added** — on the lite edition with 8GB of VRAM, the music-video decode no longer varies from 41 to 142 s per scene (a video engine update). Also fixes `update.bat` sometimes skipping the engine update.
 
 - **The decode settles at 40 to 53 s**: right before the decode, the engine looks at free VRAM to decide how many tiles to send through the decoder at once. On an 8GB card the free VRAM sits right at the boundary (3.8 to 4.2 GiB), and after the Windows headroom (2.5 GiB) the scenes split into batches of 3, 2 and 1. Fewer tiles per batch means re-reading the decoder weights (4.5 GiB) from the SSD more often (with 16GB of RAM they do not stay in RAM). The batch decision now treats the headroom as 1.0 GiB, so this free VRAM gives batches of 4. VRAM does not overflow (PyTorch peak 2.9 to 3.7GB, no growth in shared memory).
 - Measured on 2026-12-19/20 (Windows RTX 4060 Laptop 8GB / 16GB RAM, lite edition, music-video scenes at 768x448 with 141 to 175 frames, GPU about 35 W): mean 184 s per scene (150 to 240 s) -> **about 125 s for 141 frames** (about 110 s for 5 s, the same as v3.4.0's 111 s measurement). Decode 41 to 142 s -> 40 to 53 s. The log showed batches of 4 in every scene.
@@ -673,7 +684,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.4.1、1a2b3c4、2026-12-20)
+[スタジオ本体] 更新はありません(v3.5.0、1a2b3c4、2026-12-21)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
