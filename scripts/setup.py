@@ -2061,7 +2061,7 @@ def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> b
     return setup_rtxvsr(cfg, accept_license)
 
 
-LLM_CHOICES = {"e4b": "Gemma 4 E4B(約 4.4GB)", "12b": "Gemma 4 12B(約 7.4GB)", "26b-a4b": "Gemma 4 26B A4B(約 12.5GB)"}
+LLM_CHOICES = {"e4b": "Gemma 4 E4B(約 5.1GB)", "12b": "Gemma 4 12B(約 7.4GB)", "26b-a4b": "Gemma 4 26B A4B(約 12.5GB)"}
 LLM_DOWNLOAD = {"12b": "約 7.4GB(本体 7.2GB + 画像・音声を読む投影ファイル 0.16GB)", "26b-a4b": "約 12.5GB(本体 11.3GB + 投影ファイル 1.2GB)"}
 LLM_RAM_26B_GIB = 30          # 26B A4B: エキスパートを RAM に置くので RAM で決める(VRAM は載せ方の級を変えるだけ)
 LLM_RAM_12B_GIB = 23          # 12B Q4(7.2GB): 生成中は CPU で動き RAM を 8GB 近く使うので、H3 と同居できる RAM が要る
@@ -2193,7 +2193,7 @@ def parse_args(argv: list = None) -> argparse.Namespace:
                                                        "オプション無しでも、エンジンを入れるときに聞く")
     p.add_argument("--no-agent", action="store_true", help="制作エージェントを入れない(聞かない)")
     p.add_argument("--llm-model", default="", choices=["", "e4b", "12b", "26b-a4b"],
-                   help="同梱 LLM のモデル: e4b(既定、約 4.4GB)/ 12b(Gemma 4 12B、約 7.4GB。VRAM 8GB 級以上かつ RAM 24GB 以上向け)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け)。"
+                   help="同梱 LLM のモデル: e4b(既定、約 5.1GB)/ 12b(Gemma 4 12B、約 7.4GB。VRAM 8GB 級以上かつ RAM 24GB 以上向け)/ 26b-a4b(Gemma 4 26B A4B、約 12.5GB。RAM 32GB 以上の PC 向け)。"
                         "制作エージェントの基準は 26b-a4b(12b と e4b は RAM が足りない PC の縮退)。書かなければ、エージェントを入れるときに RAM と VRAM から勧める。"
                         "studio.local.toml の [llm] model に書いて取得する")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")

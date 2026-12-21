@@ -38,16 +38,21 @@ from .gpu import smi_mib
 
 log = logging.getLogger("studio.llm")
 
-TAG = "b12475"             # Gemma 4 E4B Q4_0 で動作確認した llama.cpp のリリース
+TAG = "b12475"             # Gemma 4 E4B(Q4_0 / UD-Q4_K_XL)で動作確認した llama.cpp のリリース
 CUDA_WIN, CUDA_LINUX = "12.4", "12.8"
-MODEL_REPO, MODEL_FILE, MODEL_SIZE_HINT = "ggml-org/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_0.gguf", "約 4.4GB"
-MMPROJ_FILE, MMPROJ_SIZE_HINT = "mmproj-gemma-4-E4B-it-Q8_0.gguf", "約 0.56GB"       # 画像・音声を読む投影ファイル(同じリポジトリ)
+# 既定の E4B は unsloth の UD-Q4_K_XL(2026-12-21 に ggml-org の Q4_0 から差し替え)。同じ 14 の日本語課題で、Q4_0 は「曲と動画を作って」に
+# 5 回とも曲しか呼ばなかったのが、UD-Q4_K_XL は 5 回とも 2 つ呼ぶ。漢字の読みも 7/10 → 8/10。VRAM は約 +0.17GB、生成は約 −6%。
+# Q8_0 は UD-Q4_K_XL より良くならなかった(+1.7GB)。知識の誤り(枕草子を芭蕉と答えるなど)は量子化では直らない
+MODEL_REPO, MODEL_FILE, MODEL_SIZE_HINT = "unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-UD-Q4_K_XL.gguf", "約 5.1GB"
+LEGACY_MODEL_FILE = "gemma-4-E4B-it-Q4_0.gguf"   # 3.4.1 までの同梱(ggml-org)。新しいものを取得できない(オフラインなど)ときだけ使う
+MMPROJ_REPO = "ggml-org/gemma-4-E4B-it-GGUF"      # 画像・音声を読む投影ファイルは今までどおり ggml-org のもの(UD-Q4_K_XL と組み合わせて画像の説明を確認済み)
+MMPROJ_FILE, MMPROJ_SIZE_HINT = "mmproj-gemma-4-E4B-it-Q8_0.gguf", "約 0.56GB"
 # 選べるモデル([llm] model)。既定の E4B は今までどおり。26B A4B(MoE、活性 4B)は RAM の大きい PC 向け: エキスパートを CPU 側(RAM 約 11GB)に置き、
 # よく使うものだけ VRAM にキャッシュする(MOE_TIERS)。VRAM 8GB 級で 78〜89 t/s、12GB 以上なら全部 GPU で 107〜132 t/s(RTX A4000、2026-12-02 の実測。
 # yuzu-creator-agent の docs/llm-validation-20261202.md)。思考(reasoning)を ON にする: ツール呼び出しの精度が上がる(Gemma 4 の公式の勧め)
 MODELS = {
     "e4b": {"label": "Gemma 4 E4B", "repo": MODEL_REPO, "file": MODEL_FILE, "size": MODEL_SIZE_HINT,
-            "mmproj": MMPROJ_FILE, "mmproj_size": MMPROJ_SIZE_HINT, "moe": False, "min_ram_gib": 0, "reasoning": False},
+            "mmproj": MMPROJ_FILE, "mmproj_size": MMPROJ_SIZE_HINT, "mmproj_repo": MMPROJ_REPO, "moe": False, "min_ram_gib": 0, "reasoning": False},
     "12b": {"label": "Gemma 4 12B", "repo": "ggml-org/gemma-4-12B-it-GGUF", "file": "gemma-4-12B-it-Q4_0.gguf", "size": "約 7.2GB",
             "mmproj": "mmproj-gemma-4-12B-it-Q8_0.gguf", "mmproj_size": "約 0.16GB", "moe": False, "min_ram_gib": 0, "reasoning": False},
     "26b-a4b": {"label": "Gemma 4 26B A4B", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "file": "gemma-4-26B-A4B-it-UD-IQ3_S.gguf", "size": "約 11.3GB",
@@ -100,7 +105,7 @@ RESIDENT_AUTO_MIB = (
     (14 * 1024, 7000),     # 16GB 級: キャッシュ 2.6GB + まとめ読み(投影は CPU)。エンジンには約 8GB が残る
     (10 * 1024, 4400),     # 12GB 級: キャッシュなし + まとめ読み(投影は CPU)。エンジンには約 6.5GB が残る
 )
-RESIDENT_DENSE_MIB = {"e4b": 5600, "12b": 8700}      # 密なモデルを全部 GPU に載せたときの VRAM(Q4_0 + 文脈 32k + 投影)
+RESIDENT_DENSE_MIB = {"e4b": 5800, "12b": 8700}      # 密なモデルを全部 GPU に載せたときの VRAM(重み + 文脈 32k + 投影。E4B は UD-Q4_K_XL で実測 4.97GB + 余白)
 RESIDENT_OTHER_MIB = 1200        # 画面表示・ドライバなど、エンジンにも LLM にも渡せない分(Windows の WDDM で約 1GB)
 RESIDENT_MIN_ENGINE_MIB = 6000   # エンジンに最低これだけ残す(ライト版の動画の構成が動く下限。残り 5.5GB ではデコードが 5 倍かかった)
 IMAGE_MAX_SIDE = 1024      # LLM に渡す画像は、長辺をこれまでに縮める
@@ -371,18 +376,24 @@ def moe_tier_label(free_mib: Optional[int], resident: bool = False) -> str:
 
 
 def find_gguf(cfg: Settings) -> Optional[Path]:
-    """[llm] gguf → tools_dir → (E4B だけ)他のエンジンがすでに持っているコピー(ACE の easy-music、h3 の models/llm)の順。無ければ None。"""
+    """[llm] gguf → tools_dir の順。無ければ None(取得する)。3.4.1 までの E4B(Q4_0)は find_legacy_gguf で、取得できないときだけ使う。"""
     override = str(cfg.llm["gguf"]).strip()
     if override:
         p = Path(override).expanduser()
         if not p.is_file():
             raise LlmError(f"[llm] gguf のファイルがありません: {p}")
         return p
-    model = model_of(cfg)
-    places = [tools_dir_of(cfg) / model["file"]]
-    if model["key"] == "e4b":
-        places += [cfg.component_dir("ace") / "easy-music" / "models" / MODEL_FILE, cfg.component_dir("h3") / "models" / "llm" / MODEL_FILE]
-    for p in places:
+    p = tools_dir_of(cfg) / model_of(cfg)["file"]
+    return p if p.is_file() else None
+
+
+def find_legacy_gguf(cfg: Settings) -> Optional[Path]:
+    """3.4.1 までの同梱 E4B(Q4_0)。tools_dir → 他のエンジンがすでに持っているコピー(ACE の easy-music、h3 の models/llm)の順。
+    E4B を選んでいて、新しい UD-Q4_K_XL を取得できなかった(オフラインなど)ときの代わり。無ければ None。"""
+    if model_of(cfg)["key"] != "e4b":
+        return None
+    for p in (tools_dir_of(cfg) / LEGACY_MODEL_FILE, cfg.component_dir("ace") / "easy-music" / "models" / LEGACY_MODEL_FILE,
+              cfg.component_dir("h3") / "models" / "llm" / LEGACY_MODEL_FILE):
         if p.is_file():
             return p
     return None
@@ -399,7 +410,7 @@ def find_mmproj(cfg: Settings, gguf: Optional[Path] = None) -> Optional[Path]:
         return p
     if gguf is None:
         try:
-            gguf = find_gguf(cfg)
+            gguf = find_gguf(cfg) or find_legacy_gguf(cfg)
         except LlmError:
             gguf = None
     name = model_of(cfg)["mmproj"]
@@ -429,7 +440,7 @@ def download_model(cfg: Settings, progress: Optional[Progress] = None) -> Path:
 
 def download_mmproj(cfg: Settings, progress: Optional[Progress] = None) -> Path:
     m = model_of(cfg)
-    return _download(cfg, m["mmproj"], m["mmproj_size"], "mmproj", progress, m["repo"])
+    return _download(cfg, m["mmproj"], m["mmproj_size"], "mmproj", progress, m.get("mmproj_repo") or m["repo"])
 
 
 def host_ram_gib() -> Optional[float]:
@@ -720,7 +731,13 @@ class Llm:
                 exe = await asyncio.to_thread(install_binary, binary_dir(tools_dir_of(self.cfg), gpu), gpu, fetch)
             gguf = find_gguf(self.cfg)
             if gguf is None:
-                gguf = await asyncio.to_thread(download_model, self.cfg, self._reporter("model"))
+                try:
+                    gguf = await asyncio.to_thread(download_model, self.cfg, self._reporter("model"))
+                except Exception as e:  # noqa: BLE001  取得できない: 3.4.1 までの E4B(Q4_0)があれば、それで動かす
+                    gguf = find_legacy_gguf(self.cfg)
+                    if gguf is None:
+                        raise
+                    log.warning("新しい E4B(%s)を取得できなかったので、今までの %s で動かします: %s", MODEL_FILE, gguf, e)
         except LlmError:
             raise
         except Exception as e:  # noqa: BLE001  ネットワーク・ディスクなど

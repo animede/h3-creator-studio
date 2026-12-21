@@ -86,7 +86,7 @@ subtitle_font = ""
 # 管理役が持つ LLM(プロンプト強化・作詞)。llama.cpp の llama-server で Gemma 4 E4B を動かす。
 # gpu = "auto"(空き VRAM に入る分だけ GPU、残りは CPU)/ "off"(CPU のみ)/ "all" / 層数
 # gguf・llama_server を書くと、取得せずにそのファイルを使う。tools_dir は取得先(リポジトリ直下からの相対)。
-# mmproj = 画像・音声を読む投影ファイル(MV の「画像から作る」「曲から作る」。mmproj-gemma-4-E4B-it-Q8_0.gguf、約 0.56GB)。空なら、GGUF の隣か tools_dir を探し、
+# mmproj = 画像・音声を読む投影ファイル(MV の「画像から作る」「曲から作る」。mmproj-gemma-4-E4B-it-Q8_0.gguf、約 0.56GB、ggml-org/gemma-4-E4B-it-GGUF)。空なら、GGUF の隣か tools_dir を探し、
 # 無ければ画像・音声を頼まれたときに 1 回だけ取得する(無くてもテキストの LLM は動く)。
 # GPU で生成している間は、LLM を待たせず、CUDA を隠した CPU 専用で動かす(遅くなる)。仕事が無くなると GPU 版へ戻る。
 # resident = LLM を起動時に GPU へ載せて置いたままにし、エンジンには残りの VRAM だけを利用枠として渡す(生成中もエージェントがすぐ答える代わりに、

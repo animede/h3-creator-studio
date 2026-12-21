@@ -365,6 +365,7 @@ EN = {
 
     # ---- LLM(llm.py) ----
     "約 4.4GB": "about 4.4 GB",
+    "約 5.1GB": "about 5.1 GB",
     "約 0.56GB": "about 0.56 GB",
     "この環境({}/{})用の llama-server がありません。studio.local.toml の [llm] llama_server に実行ファイルのパスを書いてください":
         "There is no llama-server for this environment ({0}/{1}). Write the executable's path in llama_server of [llm] in studio.local.toml",

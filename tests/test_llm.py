@@ -155,7 +155,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(llm_mod.resident_budget_mib("auto", 49140, moe)[0], 13700)
         self.assertIn("総 VRAM が足りません", llm_mod.resident_budget_mib("auto", 8188, moe)[1])   # 8GB 級は断る
         self.assertIn("総 VRAM が分からない", llm_mod.resident_budget_mib("auto", None, moe)[1])
-        self.assertEqual(llm_mod.resident_budget_mib("auto", 16380, e4b)[0], 5600)             # 密なモデルは全部 GPU
+        self.assertEqual(llm_mod.resident_budget_mib("auto", 16380, e4b)[0], 5800)             # 密なモデルは全部 GPU
         self.assertEqual(llm_mod.resident_budget_mib("auto", 16380, b12)[0], 8700)
         why = llm_mod.resident_budget_mib("auto", 12282, e4b)[1]                                 # 12GB + E4B はエンジンに 6GB 残らない
         self.assertIn("しか残らない", why)
@@ -284,12 +284,16 @@ class FilesTest(unittest.TestCase):
     def test_find_gguf_order_and_override(self):
         cfg = make_cfg(self.root)
         self.assertIsNone(llm_mod.find_gguf(cfg))
-        h3 = touch(self.root / "h3" / "models" / "llm" / llm_mod.MODEL_FILE)
-        self.assertEqual(llm_mod.find_gguf(cfg), h3)
-        ace = touch(self.root / "ace" / "easy-music" / "models" / llm_mod.MODEL_FILE)
-        self.assertEqual(llm_mod.find_gguf(cfg), ace)            # ACE のコピーを h3 より先に
+        h3 = touch(self.root / "h3" / "models" / "llm" / llm_mod.LEGACY_MODEL_FILE)
+        self.assertIsNone(llm_mod.find_gguf(cfg))                # 3.4.1 までの Q4_0 は find_gguf では見ない(新しいものを取得する)
+        self.assertEqual(llm_mod.find_legacy_gguf(cfg), h3)      # 取得できないときの代わり
+        ace = touch(self.root / "ace" / "easy-music" / "models" / llm_mod.LEGACY_MODEL_FILE)
+        self.assertEqual(llm_mod.find_legacy_gguf(cfg), ace)     # ACE のコピーを h3 より先に
+        old = touch(self.root / "tools" / llm_mod.LEGACY_MODEL_FILE)
+        self.assertEqual(llm_mod.find_legacy_gguf(cfg), old)     # 自分で取得したものが先
+        self.assertIsNone(llm_mod.find_legacy_gguf(make_cfg(self.root, model="12b")))   # E4B 以外には代わりはない
         own = touch(self.root / "tools" / llm_mod.MODEL_FILE)
-        self.assertEqual(llm_mod.find_gguf(cfg), own)            # 自分で取得したものが最優先
+        self.assertEqual(llm_mod.find_gguf(cfg), own)            # 新しい UD-Q4_K_XL
         explicit = touch(self.root / "my.gguf")
         self.assertEqual(llm_mod.find_gguf(make_cfg(self.root, gguf=str(explicit))), explicit)
         with self.assertRaises(LlmError):
@@ -300,8 +304,8 @@ class FilesTest(unittest.TestCase):
         self.assertIsNone(llm_mod.find_mmproj(cfg))                                   # 無くてもテキストの chat は動く: None
         own = touch(self.root / "tools" / llm_mod.MMPROJ_FILE)
         self.assertEqual(llm_mod.find_mmproj(cfg), own)                               # tools_dir(取得先)
-        ace = touch(self.root / "ace" / "easy-music" / "models" / llm_mod.MODEL_FILE)
-        self.assertEqual(llm_mod.find_gguf(cfg), ace)
+        ace = touch(self.root / "ace" / "easy-music" / "models" / llm_mod.LEGACY_MODEL_FILE)
+        self.assertEqual(llm_mod.find_legacy_gguf(cfg), ace)                          # 新しいものが無い: 今までの Q4_0 の隣も探す
         self.assertEqual(llm_mod.find_mmproj(cfg), own)                               # 見つかった GGUF の隣に無ければ、tools_dir
         beside = touch(ace.parent / llm_mod.MMPROJ_FILE)
         self.assertEqual(llm_mod.find_mmproj(cfg), beside)                            # GGUF の隣が先
@@ -321,9 +325,10 @@ class FilesTest(unittest.TestCase):
             model = llm_mod.download_model(cfg)
         self.assertEqual((got, model), (self.root / "tools" / llm_mod.MMPROJ_FILE, self.root / "tools" / llm_mod.MODEL_FILE))
         self.assertEqual([c.kwargs["filename"] for c in fake.call_args_list], [llm_mod.MMPROJ_FILE, llm_mod.MODEL_FILE])
-        self.assertEqual({c.kwargs["repo_id"] for c in fake.call_args_list}, {llm_mod.MODEL_REPO})
+        self.assertEqual([c.kwargs["repo_id"] for c in fake.call_args_list], [llm_mod.MMPROJ_REPO, llm_mod.MODEL_REPO])   # 投影は ggml-org、重みは unsloth
         self.assertEqual(llm_mod.find_mmproj(cfg), got)
-        self.assertEqual((llm_mod.MMPROJ_FILE, llm_mod.MODEL_REPO), ("mmproj-gemma-4-E4B-it-Q8_0.gguf", "ggml-org/gemma-4-E4B-it-GGUF"))
+        self.assertEqual((llm_mod.MMPROJ_FILE, llm_mod.MMPROJ_REPO), ("mmproj-gemma-4-E4B-it-Q8_0.gguf", "ggml-org/gemma-4-E4B-it-GGUF"))
+        self.assertEqual((llm_mod.MODEL_FILE, llm_mod.MODEL_REPO), ("gemma-4-E4B-it-UD-Q4_K_XL.gguf", "unsloth/gemma-4-E4B-it-GGUF"))
 
     def test_find_binary_prefers_override_then_tools_dir(self):
         cfg = make_cfg(self.root)
@@ -536,6 +541,32 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((started[0].name, started[0].dir.name), ("llm", llm_mod.TAG + "-cuda"))
         self.assertIn("--fit-target", started[0].cmd)
         self.assertTrue(llm._gpu)
+
+    async def test_ensure_running_falls_back_to_the_old_e4b_when_the_new_one_cannot_be_fetched(self):
+        touch(self.root / "tools" / (llm_mod.TAG + "-cuda") / "llama-server")
+        old = touch(self.root / "ace" / "easy-music" / "models" / llm_mod.LEGACY_MODEL_FILE)     # 3.4.1 までの Q4_0(ACE のコピー)
+        calls, started = [], []
+        llm = self.make(calls)
+        llm.transport = chat_transport(calls, health_after=1)
+        offline = mock.Mock(side_effect=OSError("network down"))
+        for patch in (mock.patch.object(llm_mod, "download_model", offline), *self.launcher(calls, started)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        await llm.ensure_running()
+        offline.assert_called_once()                                    # まず新しい UD-Q4_K_XL を取りに行き
+        self.assertEqual(started[0].cmd[started[0].cmd.index("-m") + 1], str(old))   # 取れなければ今までの Q4_0 で動かす
+
+    async def test_ensure_running_raises_when_nothing_can_be_fetched_and_no_old_e4b(self):
+        touch(self.root / "tools" / (llm_mod.TAG + "-cuda") / "llama-server")
+        calls, started = [], []
+        llm = self.make(calls)
+        llm.transport = chat_transport(calls, health_after=1)
+        for patch in (mock.patch.object(llm_mod, "download_model", mock.Mock(side_effect=OSError("network down"))), *self.launcher(calls, started)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        with self.assertRaises(LlmError):                               # 代わりの Q4_0 も無ければ、今までどおりのエラー
+            await llm.ensure_running()
+        self.assertEqual(started, [])
 
     def gpu_files(self):
         touch(self.root / "tools" / (llm_mod.TAG + "-cuda") / "llama-server")
