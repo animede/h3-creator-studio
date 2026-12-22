@@ -3,7 +3,12 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.5.1 (2026-12-21 JST)** — in the production agent, "make an image and a song, then a music video with them" no longer ends after the single trial clip, or stops after making only the song with "there is no character image".
+**Latest: v3.5.2 (2026-12-22 JST)** — the automatic quality check of a music video sometimes looked only at scene 1 and left the rest unchecked with "no frames were provided" (the bundled E4B on a laptop, 1 scene out of 10). Fixed.
+
+- When scenes are still unchecked after a verdict, the agent fetches their frames two scenes at a time, attaches them and asks for the verdicts. A scene that was not looked at still cannot be saved. It stops after two rounds in a row that save nothing (no loop).
+- Checked: a test in which every scene gets a verdict, and no regression on an 8-scene music video on the development machine (all 8 scenes in 134 s). Not yet checked on the laptop. Details in [docs/release-notes/v3.5.2.md](docs/release-notes/v3.5.2.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
+
+**What 3.5.1 (2026-12-21) added** — in the production agent, "make an image and a song, then a music video with them" no longer ends after the single trial clip, or stops after making only the song with "there is no character image".
 
 - **Continues after the trial**: when the trial of a request that includes a music video finishes, the agent starts the music video (the approval card lets you look at the trial first). With the small bundled LLM the trial was not reviewed automatically, yet the reply said "It will be reviewed automatically when finished"; that line now appears only when a review really follows.
 - **Waits until both the image and the song are ready**, and **counts a missing image or song even in a music-video request** (wording that points at existing material, such as "with that image", is still not counted).
@@ -690,7 +695,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.5.1、1a2b3c4、2026-12-21)
+[スタジオ本体] 更新はありません(v3.5.2、1a2b3c4、2026-12-22)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
