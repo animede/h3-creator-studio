@@ -248,3 +248,37 @@ async def test_pasted_asset_id_inside_tool_args_is_translated(config):
     await agent.tasks[chat]
     assert any(n == 'generate_video' and a['first_image_id'] == 'img9' for n, a in mcp.calls)
     store.db.close()
+
+
+async def test_review_shows_the_unchecked_scenes_two_at_a_time(config):
+    """小さい LLM がシーン 1 だけ見て終えても、未確認のシーンのフレームを 2 シーンずつ添えて全シーンを判定させる
+    (2026-12-22: ラップトップの E4B が 10 シーン中 1 シーンだけで品質確認を終えた)。"""
+    text = lambda t: {'role': 'assistant', 'content': t}
+    agent,store,mcp,llm,chat = setup(config,
+        call('preview_scenes',{'project_id':'mv-1','scenes':[1]}),
+        call('record_scene_check',{'project_id':'mv-1','index':1,'verdict':'pass','issues':[]}),
+        text('シーン 1 は合格。シーン 2〜5 はフレームが提供されていないので未確認です。'),
+        call('record_scene_check',{'project_id':'mv-1','index':2,'verdict':'pass','issues':[]}),
+        call('record_scene_check',{'project_id':'mv-1','index':3,'verdict':'revise','issues':['手が崩れている']}),
+        text('2 と 3 を保存しました。'),
+        call('record_scene_check',{'project_id':'mv-1','index':4,'verdict':'pass','issues':[]}),
+        call('record_scene_check',{'project_id':'mv-1','index':5,'verdict':'pass','issues':[]}),
+        text('4 と 5 を保存しました。'))
+    mcp.tools['preview_scenes']=tool('preview_scenes',{'project_id':{'type':'string'},'scenes':{'type':'array','items':{'type':'integer'}}},['project_id'])
+    async def cap(): return {'vision':True}
+    llm.ensure_capabilities=cap
+    shown = []
+    async def response(name,args):
+        shown.append(list(args.get('scenes') or []))
+        return {'content':[{'type':'text','text':f'rows top to bottom are scenes {json.dumps(args.get("scenes"))}.'},preview()]}
+    mcp.call=response
+    store.message(chat,{'role':'user','content':'MV を作って'})
+    store.execute("INSERT INTO reviews VALUES (?,?,?,?)",('r1',chat,'{}','queued'))
+    data={'type':'project','id':'mv-1','kind':'mv','text':'{}','assets':[],'recovery':False,'scene_indices':[1,2,3,4,5]}
+    await agent.review(chat,'r1',data)
+    assert shown == [[1],[2,3],[4,5]]                      # 2 回目以降はエージェントが未確認のシーンを取る
+    checks = {c['index'] if 'index' in c else c['idx']: c['verdict'] for c in store.snapshot(chat)['scene_checks']}
+    assert checks == {1:'pass',2:'pass',3:'revise',4:'pass',5:'pass'}
+    assert any('シーン [2, 3] のフレーム' in json.dumps(r, ensure_ascii=False) for r in llm.requests)
+    assert store.db.execute("SELECT state FROM reviews WHERE id='r1'").fetchone()[0] == 'done'
+    store.db.close()

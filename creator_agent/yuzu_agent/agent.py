@@ -953,6 +953,21 @@ class Agent:
             sql += " AND project=? AND kind=?"; params += [project, kind or 'mv']
         return sorted({r['idx'] for r in self.store.db.execute(sql + " ORDER BY idx", params)})
 
+    async def show_scenes(self, chat, project, kind, indices):
+        """品質確認で、未確認のシーンのフレームをエージェントが取る(preview_scenes)。画面にも道具の呼び出しとして残し、
+        record_scene_check が通るように「見た」記録(evidence)も付ける。取れなければ None。"""
+        args = {'project_id': project, 'kind': kind, 'scenes': list(indices), 'frames': 4}
+        try:
+            self.store.event(chat, 'tool_start', {'name': 'preview_scenes', 'args': args})
+            result = self.media.normalize(await self.mcp.call('preview_scenes', args))
+            self.store.event(chat, 'tool_result', {'name': 'preview_scenes', 'text': result['text'], 'assets': result['assets']})
+        except Exception:
+            return None
+        images = [a for a in result['assets'] if a['mime'].startswith('image/')]
+        if result['is_error'] or not images:
+            return None
+        return images, self.remember_result(chat, 'preview_scenes', args, result)
+
     def visual_message(self, chat, text, assets, targets=None):
         self.store.message(chat, {'role':'user', 'content':text, '_internal':True, '_image_assets':assets, '_scene_targets':targets or []})
 
@@ -1135,23 +1150,34 @@ class Agent:
             self.reviewing.add(chat)
             self.visual_message(chat,instruction,data['assets'])
             remaining=[]; nudged=False
-            for _ in range(4):
+            # 未確認のシーンは、エージェントが 2 シーンずつフレームを取って添える(2026-12-22: ラップトップの E4B がシーン 1 だけ見て、
+            # 2〜10 を「フレームが提供されていない」と未確認のまま終えた。小さい LLM は自分で preview_scenes を呼び直さない)
+            rounds = min(12, max(4, (len(data.get('scene_indices', [])) + 1) // 2 + 2))
+            for _ in range(rounds):
                 before=self.store.db.execute("SELECT count(*) FROM scene_checks WHERE chat=? AND project=? AND kind=? AND verdict!='unchecked'",(chat,data['id'],data['kind'])).fetchone()[0]
                 outcome=await self.run(chat)
                 checked={r['idx'] for r in self.store.db.execute("SELECT idx FROM scene_checks WHERE chat=? AND project=? AND kind=? AND verdict!='unchecked'",(chat,data['id'],data['kind']))}
                 remaining=[i for i in data.get('scene_indices',[]) if i not in checked]
                 if data.get('recovery') or not remaining or outcome not in ('completed','limited'):break
-                if len(checked)<=before:
-                    # The model wrote its verdicts as prose instead of saving them. Nudge once; stop if it still saves nothing.
-                    if nudged:break
-                    nudged=True
-                    self.store.status(chat,'thinking')
-                    self.visual_message(chat,'判定が保存されていません。本文に書いた判定を、record_scene_checkで1〜2シーンずつ保存してください（未確認: '+str(remaining)+'）。MVなら先にcompare_characterで参照画像と比較してください。',[])
-                    continue
+                stalled = len(checked) <= before
+                if stalled and nudged:
+                    break                 # 2 回続けて何も保存しない
+                nudged = stalled
                 self.store.status(chat,'thinking')
+                batch = remaining[:2]
+                shown = await self.show_scenes(chat, data['id'], data['kind'], batch)
                 pending = self.pending_revisions(chat, data['id'], data['kind'])
-                self.visual_message(chat,'保存済みの判定を維持し、未確認シーン '+str(remaining)+' だけの検査と記録を続けてください。'
-                    + (f' 要修正のまま直していないシーン {pending} は、その後 retry_scene で 1 シーンずつ提案してください。' if pending else ''),[])
+                head = ('判定が保存されていません。本文の判定は無効です。' if stalled else '保存済みの判定はそのままにして、続けます。')
+                if shown:
+                    assets, targets = shown
+                    self.visual_message(chat, head + f'添付は未確認のシーン {batch} のフレームです(上の行から順に、左から右へ時間順)。'
+                        f'見えたことだけで判定し、record_scene_check(project_id={data["id"]}, kind={data["kind"]})で 1 シーンずつ保存してください。'
+                        + (f'まだ残る未確認: {remaining[2:]}。' if remaining[2:] else '')
+                        + (f' 要修正のまま直していないシーン {pending} は、確認が済んだら retry_scene で 1 シーンずつ提案してください。' if pending else ''),
+                        assets, targets)
+                else:
+                    self.visual_message(chat, head + f'未確認シーン {remaining} を preview_scenes で見て、record_scene_check で 1〜2 シーンずつ保存してください。'
+                        + (f' 要修正のまま直していないシーン {pending} は、その後 retry_scene で 1 シーンずつ提案してください。' if pending else ''), [])
             state='done' if outcome=='completed' and not remaining else 'partial' if outcome in ('completed','limited') else 'interrupted' if outcome=='cancelled' else 'rejected' if outcome=='rejected' else 'failed'
             self.store.execute("UPDATE reviews SET state=? WHERE id=?",(state,id_))
             if state in ('done','partial'):
