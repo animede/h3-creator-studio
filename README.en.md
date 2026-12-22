@@ -7,7 +7,7 @@
 
 - **Continues after the trial**: when the trial of a request that includes a music video finishes, the agent starts the music video (the approval card lets you look at the trial first). With the small bundled LLM the trial was not reviewed automatically, yet the reply said "It will be reviewed automatically when finished"; that line now appears only when a review really follows.
 - **Waits until both the image and the song are ready**, and **counts a missing image or song even in a music-video request** (wording that points at existing material, such as "with that image", is still not counted).
-- On 2026-12-21 on the development machine (bundled E4B UD-Q4_K_XL, auto approval): song → image → material analysis → trial → music video started, in 205 s. Details in [docs/release-notes/v3.5.1.md](docs/release-notes/v3.5.1.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
+- On 2026-12-21 on the development machine (bundled E4B UD-Q4_K_XL, auto approval): song → image → material analysis → trial → music video started, in 205 s. On 2026-12-22 on Windows with an RTX 4060 Laptop 8GB, the music-video card also appeared after the trial without being asked, and a 59 s, 10-scene music video finished in 26 min 7 s. The automatic quality check, however, looked only at scene 1 (to be fixed in a later version). Details in [docs/release-notes/v3.5.1.md](docs/release-notes/v3.5.1.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
 
 **What 3.5.0 (2026-12-21) added** — the bundled Gemma 4 E4B is now the UD-Q4_K_XL quant (unsloth), which calls tools more reliably. The production agent now carries a one-sentence request such as "make an image, then a music video with it" or "make an image and a song" through without stopping halfway.
 
@@ -18,7 +18,7 @@
 - On 2026-12-21 on the development machine (bundled E4B), "generate an image, then make a music video with it and the song (no trial)" went through to the finished music video and the quality check of all 8 scenes without a hand. Runs of "make an image and a song" that started both: Q4_0 0/3 → 3/3, UD-Q4_K_XL 0/3 → 2/3 (the remaining one asked about the mood of the song). Details in [docs/release-notes/v3.5.0.md](docs/release-notes/v3.5.0.md) (Japanese).
 
 - To upgrade from v3.2.0 to v3.4.1, double-click `update.bat` (`./update.sh` on Linux). The new E4B (~5.1GB) is downloaded the first time the LLM is used. The old Q4_0 is not deleted automatically. No LLM change if you chose 26B A4B or 12B.
-- Not yet checked: a real laptop with 8GB of VRAM (whether the LLM fits on the GPU, how fast it answers on the CPU during a generation).
+- On 2026-12-22 on Windows with an RTX 4060 Laptop 8GB / 16GB RAM: VRAM did not overflow, and the music-video quality check finished without looping. How fast it answers on the CPU during a generation was not measured.
 
 **What 3.4.1 (2026-12-20) added** — on the lite edition with 8GB of VRAM, the music-video decode no longer varies from 41 to 142 s per scene (a video engine update). Also fixes `update.bat` sometimes skipping the engine update.
 
