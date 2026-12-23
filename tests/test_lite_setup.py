@@ -374,6 +374,64 @@ class AcemusicSetupTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tools = self.tools()
-            with mock.patch.object(lite_setup.Path, "home", lambda: root / "nohome"):
+            with mock.patch.object(lite_setup.Path, "home", lambda: root / "nohome"), mock.patch.object(lite_setup, "ACEMUSIC_WIN_URL", ""):
                 self.assertFalse(lite_setup.install_acemusic_windows(root / "c", root, root / "none", tools))
             self.assertTrue(any(lite_setup.ACEMUSIC_WIN_ZIP in s for s in tools.said))
+            tools.download.assert_not_called()
+
+    def zip_bytes(self):
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for leaf in ("am-server.exe", "ggml.dll"):
+                z.writestr(leaf, "x")
+        return buf.getvalue()
+
+    def fake_download(self, data, sha_text=None, fail=None):
+        import hashlib
+        text = sha_text if sha_text is not None else f"{hashlib.sha256(data).hexdigest()}  {lite_setup.ACEMUSIC_WIN_ZIP}\n"
+
+        def download(url, dest):
+            if fail and url.endswith(fail):
+                raise RuntimeError("404 Not Found")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(text.encode() if url.endswith(".sha256") else data)
+        return download
+
+    def run_windows_fetch(self, download):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d, acecpp_bin = root / "components" / "acemusic", root / "components" / "acecpp" / "bin"
+            acecpp_bin.mkdir(parents=True)
+            (acecpp_bin / "cublas64_13.dll").write_bytes(b"x")
+            tools = self.tools()
+            tools.download = mock.Mock(side_effect=download)
+            with mock.patch.object(lite_setup.Path, "home", lambda: root / "nohome"):
+                ok = lite_setup.install_acemusic_windows(d, root, acecpp_bin, tools)
+            return ok, tools, (d / "bin" / "am-server.exe").is_file(), (d / "download").exists()
+
+    def test_windows_zip_is_fetched_from_the_release_and_checked(self):
+        self.assertIn("/releases/download/acemusic-cpp-win-", lite_setup.ACEMUSIC_WIN_URL)
+        self.assertTrue(lite_setup.ACEMUSIC_WIN_URL.endswith(lite_setup.ACEMUSIC_WIN_ZIP))
+        ok, tools, unpacked, left = self.run_windows_fetch(self.fake_download(self.zip_bytes()))
+        self.assertEqual((ok, unpacked, left), (True, True, False))
+        self.assertEqual([c.args[0] for c in tools.download.call_args_list], [lite_setup.ACEMUSIC_WIN_URL, lite_setup.ACEMUSIC_WIN_URL + ".sha256"])
+
+    def test_windows_zip_with_a_wrong_sha256_is_not_unpacked(self):
+        ok, tools, unpacked, left = self.run_windows_fetch(self.fake_download(self.zip_bytes(), sha_text="0" * 64 + "  x.zip\n"))
+        self.assertEqual((ok, unpacked, left), (False, False, False))
+        self.assertTrue(any("sha256" in s for s in tools.said))
+
+    def test_windows_zip_that_cannot_be_fetched_falls_back_to_the_manual_note(self):
+        for fail in (".zip", ".sha256"):
+            ok, tools, unpacked, left = self.run_windows_fetch(self.fake_download(self.zip_bytes(), fail=fail))
+            self.assertEqual((ok, unpacked, left), (False, False, False), fail)
+            self.assertTrue(any("取得できませんでした" in s for s in tools.said) and any(lite_setup.ACEMUSIC_WIN_ZIP in s for s in tools.said))
+
+    def test_a_pinned_sha256_wins_over_the_published_one(self):
+        import hashlib
+        data = self.zip_bytes()
+        with mock.patch.object(lite_setup, "ACEMUSIC_WIN_SHA256", hashlib.sha256(data).hexdigest()):
+            ok, tools, unpacked, _ = self.run_windows_fetch(self.fake_download(data, sha_text="unused"))
+        self.assertEqual((ok, unpacked, tools.download.call_count), (True, True, 1))

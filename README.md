@@ -502,6 +502,22 @@ Thinking、シード(ランダム / 指定 / **同じ骨格で作り直す** = �
 作ったプラン(テーマ・キャプション・歌詞の先頭)は、生成中に下に表示される。曲名はテーマ(おまかせは一言)で、生成後に LLM は呼ばない。
 曲の再生中は、生成物ビューアの曲のカードで**スペクトラム**が動く(色合いは自作のジャンルの雰囲気、無ければ曲のムード、それも無ければキャプションの言葉、それも無ければジャンルで決まる。カード右上の選択で、波形・リング・粒子・脈動・オーロラ・花火・マトリックス・軌道・炎・おまかせにも切り替えられ、選んだ表示は覚えておく。一時停止や終了で止まる)。
 
+#### ACE Music v1 Flash(任意の音楽エンジン)
+
+音楽のエンジンを、[ACE Music](https://acemusic.ai) v1 Flash([acemusic.cpp](https://github.com/ServeurpersoCom/acemusic.cpp) + GGUF)に替えられる。フル版でもライト版でも足せて、今までの音楽のエンジンは消えない。
+
+```
+setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
+```
+
+- **入るもの**: モデル 約 4.4GB(LM・DiT・音声デコーダの GGUF)と実行ファイル。Windows はビルド済みの実行ファイルを取得する(CUDA のランタイムは、ライト版の音楽のエンジンが入っていればそこから写す)。Linux はソースからビルドする(cmake と CUDA ツールキットが要る。約 13 分)。
+- **利用条件への同意**: モデルの重みは [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE)。setup が要点を見せて、同意したときだけ取得する(`--accept-acemusic-license` で聞かない)。
+- **切り替え**: setup の最後に「音楽タブで使うか」を聞く。はい で `studio.local.toml` の `[edition]` に `music = 'acemusic'` を書く。元に戻すときはその行を消して、スタジオを起動し直す。画面からは切り替えない。
+- **VRAM**: 10GB 未満の GPU では省メモリの設定(`--low-vram`)で起動する。開発機(RTX PRO 5000)の測定で、通常 約 6.6GB、省メモリ 約 3.2GB、60 秒の曲が 約 13 秒。Windows の RTX 4060 Laptop 8GB では、音楽の生成中の専用 GPU メモリは 約 3GB。曲の生成、その曲での MV(34 シーン、1 シーン 約 2 分〜2 分 10 秒、リップシンクも合う)、MV のあとの曲の生成まで確かめた(2026-12-23)。
+- **今までのエンジンとの違い**: このモデルは歌詞を書かない。**おまかせ** の歌詞・キャプションは同梱 LLM が書く(LLM が要る)。**詳細** はシードと曲数だけになる(モデル・STEP・Thinking・ネガティブプロンプト・Shift・Sampler は無い)。BPM と調はモデルが決める。出力は mp3。
+- **1 人用**: スタジオは自分の PC で自分が使う作り(待ち受けは `127.0.0.1`)。ネットワークに開いて他の人に使わせる場合は、ACE Music の利用条件の義務(利用者を条件に同意させる、通報の窓口など)がかかり、音楽の生成が主な目的のサービスとして出すなら ACE Music との別の契約が要る。
+- **生成した曲**: 本人の同意のない実在の歌手の模倣や、曲を他の AI の学習に使うことは、利用条件で禁じられている。年商が 50 万ドルを超えると、通知と別の契約が要る。曲の権利を ACE Music は主張しない(使う責任は本人)。
+
 ### MV タブ(リップシンク MV / イメージ MV)
 
 キャラクター画像 1 枚と曲 1 つから、口の合った MV を作る(音声処理の道具は setup が既定で入れる。無ければタブに案内と「道具を入れる」ボタンが出る)。Windows と RAM 48GB 未満の PC では、MiniMax-H3 の参照モード用のキャッシュも要る(無ければタブの上に作るコマンドつきの案内が出て、**MV を作る** が押せない。作り方は「トラブルシューティング」)。
@@ -889,6 +905,7 @@ h3-creator-studio/
 - **このアプリ**: © 2026 ゆずき(YUZUKI、GitHub: animede)。コードは Apache License 2.0([LICENSE](LICENSE)、[NOTICE](NOTICE))。
 - **[MiniMax-H3 / MiniMax-H3-Image](https://huggingface.co/MiniMaxAI)**(MiniMax): 動画・音声・静止画・画像のモデル。モデルの重みは MiniMax Community License(非商用は無料、商用は年商 $20M 未満まで、要クレジット。本家のモデルカードを確認)。このアプリは [Diffusers_minimax-h3](https://github.com/animede/Diffusers_minimax-h3) と [minimax-h3-image-server](https://github.com/animede/minimax-h3-image-server)(Diffusers_minimax-h3 は Apache-2.0、minimax-h3-image-server は MIT)をエンジンとして動かす。
 - **[ACE-Step](https://github.com/ace-step/ACE-Step)**(ACE Studio / StepFun): 音楽のモデル(MIT)。エンジンは [ACE-Step-1.5-fast](https://github.com/animede/ACE-Step-1.5-fast)(MIT)。
+- **[ACE Music](https://acemusic.ai)** v1 Flash(任意の音楽エンジン。setup --only acemusic で入れたときだけ使う): モデルの重みは [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE)(Apache や MIT ではない。上の「ACE Music v1 Flash」を参照)。エンジンは [acemusic.cpp](https://github.com/ServeurpersoCom/acemusic.cpp)(MIT)、GGUF は [Serveurperso/ACE-Music-V1-Flash-GGUF](https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF)。
 - **[AivisSpeech-Engine](https://github.com/Aivis-Project/AivisSpeech-Engine)**(Aivis Project): 読み上げ(LGPL-3.0。別プロセスとして HTTP で呼ぶだけで、組み込まない)。音声モデル(aivm)は、それぞれの作者の利用規約に従う。
 - そのほか: [llama.cpp](https://github.com/ggml-org/llama.cpp)(MIT)と Google の Gemma 4(同梱 LLM。GGUF(Gemma 4 E4B)は `setup --llm` か、最初に使うときに [unsloth/gemma-4-E4B-it-GGUF](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF)(UD-Q4_K_XL)から、画像・音声を読む投影ファイルは [ggml-org/gemma-4-E4B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF) から取得する。[Gemma Terms of Use](https://ai.google.dev/gemma/terms) と、その禁止用途の方針(Prohibited Use Policy)に従うもので、取得して使うことはそれらに同意することになる)、[Demucs](https://github.com/facebookresearch/demucs)(MIT)、[librosa](https://librosa.org/)(ISC)、[ffmpeg](https://ffmpeg.org/)(LGPL/GPL。PATH のものを使う)。
 

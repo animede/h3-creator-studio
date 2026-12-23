@@ -415,6 +415,22 @@ While a song plays, a light visualizer moves on the song card in the output area
 - **Video**: **Use as video reference** in the output area makes it an audio reference for Ref2VA.
 - **Edit**: drop it onto the song field under **Audio** to use it for replacing the music.
 
+### ACE Music v1 Flash (optional music engine)
+
+The music engine can be replaced with [ACE Music](https://acemusic.ai) v1 Flash ([acemusic.cpp](https://github.com/ServeurpersoCom/acemusic.cpp) + GGUF). It can be added to the full or the lite edition, and the music engine you already have stays installed.
+
+```
+setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
+```
+
+- **What is installed**: about 4.4GB of models (GGUF for the LM, the DiT and the audio decoder) and the executables. Windows downloads a prebuilt executable (the CUDA runtime is copied from the lite edition's music engine when that is installed). Linux builds from source (needs cmake and the CUDA toolkit; about 13 minutes).
+- **Consent to the terms**: the weights are under the [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE). setup shows the main points and downloads only if you agree (`--accept-acemusic-license` skips the question).
+- **Switching**: at the end, setup asks whether to use it in the Music tab. Yes writes `music = 'acemusic'` into `[edition]` of `studio.local.toml`. To go back, delete that line and restart the studio. There is no switch in the UI.
+- **VRAM**: on GPUs under 10GB it starts in the memory-saving mode (`--low-vram`). Measured on the development PC (RTX PRO 5000): about 6.6GB normally, about 3.2GB in the memory-saving mode, a 60-second song in about 13 seconds. On a Windows RTX 4060 Laptop 8GB, dedicated GPU memory during music generation was about 3GB; making a song, a lip-synced MV from it (34 scenes, about 2 min to 2 min 10 s per scene) and another song after the MV were confirmed (2026-12-23).
+- **Differences from the usual engine**: this model does not write lyrics. In **Omakase** the bundled LLM writes the lyrics and the caption (an LLM is required). **Details** has only the seed and the number of songs (no model, steps, Thinking, negative prompt, Shift or Sampler). The model decides BPM and key. Output is mp3.
+- **Single user**: the studio is built for you to use on your own PC (it listens on `127.0.0.1`). If you open it on a network for other people, the obligations of the ACE Music terms apply (binding users to the terms, a way to report abuse, and so on), and offering it as a service whose main purpose is music generation needs a separate agreement with ACE Music.
+- **Generated songs**: the terms prohibit imitating a real singer without consent and using the songs to train other AI. Above USD 500,000 in annual revenue, notice and a separate agreement are required. ACE Music claims no rights in the songs (you are responsible for their use).
+
 ## Music Video tab
 
 Makes a music video from one character image and one song. The song is split into 5–10 second scenes, each scene is made as a video with MiniMax-H3, and the original song is attached at the end. It needs the vocal separation tools (installed by setup by default). Without them, a notice and an **Install tools (about 1.3GB)** button appear at the top of the tab, and **Make music video** is disabled until they are installed.

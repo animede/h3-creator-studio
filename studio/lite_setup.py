@@ -291,8 +291,11 @@ def install_acecpp(cfg: Settings, tools) -> bool:
 ACEMUSIC_URL = "https://github.com/ServeurpersoCom/acemusic.cpp.git"
 ACEMUSIC_COMMIT = "33b15b042f7fd0e47765f991e8817ac7d153216d"
 ACEMUSIC_WIN_ZIP = f"acemusic-cpp-windows-x64-{ACEMUSIC_COMMIT[:7]}.zip"
-# Windows の配布の置き場所。空の間は公開の配布が無い(作者の配布も無い)ので、zip を手で置く(find_acemusic_zip)
-ACEMUSIC_WIN_URL = ""
+# Windows の配布の置き場所(作者の配布に Windows 版が無いので、このリポジトリの Actions で作ってリリースに置く。タグは版ではなくビルドの印)。
+# sha256 は、隣に置いてある <zip>.sha256 と比べる(ACEMUSIC_WIN_SHA256 に値があれば、そちらが優先)。手で置いた zip は確かめない(find_acemusic_zip)
+ACEMUSIC_WIN_TAG = f"acemusic-cpp-win-{ACEMUSIC_COMMIT[:7]}"
+ACEMUSIC_WIN_URL = f"https://github.com/animede/h3-creator-studio/releases/download/{ACEMUSIC_WIN_TAG}/{ACEMUSIC_WIN_ZIP}"
+ACEMUSIC_WIN_SHA256 = ""
 ACEMUSIC_FILES = tuple(Download("Serveurperso/ACE-Music-V1-Flash-GGUF", f, "ecafd84bdfeb3335ef97736c56b1cd21bada8000", sha, "models/" + f) for f, sha in (
     ("ACE-Music-V1-Flash-lm-Q5_K_M.gguf", "c66b8259e5576e0b042c898b5fcea1476e3109a46bb484b75d599c6cf46e6803"),
     ("ACE-Music-V1-Flash-dit-Q5_K_M.gguf", "727f0f7019ae35883a17fe82d66a802d4d311035804e266b3c86e2217c590e3a"),
@@ -310,17 +313,37 @@ def find_acemusic_zip(d: Path, root: Path, home: Path = None) -> Optional[Path]:
     return None
 
 
+def fetch_acemusic_zip(tmp: Path, tools) -> Optional[Path]:
+    """Windows の配布の zip を取得して sha256 を確かめる。取れない・合わないときは理由を言って None(手で置く案内に続く)。"""
+    archive = tmp / ACEMUSIC_WIN_ZIP
+    tools.say(f"  取得: {ACEMUSIC_WIN_URL}")
+    try:
+        tools.download(ACEMUSIC_WIN_URL, archive)
+        want = ACEMUSIC_WIN_SHA256
+        if not want:
+            tools.download(ACEMUSIC_WIN_URL + ".sha256", tmp / (ACEMUSIC_WIN_ZIP + ".sha256"))
+            want = ((tmp / (ACEMUSIC_WIN_ZIP + ".sha256")).read_text(encoding="utf-8", errors="replace").split() or [""])[0].lower()
+    except Exception as e:  # noqa: BLE001  通信の失敗・配布がまだ無い(404)などは、どれも「手で置く」案内に続ける
+        tools.say(f"  取得できませんでした: {e}")
+        return None
+    got = sha256_of(archive)
+    if len(want) != 64 or got != want:
+        archive.unlink(missing_ok=True)
+        tools.say(f"  取得した {ACEMUSIC_WIN_ZIP} の sha256 が合いません({got[:12]}… ≠ {want[:12]}…)。もう一度実行してください")
+        return None
+    return archive
+
+
 def install_acemusic_windows(d: Path, root: Path, acecpp_bin: Path, tools) -> bool:
     """Windows: 配布の zip から exe / dll を bin/ へ。CUDA 13 の cuBLAS は、ライト版の音楽(acecpp)が持っていればそこから写し、無ければ取得する。"""
     bin_dir, tmp = d / "bin", d / "download"
     if not (bin_dir / "am-server.exe").is_file():
         archive = find_acemusic_zip(d, root)
         if archive is None and ACEMUSIC_WIN_URL:
-            archive = tmp / ACEMUSIC_WIN_ZIP
-            tools.say(f"  取得: {ACEMUSIC_WIN_URL}")
-            tools.download(ACEMUSIC_WIN_URL, archive)
+            archive = fetch_acemusic_zip(tmp, tools)
         if archive is None:
             tools.say(f"  Windows 版の実行ファイル({ACEMUSIC_WIN_ZIP})がありません。配布元から取得して {d} に置き、もう一度実行してください")
+            shutil.rmtree(tmp, ignore_errors=True)
             return False
         got = extract_binaries(archive, bin_dir)
         tools.say(f"  {archive.name}: {len(got)} 個の exe / dll を bin/ へ")

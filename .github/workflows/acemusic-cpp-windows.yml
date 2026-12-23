@@ -1,0 +1,218 @@
+# acemusic.cpp(ACE Music V1 Flash の C++ 実装、MIT)の Windows 版をビルドして zip にする。
+# 作者の配布に Windows 版がまだ無いので、コミットを固定して自前で作る(中身は acestep.cpp の Windows 版と同じ形:
+# am-server.exe + ggml の dll。CUDA / Vulkan / CPU を実行時に選ぶ)。
+#
+# 起動のしかた:
+#   タグ acemusic-cpp-win-<何か>(例 acemusic-cpp-win-33b15b0)を push する → zip をそのタグのリリース(プレリリース扱い)に添付する
+#   Actions の画面から手で動かす(workflow_dispatch)→ zip は実行結果の Artifacts に残るだけ(リリースは作らない)
+# スタジオの版のタグ(v1.2.3)とは別なので、release.yml は動かない。
+#
+# CUDA のランタイム(cublas64_13.dll、cudart64_13.dll など)は zip に入れない。setup が NVIDIA の PyPI の wheel から取り出す
+# (studio/lite_setup.py の CUDA13_WHEELS。acestep.cpp と同じ)。そのため、ここの CUDA は 13 系で、ランタイムより古い版にしておく。
+name: acemusic-cpp-windows
+on:
+  push:
+    tags: ["acemusic-cpp-win-*"]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "acemusic.cpp のコミット(空なら下の既定)"
+        required: false
+        type: string
+      cuda:
+        description: "CUDA ツールキットの版(13 系。空なら下の既定)"
+        required: false
+        type: string
+permissions:
+  contents: write
+env:
+  # 2026-12-22 に Linux の CUDA ビルドで動作を確かめたコミット(ggml のサブモジュールはこのコミットが指す版)
+  DEFAULT_COMMIT: 33b15b042f7fd0e47765f991e8817ac7d153216d
+  DEFAULT_CUDA: "13.0.2"
+  # ggml の上流(llama.cpp)が Windows の Vulkan ビルドに使っている版
+  VULKAN_SDK_VERSION: "1.4.357.0"
+jobs:
+  build:
+    # windows-latest は Visual Studio 2026 で、CUDA 13.0 は Visual Studio 2019〜2022 しか受け付けない(CUDA の言語の検出で止まる。
+    # 2026-12-22 に lab で確認)。Visual Studio 2022 の入った windows-2022 に固定する
+    runs-on: windows-2022
+    # CUDA のファイルが 212 本あり、4 コアのランナーでは対象 GPU の世代数に比例して時間がかかる
+    timeout-minutes: 300
+    steps:
+      - name: 版を決める
+        id: pin
+        shell: bash
+        run: |
+          echo "commit=${{ inputs.commit || env.DEFAULT_COMMIT }}" >> "$GITHUB_OUTPUT"
+          echo "cuda=${{ inputs.cuda || env.DEFAULT_CUDA }}" >> "$GITHUB_OUTPUT"
+
+      - name: acemusic.cpp を取り込む
+        uses: actions/checkout@v4
+        with:
+          repository: ServeurpersoCom/acemusic.cpp
+          ref: ${{ steps.pin.outputs.commit }}
+          submodules: recursive
+          path: src
+
+      # 公式のインストーラで入れる(ggml の上流と同じやり方)。部品を絞る導入方法だと SPIRV-Headers の cmake の設定が入らず、
+      # ggml-vulkan の設定で止まる(2026-12-22 に lab で確認)。CUDA より先に入れて、失敗を早く見つける
+      - name: Vulkan SDK を入れる
+        shell: pwsh
+        run: |
+          $v = "${{ env.VULKAN_SDK_VERSION }}"
+          curl.exe -fL -o "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" "https://sdk.lunarg.com/sdk/download/$v/windows/vulkansdk-windows-X64-$v.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Vulkan SDK を取得できません" }
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" -ArgumentList "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Vulkan SDK のインストーラが失敗しました($($p.ExitCode))" }
+          $sdk = "C:\VulkanSDK\$v"
+          if (-not (Test-Path "$sdk\Bin\glslc.exe")) { throw "$sdk に glslc.exe がありません" }
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$sdk"
+          Add-Content $env:GITHUB_PATH "$sdk\Bin"
+
+      # 全部入れる(部品を絞ると速いが、CUDA 13 で nvcc の部品の分かれ方が変わっていて、足りないとビルドが通らない)。
+      # インストーラは GitHub のキャッシュに残るので、2 回目からは取得が要らない。
+      - name: CUDA ツールキットを入れる
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: ${{ steps.pin.outputs.cuda }}
+          log-file-suffix: "windows.txt"
+
+      # MSVC の環境(cl.exe など)を後の段に渡す。Ninja でビルドするので、Visual Studio 側の CUDA 連携(MSBuild の拡張)は使わない
+      - name: MSVC の環境を用意する
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # 作者の buildall.cmd と同じ構成(Ninja Multi-Config。CUDA + Vulkan + CPU の各世代。バックエンドは dll で、実行時に読む)
+      - name: 設定(cmake)
+        shell: pwsh
+        working-directory: src
+        run: |
+          nvcc --version
+          cl 2>&1 | Select-Object -First 1
+          cmake -S . -B build -G "Ninja Multi-Config" `
+            -DGGML_CPU_ALL_VARIANTS=ON `
+            -DGGML_CUDA=ON `
+            "-DCMAKE_CUDA_ARCHITECTURES=75-virtual;86-real;120a-real" `
+            -DGGML_VULKAN=ON `
+            -DGGML_BACKEND_DL=ON 2>&1 | Tee-Object -FilePath ..\configure.log
+          exit $LASTEXITCODE
+
+      - name: ビルド
+        shell: pwsh
+        working-directory: src
+        run: |
+          cmake --build build --config Release -j $env:NUMBER_OF_PROCESSORS 2>&1 | Tee-Object -FilePath ..\build.log | Select-String -Pattern "error|warning C4|FAILED|Linking|\[\d+/\d+\] Linking" | Select-Object -Last 200
+          exit $LASTEXITCODE
+
+      - name: できたものを確かめる
+        shell: pwsh
+        working-directory: src
+        run: |
+          $rel = "build\Release"
+          Get-ChildItem $rel -Include *.exe, *.dll -Recurse | Select-Object Name, Length | Format-Table -AutoSize
+          foreach ($need in "am-server.exe", "ggml.dll", "ggml-base.dll", "ggml-cuda.dll", "ggml-vulkan.dll") {
+            if (-not (Test-Path "$rel\$need")) { throw "$need がありません" }
+          }
+          # GPU の無いランナーでも、使い方の表示までは動く(dll が読めることの確認)。終了コードは見ない
+          & "$rel\am-server.exe" --help 2>&1 | Select-Object -First 12
+          exit 0
+
+      # ggml-cuda.dll が要求する CUDA の dll の名前を残す(setup が取るランタイムと合っているかを、あとで見られるように)
+      - name: ggml-cuda.dll が要る dll を書き出す
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match "Hostx64\\x64" } | Select-Object -First 1
+          & $dumpbin.FullName /dependents build\Release\ggml-cuda.dll | Select-String "\.dll" | ForEach-Object { $_.Line.Trim() } | Set-Content cuda-dependents.txt
+          Get-Content cuda-dependents.txt
+
+      - name: zip にまとめる
+        id: pack
+        shell: pwsh
+        run: |
+          $commit = "${{ steps.pin.outputs.commit }}"
+          $short = $commit.Substring(0, 7)
+          $ggml = (git -C src/ggml rev-parse HEAD)
+          New-Item -ItemType Directory -Path dist, out | Out-Null
+          Copy-Item src\build\Release\am-server.exe dist\
+          Copy-Item src\build\Release\*.dll dist\
+          # ライセンス(acemusic.cpp と ggml は MIT。同梱の cpp-httplib・yyjson・minimp3 の分も、あれば入れる)
+          New-Item -ItemType Directory -Path dist\licenses | Out-Null
+          Copy-Item src\LICENSE dist\licenses\acemusic.cpp-LICENSE.txt
+          Copy-Item src\ggml\LICENSE dist\licenses\ggml-LICENSE.txt
+          foreach ($v in Get-ChildItem src\vendor -Directory) {
+            $lic = Get-ChildItem $v.FullName -File | Where-Object { $_.Name -match "^(LICENSE|LICENCE|COPYING)" } | Select-Object -First 1
+            if ($lic) { Copy-Item $lic.FullName "dist\licenses\$($v.Name)-$($lic.Name).txt" }
+          }
+          $lines = @(
+            "acemusic.cpp Windows x64 build (CUDA + Vulkan + CPU, runtime backend loading)",
+            "source: https://github.com/ServeurpersoCom/acemusic.cpp commit $commit",
+            "ggml submodule: $ggml",
+            "CUDA toolkit: ${{ steps.pin.outputs.cuda }} (runtime dlls are NOT included: cublas64_13.dll, cudart64_13.dll ...)",
+            "Vulkan SDK: ${{ env.VULKAN_SDK_VERSION }}",
+            "built by: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "The model weights (ACE Music v1 Flash) are not included and have their own license."
+          )
+          $lines | Set-Content dist\source.txt -Encoding utf8
+          if (Test-Path src\cuda-dependents.txt) {
+            Add-Content dist\source.txt "ggml-cuda.dll depends on:"
+            Get-Content src\cuda-dependents.txt | ForEach-Object { Add-Content dist\source.txt "  $_" }
+          }
+          $zip = "acemusic-cpp-windows-x64-$short.zip"
+          Compress-Archive -Path dist\* -DestinationPath "out\$zip"
+          $hash = (Get-FileHash "out\$zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Set-Content "out\$zip.sha256" -Encoding ascii
+          Get-Content dist\source.txt
+          Get-Content "out\$zip.sha256"
+          "short=$short" >> $env:GITHUB_OUTPUT
+
+      - name: 実行結果に残す
+        uses: actions/upload-artifact@v4
+        with:
+          name: acemusic-cpp-windows-x64-${{ steps.pack.outputs.short }}
+          path: out/*
+          if-no-files-found: error
+
+      # タグで動いたときだけ。スタジオの版のリリースと紛れないよう、プレリリース扱いで「最新」にはしない
+      - name: リリースに添付
+        if: startsWith(github.ref, 'refs/tags/acemusic-cpp-win-')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          prerelease: true
+          make_latest: false
+          body: |
+            acemusic.cpp(https://github.com/ServeurpersoCom/acemusic.cpp)の Windows x64 ビルド。YUZU Creator Studio の setup が取得するためのもので、スタジオの版ではありません。
+            コミット: ${{ steps.pin.outputs.commit }} / CUDA ${{ steps.pin.outputs.cuda }}(ランタイムの dll は含みません)。
+            モデルの重み(ACE Music v1 Flash)は含みません。
+
+      # lab のときだけ: ログの要点を同じリポジトリのブランチ ci-logs-acemusic-cpp-win に置く(開発 PC から git で読むため。
+      # 開発 PC には GitHub のトークンが無く、非公開の Actions のログを直接読めない)。成功でも失敗でも置く
+      - name: ログを lab のブランチに置く
+        if: always() && endsWith(github.repository, '-lab')
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ci-logs && cd ci-logs
+          {
+            echo "run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "ref: ${GITHUB_REF} sha: ${GITHUB_SHA}"
+            echo "job status: ${{ job.status }}"
+            echo "acemusic.cpp: ${{ steps.pin.outputs.commit }} cuda: ${{ steps.pin.outputs.cuda }}"
+            date -u
+          } > status.txt
+          [ -f ../configure.log ] && cp ../configure.log configure.log
+          [ -f ../build.log ] && { tail -n 400 ../build.log > build-tail.log; grep -n -i -E "error|FAILED" ../build.log | head -n 200 > build-errors.log; }
+          for f in ../src/build/CMakeFiles/CMakeConfigureLog.yaml ../src/build/CMakeFiles/CMakeError.log; do
+            [ -f "$f" ] && tail -n 600 "$f" > "$(basename "$f").tail.txt"
+          done
+          [ -f ../dist/source.txt ] && cp ../dist/source.txt source.txt
+          ls ../out > out-files.txt 2>/dev/null || true
+          git init -q -b ci-logs-acemusic-cpp-win
+          git add -A
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -q -m "acemusic-cpp-windows run ${GITHUB_RUN_ID}: ${{ job.status }}"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:ci-logs-acemusic-cpp-win
