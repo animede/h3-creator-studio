@@ -332,3 +332,48 @@ class FinishFullTest(unittest.TestCase):
 def lite_setup_env(local_toml, name, key, value):
     """setup.py の write_local_env と同じ書き方(テスト用の写し)。"""
     lite_setup.write_toml_section(local_toml, f"components.{name}.env", {key: value})
+
+
+class AcemusicSetupTest(unittest.TestCase):
+    """任意の音楽エンジン ACE Music v1 Flash(setup --only acemusic)。取得はせず、判断だけを見る。"""
+
+    def tools(self, yes=False):
+        said = []
+        return types.SimpleNamespace(say=said.append, ask_yes=lambda q, default=True: yes, said=said, download=mock.Mock(),
+                                     run_step=mock.Mock(return_value=True), Step=lambda label, argv, cwd=".": (label, argv, cwd))
+
+    def test_without_consent_nothing_is_fetched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = types.SimpleNamespace(root=Path(tmp), component_dir=lambda n: Path(tmp) / "components" / n)
+            tools = self.tools(yes=False)
+            self.assertFalse(lite_setup.install_acemusic(cfg, tools, accept_license=False))
+            tools.download.assert_not_called()
+            tools.run_step.assert_not_called()
+            self.assertFalse((Path(tmp) / "components" / "acemusic" / "LICENSE_ACCEPTED.txt").exists())
+            self.assertTrue(any("Community License" in s for s in tools.said))
+
+    def test_windows_zip_is_found_and_unpacked_with_cuda_dlls_copied(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d, acecpp_bin = root / "components" / "acemusic", root / "components" / "acecpp" / "bin"
+            d.mkdir(parents=True)
+            acecpp_bin.mkdir(parents=True)
+            for leaf in ("cublas64_13.dll", "cublasLt64_13.dll", "cudart64_13.dll", "ace-server.exe"):
+                (acecpp_bin / leaf).write_bytes(b"x")
+            with zipfile.ZipFile(root / lite_setup.ACEMUSIC_WIN_ZIP, "w") as z:
+                for leaf in ("am-server.exe", "ggml.dll", "ggml-cuda.dll", "licenses/LICENSE", "source.txt"):
+                    z.writestr(leaf, "x")
+            tools = self.tools()
+            self.assertTrue(lite_setup.install_acemusic_windows(d, root, acecpp_bin, tools))
+            self.assertEqual(sorted(p.name for p in (d / "bin").iterdir()),
+                             ["am-server.exe", "cublas64_13.dll", "cublasLt64_13.dll", "cudart64_13.dll", "ggml-cuda.dll", "ggml.dll", "source.txt"])
+            tools.download.assert_not_called()
+
+    def test_windows_without_zip_says_where_to_put_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = self.tools()
+            with mock.patch.object(lite_setup.Path, "home", lambda: root / "nohome"):
+                self.assertFalse(lite_setup.install_acemusic_windows(root / "c", root, root / "none", tools))
+            self.assertTrue(any(lite_setup.ACEMUSIC_WIN_ZIP in s for s in tools.said))

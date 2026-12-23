@@ -37,7 +37,7 @@ WAIT_PREPARE = "エンジンを準備しています"
 LOW_RAM_BYTES = 32 * 1024 ** 3        # 搭載 RAM がこれ未満なら、GPU の仕事の前に、待機中の CPU の手伝い(読み上げ・同梱 LLM)を止める([gpu] free_cpu_engines = auto)
 FREE_CPU_SETTINGS = ("auto", "always", "never")
 MSG_FREE_CPU = "メモリを空けています(読み上げ・同梱 LLM を止めます)"
-RETRY_COMPONENTS = ("h3", "h3image", "ace", "sdcpp", "acecpp")    # エンジンが途中で終了していたら、1 回だけ起動し直してやり直すジョブのエンジン
+RETRY_COMPONENTS = ("h3", "h3image", "ace", "sdcpp", "acecpp", "acemusic")    # エンジンが途中で終了していたら、1 回だけ起動し直してやり直すジョブのエンジン
 DEATH_GRACE_S = 30.0                  # 通信が途切れたとき、エンジンのプロセスが終わったと分かるまで待つ上限。GPU を使うプロセスは、ソケットが閉じてから
                                       # OS が片づけ終わる(poll で終了が見える)まで数秒かかる(2026-11-26 の実機: すぐ確かめると、まだ生きて見えた)
 DEATH_POLL_S = 0.5
@@ -151,7 +151,8 @@ class Handler:
     budget: Optional[Callable] = None                                   # (kind, params, total_mib) -> None。この GPU で無理な大きさなら ValueError
 
 
-COMPONENT_NAMES = {"h3": "動画(MiniMax-H3)", "h3image": "画像(MiniMax-H3-Image)", "ace": "音楽(ACE-Step)", "sdcpp": "画像(FLUX 3 Klein)", "acecpp": "音楽(ACE-Step、acestep.cpp)"}
+COMPONENT_NAMES = {"h3": "動画(MiniMax-H3)", "h3image": "画像(MiniMax-H3-Image)", "ace": "音楽(ACE-Step)", "sdcpp": "画像(FLUX 3 Klein)", "acecpp": "音楽(ACE-Step、acestep.cpp)",
+                   "acemusic": "音楽(ACE Music v1 Flash、acemusic.cpp)"}
 
 
 class JobRunner:

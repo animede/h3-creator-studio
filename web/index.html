@@ -232,24 +232,24 @@
       <details class="adv" id="mu-adv">
         <summary data-i18n>詳細</summary>
         <div class="adv-body">
-          <div class="fld"><span class="fl" data-i18n>モデル</span>
+          <div class="fld" id="mu-model-fld"><span class="fl" data-i18n>モデル</span>
             <select id="mu-model"><option value="" data-i18n>ACE の既定</option></select>
             <span class="note" id="mu-model-note" data-i18n>選んだモデルが読み込まれていなければ、生成の前に自動で読み込みます(数十秒)</span></div>
           <div class="fld two">
-            <label><span class="fl">STEP</span>
+            <label id="mu-steps-fld"><span class="fl">STEP</span>
               <select id="mu-steps"><option value="8" selected>8 (Turbo)</option><option value="20" data-i18n>20 (高速)</option><option value="50" data-i18n>50 (標準)</option>
                 <option value="80" data-i18n>80 (高品質)</option><option value="100" data-i18n>100 (最高品質)</option></select></label>
             <label><span class="fl" data-i18n>曲数</span>
               <select id="mu-batch"><option value="1" data-i18n>1 曲</option><option value="2" data-i18n>2 曲</option><option value="4" data-i18n>4 曲</option></select></label>
           </div>
-          <label class="chk fld"><input id="mu-thinking" type="checkbox" checked><span data-i18n>Thinking(ACE-Step の LM で高品質に作る)</span></label>
+          <label class="chk fld" id="mu-thinking-fld"><input id="mu-thinking" type="checkbox" checked><span data-i18n>Thinking(ACE-Step の LM で高品質に作る)</span></label>
           <div class="fld"><span class="fl" data-i18n>シード</span>
             <div class="inline"><input id="mu-seed" type="number" min="0" placeholder="例: 12345" data-i18n-placeholder disabled>
               <label class="chk"><input id="mu-random" type="checkbox" checked><span data-i18n>ランダム</span></label></div>
             <button id="mu-lastseed" type="button" class="mini" disabled title="前回の曲と同じシードを使うので、歌詞やキャプションだけ変えても同じ骨格で作り直せます" data-i18n-title data-i18n>同じ骨格で作り直す(前回のシードを使う)</button></div>
-          <label class="fld"><span class="fl"><span data-i18n>ネガティブプロンプト</span> <small data-i18n>(避けたい音。空なら下の既定)</small></span>
+          <label class="fld" id="mu-neg-fld"><span class="fl"><span data-i18n>ネガティブプロンプト</span> <small data-i18n>(避けたい音。空なら下の既定)</small></span>
             <input id="mu-neg" type="text" maxlength="500"></label>
-          <div class="fld two">
+          <div class="fld two" id="mu-shift-fld">
             <label><span class="fl">Shift</span>
               <select id="mu-shift" title="低い値=音質・ディテール重視、高い値=構造・プロンプト忠実度重視" data-i18n-title><option value="auto" data-i18n>自動</option>
                 <option value="1.0" data-i18n>1.0 (ディテール重視)</option><option value="2.0" data-i18n>2.0 (バランス)</option><option value="3.0" data-i18n>3.0 (Turbo 推奨)</option>
@@ -260,6 +260,8 @@
           </div>
         </div>
       </details>
+      <div class="note" id="mu-engine-note" hidden><span data-i18n>音楽のエンジン:</span>
+        <a href="https://acemusic.ai" target="_blank" rel="noopener">ACE Music</a> v1 Flash<span data-i18n>。歌詞は同梱 LLM が書きます。作った曲をほかの AI の学習に使うこと、本人の同意なく実在の歌手や声をまねることはできません(</span><a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n>利用条件</a>)</div>
       <div class="msg" id="mu-msg" hidden></div>
       <div class="actions"><button id="mu-go" class="primary" data-i18n>生成</button><button id="mu-stop" disabled data-i18n>中止</button>
         <button id="mu-regen" type="button" hidden title="歌詞を消して、テーマはそのままで歌詞とキャプションを作り直して生成します" data-i18n-title data-i18n>✍️ 歌詞を新しくして生成</button><button id="mu-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
@@ -620,6 +622,7 @@
   <span class="pw">Powered by
     <a href="https://huggingface.co/MiniMaxAI" target="_blank" rel="noopener">MiniMax-H3 / H3-Image</a><span data-i18n>(MiniMax)、</span>
     <a href="https://github.com/ace-step/ACE-Step" target="_blank" rel="noopener">ACE-Step</a><span data-i18n>(ACE Studio)、</span>
+    <span id="cr-acemusic" hidden><a href="https://acemusic.ai" target="_blank" rel="noopener">ACE Music</a><span data-i18n>(ACE Music v1 Flash)、</span></span>
     <a href="https://github.com/Aivis-Project/AivisSpeech-Engine" target="_blank" rel="noopener">AivisSpeech</a>(Aivis Project)</span>
   <span class="lic" data-i18n>モデルとエンジンは、それぞれのライセンスに従います(README のクレジット)</span>
 </footer>

@@ -165,6 +165,35 @@ def _acecpp_command(d: Path, port: int, keep_loaded: bool) -> list:
     return cmd + (["--keep-loaded"] if keep_loaded else [])
 
 
+def acemusic_model_files(d: Path) -> dict:
+    """components/acemusic/models の GGUF を種類ごとに(ACE-Music-V1-Flash-<種類>-<量子化>.gguf)。"""
+    files = sorted(d.glob("models/*.gguf")) if (d / "models").is_dir() else []
+    return {kind: [p for p in files if f"-{kind}-" in p.name.lower()] for kind in ("lm", "dit", "decoder")}
+
+
+def acemusic_vram_flags(mib: Optional[int]) -> list:
+    """am-server の VRAM の節約。10GiB 未満は --low-vram(一度に 1 つのモデルだけ載せる。開発機の実測で 6.5GB → 3.2GB、180 秒の曲が 26 → 31 秒)、
+    6GiB 未満は音声デコーダもタイルに分ける(2.3GB)。分からなければ節約する側。"""
+    if mib and mib >= 10 * 1024:
+        return []
+    return ["--low-vram"] + (["--vae-chunk", "64", "--vae-overlap", "16"] if mib and mib < 6 * 1024 else [])
+
+
+def _acemusic_command(d: Path, port: int, vram_mib: Optional[int]) -> list:
+    """acemusic.cpp の am-server。実行ファイルは bin/(Windows の配布)、無ければ自前ビルドの src/build/。モデルは起動時に決める 1 組。"""
+    _require_dir("acemusic", d)
+    exe = "am-server.exe" if _is_win() else "am-server"
+    path = _find_first([d / "bin" / exe, d / "src" / "build" / exe, d / "src" / "build" / "Release" / exe])
+    if path is None:
+        raise ComponentNotInstalled("acemusic", f"{d} に {exe} がありません(bin/ か src/build/)。setup --only acemusic を実行してください。")
+    files = acemusic_model_files(d)
+    missing = [k for k, v in files.items() if not v]
+    if missing:
+        raise ComponentNotInstalled("acemusic", f"{d}/models に {', '.join(missing)} の GGUF がありません。setup --only acemusic を実行してください。")
+    return [str(path), "--host", "127.0.0.1", "--port", str(port), "--lm", str(files["lm"][0]), "--dit", str(files["dit"][0]),
+            "--decoder", str(files["decoder"][0])] + acemusic_vram_flags(vram_mib)
+
+
 def _aivis_command(d: Path, port: int) -> list:
     _require_dir("aivis", d)
     exe, sub = ("run.exe", "Windows-x64") if _is_win() else ("run", "Linux-x64")
@@ -321,6 +350,13 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
                     uses_gpu=True, can_unload=False, unload_path=None, reload_path=None, vram_need_mib=6000, startup_timeout_s=300)
         spec.build_command = lambda dd: _acecpp_command(dd, spec.port, (getattr(spec, "_budget_mib", None) or smi_mib("total") or 0) >= 15 * 1024)
         spec.budget_env = lambda mib: setattr(spec, "_budget_mib", mib) or {}
+    elif name == "acemusic":
+        # 任意の音楽エンジン: acemusic.cpp + ACE Music v1 Flash の GGUF。降ろす口は無い(切り替えのときは止める)。重みは最初の曲で読み込む
+        spec = make("ACE Music v1 Flash(音楽、acemusic.cpp)", 8663, health_path="/health", health_ok=lambda j: True,
+                    uses_gpu=True, can_unload=False, unload_path=None, reload_path=None,
+                    vram_need_mib=7000 if (smi_mib("total") or 0) >= 10 * 1024 else 3500, startup_timeout_s=300)
+        spec.build_command = lambda dd: _acemusic_command(dd, spec.port, getattr(spec, "_budget_mib", None) or smi_mib("total"))
+        spec.budget_env = lambda mib: setattr(spec, "_budget_mib", mib) or {}
     elif name == "aivis":
         spec = make("AivisSpeech(音声合成)", 10101, health_path="/version", health_ok=lambda j: True,
                     uses_gpu=False, can_unload=False, unload_path=None, reload_path=None, startup_timeout_s=180)
@@ -340,7 +376,7 @@ def get_spec(name: str, cfg: Settings = None) -> ComponentSpec:
 
 def all_specs(cfg: Settings = None) -> dict:
     cfg = cfg or default_settings
-    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp", "acecpp", "agent")}
+    return {n: get_spec(n, cfg) for n in cfg.component_names() if n in ("h3", "h3image", "ace", "aivis", "sdcpp", "acecpp", "acemusic", "agent")}
 
 
 AGENT_DATA_SUB = "outputs/agent"       # 会話・プレビュー・設定の置き場所(管理役の outputs の下)

@@ -617,3 +617,4 @@ fieldset.edbody:disabled { opacity: .55; }
 .help-tbl th { background: #232831; }
 .help-note { color: var(--muted); padding: 16px 0; }
 .help-note.err { color: var(--err); }
+#mu-adv [hidden], #cr-acemusic[hidden] { display: none; }      /* 音楽のエンジンが使わない詳細設定(music.js の applyEngine) */

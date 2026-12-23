@@ -286,6 +286,113 @@ def install_acecpp(cfg: Settings, tools) -> bool:
     return True
 
 
+# ---- ACE Music v1 Flash(acemusic.cpp)。任意の音楽エンジン(setup --only acemusic)。ライト版でもフル版でも足せる ----
+# 版は Windows の配布を作った印(.github/workflows/acemusic-cpp-windows.yml の DEFAULT_COMMIT)と同じにする
+ACEMUSIC_URL = "https://github.com/ServeurpersoCom/acemusic.cpp.git"
+ACEMUSIC_COMMIT = "33b15b042f7fd0e47765f991e8817ac7d153216d"
+ACEMUSIC_WIN_ZIP = f"acemusic-cpp-windows-x64-{ACEMUSIC_COMMIT[:7]}.zip"
+# Windows の配布の置き場所。空の間は公開の配布が無い(作者の配布も無い)ので、zip を手で置く(find_acemusic_zip)
+ACEMUSIC_WIN_URL = ""
+ACEMUSIC_FILES = tuple(Download("Serveurperso/ACE-Music-V1-Flash-GGUF", f, "ecafd84bdfeb3335ef97736c56b1cd21bada8000", sha, "models/" + f) for f, sha in (
+    ("ACE-Music-V1-Flash-lm-Q5_K_M.gguf", "c66b8259e5576e0b042c898b5fcea1476e3109a46bb484b75d599c6cf46e6803"),
+    ("ACE-Music-V1-Flash-dit-Q5_K_M.gguf", "727f0f7019ae35883a17fe82d66a802d4d311035804e266b3c86e2217c590e3a"),
+    ("ACE-Music-V1-Flash-decoder-F32.gguf", "1cf44fe9b25ac5c0e077fabd1a98318120237b4c59566a4c83d34cc71a700a05"),
+))
+ACEMUSIC_LABELS = ("LM(Q5_K_M、1.5GB)", "DiT(Q5_K_M、2.2GB)", "音声デコーダ(F32、0.7GB)")
+
+
+def find_acemusic_zip(d: Path, root: Path, home: Path = None) -> Optional[Path]:
+    """手で置いた Windows の配布の zip を探す(部品のフォルダ → リポジトリ直下 → ダウンロードフォルダ)。"""
+    home = home or Path.home()
+    for folder in (d, root, home / "Downloads"):
+        if (folder / ACEMUSIC_WIN_ZIP).is_file():
+            return folder / ACEMUSIC_WIN_ZIP
+    return None
+
+
+def install_acemusic_windows(d: Path, root: Path, acecpp_bin: Path, tools) -> bool:
+    """Windows: 配布の zip から exe / dll を bin/ へ。CUDA 13 の cuBLAS は、ライト版の音楽(acecpp)が持っていればそこから写し、無ければ取得する。"""
+    bin_dir, tmp = d / "bin", d / "download"
+    if not (bin_dir / "am-server.exe").is_file():
+        archive = find_acemusic_zip(d, root)
+        if archive is None and ACEMUSIC_WIN_URL:
+            archive = tmp / ACEMUSIC_WIN_ZIP
+            tools.say(f"  取得: {ACEMUSIC_WIN_URL}")
+            tools.download(ACEMUSIC_WIN_URL, archive)
+        if archive is None:
+            tools.say(f"  Windows 版の実行ファイル({ACEMUSIC_WIN_ZIP})がありません。配布元から取得して {d} に置き、もう一度実行してください")
+            return False
+        got = extract_binaries(archive, bin_dir)
+        tools.say(f"  {archive.name}: {len(got)} 個の exe / dll を bin/ へ")
+        if "am-server.exe" not in got:
+            tools.say(f"  {archive.name} に am-server.exe がありません")
+            return False
+        (bin_dir / "source.txt").write_text(f"acemusic.cpp {ACEMUSIC_COMMIT} Windows build from {archive.name}\n", encoding="utf-8")
+    if not (bin_dir / "cublas64_13.dll").is_file():
+        have = sorted(acecpp_bin.glob("*_13.dll")) if acecpp_bin.is_dir() else []
+        if any(p.name == "cublas64_13.dll" for p in have):
+            for p in have:
+                shutil.copy2(p, bin_dir / p.name)
+            tools.say(f"  CUDA 13 のランタイム {len(have)} 個を {acecpp_bin} から写しました")
+        else:
+            for url in CUDA13_WHEELS:
+                archive = tmp / url.rsplit("/", 1)[1]
+                tools.say(f"  取得: CUDA 13 のランタイム {archive.name}")
+                tools.download(url, archive)
+                got = extract_binaries(archive, bin_dir, suffixes=(".dll",))
+                tools.say(f"  {archive.name}: {len(got)} 個の dll を bin/ へ")
+    shutil.rmtree(tmp, ignore_errors=True)
+    return True
+
+
+def acemusic_build_steps(d: Path, tools) -> list:
+    """Linux: 版を決めて取り込み → cmake(CUDA)→ am-server だけビルド。実行ファイルがあれば空。"""
+    if (d / "src" / "build" / "am-server").is_file() or (d / "bin" / "am-server").is_file():
+        return []
+    for tool in ("git", "cmake"):
+        if shutil.which(tool) is None:
+            raise RuntimeError(f"acemusic: {tool} が見つかりません(sudo apt install {tool})")
+    nvcc = shutil.which("nvcc") or next((str(p) for p in sorted(Path("/usr/local").glob("cuda*/bin/nvcc"), reverse=True)), None)
+    if nvcc is None:
+        raise RuntimeError("acemusic: CUDA の nvcc が見つかりません(CUDA Toolkit を入れるか、/usr/local/cuda*/bin/nvcc)")
+    steps = []
+    if not (d / "src" / "CMakeLists.txt").is_file():
+        steps.append(tools.Step("acemusic: 取得(git clone)", ["git", "clone", ACEMUSIC_URL, "src"]))
+    steps.append(tools.Step("acemusic: 版を合わせる", ["git", "checkout", "--quiet", ACEMUSIC_COMMIT], cwd="src"))
+    steps.append(tools.Step("acemusic: ggml を取り込む", ["git", "submodule", "update", "--init", "--recursive"], cwd="src"))
+    steps.append(tools.Step("acemusic: ビルドの設定(cmake)", ["cmake", "-S", "src", "-B", "src/build", "-DCMAKE_BUILD_TYPE=Release",
+                                                              f"-DCMAKE_CUDA_COMPILER={nvcc}", "-DGGML_CUDA=ON"]))
+    steps.append(tools.Step("acemusic: ビルド(cmake --build、15 分前後)", ["cmake", "--build", "src/build", "--config", "Release", "-j", "8",
+                                                                          "--target", "am-server"]))
+    return steps
+
+
+def install_acemusic(cfg: Settings, tools, accept_license: bool) -> bool:
+    """acemusic.cpp の am-server と ACE Music v1 Flash の GGUF(約 4.4GB)を components/acemusic に入れる。重みは利用条件への同意のあとで取得する。"""
+    import time
+    from . import acemusic_license as lic
+
+    d = cfg.component_dir("acemusic")
+    d.mkdir(parents=True, exist_ok=True)
+    tools.say("\n[acemusic] ACE Music v1 Flash(音楽、acemusic.cpp)")
+    if not all((d / f.dest).is_file() for f in ACEMUSIC_FILES) or not (d / lic.ACCEPT_FILE).is_file():
+        tools.say("  " + lic.SUMMARY.replace("\n", "\n  "))
+        if not accept_license and not tools.ask_yes("  ACE Music v1 Flash Community License に同意して、重みを取得しますか?"):
+            tools.say("  同意が無いので入れません(--accept-acemusic-license を付けると聞きません)")
+            return False
+        (d / lic.ACCEPT_FILE).write_text(f"ACE Music v1 Flash Community License accepted {time.strftime('%Y-%m-%d')}\n{lic.LICENSE_URL}\n", encoding="utf-8")
+    if sys.platform == "win32":
+        if not install_acemusic_windows(d, Path(cfg.root), cfg.component_dir("acecpp") / "bin", tools):
+            return False
+    else:
+        for step in acemusic_build_steps(d, tools):
+            if not tools.run_step(step, d):
+                return False
+    for f, label in zip(ACEMUSIC_FILES, ACEMUSIC_LABELS):
+        fetch(f, d, tools, label)
+    return True
+
+
 def h3_python(d: Path) -> str:
     return str(d / ("venv\\Scripts\\python.exe" if sys.platform == "win32" else "venv/bin/python"))
 

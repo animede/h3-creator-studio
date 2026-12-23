@@ -46,6 +46,13 @@ repo = "acecpp"
 port = 8653
 enabled = true
 
+# ACE Music v1 Flash(acemusic.cpp)。任意の音楽エンジン(setup --only acemusic で入れ、[edition] music = "acemusic" で使う)。
+# 重みは ACE Music v1 Flash Community License(studio/acemusic_license.py)。フォルダが無ければ「未導入」
+[components.acemusic]
+repo = "acemusic"
+port = 8663
+enabled = true
+
 # GPU の使い方。
 #   mode = "auto"      総 VRAM が 40GiB 以上なら share、それ未満なら exclusive(既定)
 #   mode = "exclusive" GPU に載せるエンジンは常に 1 つ。生成のたびに自動で載せ替える(12GB 級はこれ)
@@ -130,5 +137,5 @@ hot_limit_gb = "auto"
 stage = "auto"
 
 # 版(studio/edition.py、docs/LITE.md)。目印ファイル LITE があればライト版。ここに lite = true と書いても同じ。
-#   image = "h3image" | "sdcpp"、music = "ace" | "acecpp": 画像・音楽を作る部品(書かなければ版の既定)
+#   image = "h3image" | "sdcpp"、music = "ace" | "acecpp" | "acemusic": 画像・音楽を作る部品(書かなければ版の既定)
 [edition]

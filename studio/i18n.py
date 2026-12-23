@@ -308,6 +308,17 @@ EN = {
     "ACE(acestep.cpp)の返事が読めません": "Cannot read the reply from ACE (acestep.cpp)",
     "ACE(acestep.cpp)と通信できません: {}": "Cannot reach ACE (acestep.cpp): {0}",
     "ACE-Step で生成しています({}/{})": "Generating with ACE-Step ({0}/{1})",
+    # 任意の音楽エンジン(handlers/acemusic.py、acemusic.cpp の am-server)。先頭の {} はエンジンの名前
+    "歌詞とキャプションを作っています": "Writing the lyrics and caption",
+    "おまかせには同梱 LLM が要ります(歌詞を作るため)。簡単モードで歌詞を書くか、LLM を使えるようにしてください":
+        "Omakase needs the bundled LLM (to write the lyrics). Write lyrics in simple mode, or make the LLM available",
+    "{}が仕事を受け付けませんでした: {}": "{0} did not accept the job: {1}",
+    "{}の返事が読めません": "Cannot read the reply from {0}",
+    "{}が失敗を報告しました": "{0} reported a failure",
+    "{}の音声を取れませんでした: {}": "Could not fetch the audio from {0}: {1}",
+    "{}と通信できません: {}": "Cannot reach {0}: {1}",
+    "ACE Music で生成しています": "Generating with ACE Music",
+    "ACE Music で生成しています({}/{})": "Generating with ACE Music ({0}/{1})",
     "ACE-Step が音声を返しませんでした": "ACE-Step returned no audio",
     "原因不明": "unknown cause",
     "ACE-Step が失敗を報告しました: {}": "ACE-Step reported a failure: {0}",

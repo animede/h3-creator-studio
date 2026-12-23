@@ -388,6 +388,16 @@
     try { localStorage.setItem(MODEL_KEY, mu("model").value); } catch (e) { /* 保存できなくても動作は同じ */ }
   };
 
+  // 音楽のエンジンが ACE Music v1 Flash(acemusic.cpp)のとき: 使わない詳細設定(モデル・STEP・Thinking・ネガティブプロンプト・Shift・Sampler)を隠し、
+  // 「ACE Music」の名前とリンク・利用条件を出す(重みのライセンスが求める表示。studio/acemusic_license.py)
+  function applyEngine(engine) {
+    const flash = engine === "acemusic";
+    for (const id of ["model-fld", "steps-fld", "thinking-fld", "neg-fld", "shift-fld"]) mu(id).hidden = flash;
+    mu("engine-note").hidden = !flash;
+    const cr = $("cr-acemusic");
+    if (cr) cr.hidden = !flash;
+  }
+
   // ACE のモデル一覧(動いていなければ「ACE の既定」だけ)
   async function loadModels() {
     const sel = mu("model"), keep = sel.value, known = defaultModel;
@@ -396,6 +406,7 @@
       const r = await fetch("/api/music/models", { headers: langHeaders() });
       if (r.ok) js = await r.json();
     } catch (e) { /* 管理役がまだ起きていない */ }
+    applyEngine(js.engine || "");
     defaultModel = js.default_model || "";
     sel.replaceChildren(new Option(t("ACE の既定"), ""));
     const sorted = [...(Array.isArray(js.models) ? js.models : [])].sort((a, b) => (b.is_loaded - a.is_loaded) || (isTurbo(b.name) - isTurbo(a.name)) || a.name.localeCompare(b.name));

@@ -7,6 +7,7 @@
   - studio.local.toml の `[edition] lite = true`
 部品の選び方(画像・音楽をどのエンジンで作るか)は `[edition]` の image / music。書かなければ版の既定
 (ライト: sdcpp / acecpp、フル: h3image / ace)。動画はどちらも h3。
+音楽は、どちらの版でも `music = "acemusic"`(ACE Music v1 Flash、setup --only acemusic で入れる)を選べる。
 """
 from pathlib import Path
 from typing import Optional
@@ -17,7 +18,7 @@ from .config import Settings
 MARKER = "LITE"
 APP_NAME = "YUZU Creator Studio"
 DEFAULT_ENGINES = {"full": {"image": "h3image", "music": "ace"}, "lite": {"image": "sdcpp", "music": "acecpp"}}
-ENGINE_CHOICES = {"image": ("h3image", "sdcpp"), "music": ("ace", "acecpp")}
+ENGINE_CHOICES = {"image": ("h3image", "sdcpp"), "music": ("ace", "acecpp", "acemusic")}      # acemusic = ACE Music v1 Flash(acemusic.cpp。任意で足す)
 
 
 def marker_path(cfg: Settings = None) -> Path:

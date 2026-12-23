@@ -20,6 +20,7 @@
   python scripts/setup.py --only upscale-realesrgan                        # 編集タブの AI 拡大: Real-ESRGAN(約 46MB)
   python scripts/setup.py --only upscale-rtxvsr --accept-nvidia-license    # 同: RTX Video Super Resolution(NVIDIA の利用条件に同意して。約 3GB)
   python scripts/setup.py --only upscale-seedvr2                           # 同: SeedVR2(高画質・遅い。NVIDIA の GPU と VRAM 6GB 以上。約 7GB)
+  python scripts/setup.py --only acemusic                                  # 任意の音楽エンジン: ACE Music v1 Flash(acemusic.cpp。約 4.5GB。重みは独自のライセンス)
   python scripts/setup.py --storage /media/you/ssd/yuzu-models            # モデルの重みを外付け SSD(倉庫)に入れる(docs/STORAGE.md)
   python scripts/setup.py --only h3 --storage local                       # h3 だけ、以後は内蔵に入れ直す(画面の「ローカルに入れ直す」)
   python scripts/setup.py --refresh-storage                               # 倉庫の重みを書き直して、古いデータの読み出しの遅さを戻す
@@ -111,7 +112,8 @@ MV_LABEL = "MV の音声処理の道具(Demucs + librosa、CPU 版 torch)"
 # 画面の「入れる」も同じコマンドを動かす)。置き場所・方式の一覧・GPU の条件は studio/upscale.py が唯一の出どころ
 UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr", "upscale-seedvr2": "seedvr2",
                    "facecheck": "facecheck",      # facecheck は拡大でなく顔照合(studio/facecheck.py)だが、同じ「任意の道具」として扱う
-                   "agent": "agent"}              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
+                   "agent": "agent",              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
+                   "acemusic": "acemusic"}        # 任意の音楽エンジン ACE Music v1 Flash(acemusic.cpp。setup_acemusic)
 # 制作エージェント(github.com/animede/yuzu-creator-agent)。版はコミットで固定する(studio の版ごとに上げる)
 AGENT_DATA_SUB = "outputs/agent"                  # 会話・プレビューの置き場所(studio の outputs の下)。コードは creator_agent/ に同梱(v2.5.0)
 TOOL_LABELS = {v: k for k, v in UPSCALE_TARGETS.items()}      # 方式 → --only の名前(表示用)
@@ -2044,6 +2046,29 @@ def setup_facecheck(cfg: Settings, plat: str = None, run: Callable = subprocess.
     return True
 
 
+def setup_acemusic(cfg: Settings, accept_license: bool = False, use: Optional[bool] = None) -> bool:
+    """ACE Music v1 Flash(acemusic.cpp)を components/acemusic に入れ、音楽のエンジンをそれに切り替えるか聞く(studio.local.toml の [edition] music)。
+    use は切り替えの答え(None なら聞く。端末でなければ切り替えない)。元に戻すには [edition] の music の行を消す。"""
+    from studio import edition, lite_setup
+    try:
+        if not lite_setup.install_acemusic(cfg, _lite_tools(), accept_license):
+            return False
+    except RuntimeError as e:
+        say(f"失敗しました: {e}")
+        return False
+    if edition.engine("music", cfg) == "acemusic":
+        say("  音楽のエンジンは ACE Music v1 Flash になっています")
+        return True
+    if use is None:
+        use = ask_yes("  音楽タブで ACE Music v1 Flash を使うようにしますか?(いいえなら、今のエンジンのまま。後から studio.local.toml の [edition] music = 'acemusic' で切り替えられます)")
+    if use:
+        lite_setup.write_toml_section(Path(cfg.root) / "studio.local.toml", "edition", {"music": "acemusic"})
+        say("  studio.local.toml に [edition] music = 'acemusic' を書きました(スタジオを起動し直すと切り替わります。戻すにはこの行を消します)")
+    else:
+        say("  音楽のエンジンは今のままです(切り替えるには studio.local.toml の [edition] に music = 'acemusic' と書きます)")
+    return True
+
+
 def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> bool:
     """任意の道具を 1 つ入れる。拡大の 3 方式のほか、顔照合(facecheck)と制作エージェント(agent)も同じ経路(--only の名前は UPSCALE_TARGETS)。"""
     from studio import facecheck, upscale
@@ -2149,6 +2174,9 @@ def print_summary(cfg: Settings, selected: list, mv: Optional[bool] = None, ups:
             elif method == "facecheck":
                 say(f"  {'facecheck':8} 顔照合の道具(MV・ショート動画の人物の同一性)")
                 say(f"           場所: {facecheck.tools_dir(cfg)}")
+            elif method == "acemusic":
+                say(f"  {'acemusic':8} 音楽のエンジン ACE Music v1 Flash(acemusic.cpp。重みは ACE Music v1 Flash Community License)")
+                say(f"           場所: {cfg.component_dir('acemusic')}")
             else:
                 say(f"  {'upscale-' + method:8} {upscale.METHODS[method]['ja']}(編集タブの AI 拡大)")
                 say(f"           場所: {upscale.tools_dir(cfg) / method}")
@@ -2197,6 +2225,8 @@ def parse_args(argv: list = None) -> argparse.Namespace:
                         "制作エージェントの基準は 26b-a4b(12b と e4b は RAM が足りない PC の縮退)。書かなければ、エージェントを入れるときに RAM と VRAM から勧める。"
                         "studio.local.toml の [llm] model に書いて取得する")
     p.add_argument("--accept-flux-license", action="store_true", help="FLUX 3 Klein の重みの FLUX Kommunity License に同意済み(ライト版。聞かない)")
+    p.add_argument("--accept-acemusic-license", action="store_true",
+                   help="--only acemusic で、ACE Music v1 Flash の重みの ACE Music v1 Flash Community License に同意済み(聞かない)")
     p.add_argument("--yes", action="store_true", help="確かめる質問に既定で答える(画面の「ローカルに入れ直す」が使う)")
     return p.parse_args(argv)
 
@@ -2638,7 +2668,11 @@ def _main(argv: list = None) -> int:
                 return 1
         up_ok = {}
         for method in ups:
-            up_ok[method] = setup_upscale(cfg, method, accept_license=args.accept_nvidia_license)
+            if method == "acemusic":        # 任意の音楽エンジン(同意の印が別: --accept-acemusic-license)
+                say(f"\n>>> 音楽のエンジン ACE Music v1 Flash(置き場所 {cfg.component_dir('acemusic')})")
+                up_ok[method] = setup_acemusic(cfg, args.accept_acemusic_license)
+            else:
+                up_ok[method] = setup_upscale(cfg, method, accept_license=args.accept_nvidia_license)
             if not up_ok[method]:
                 return 1
         if lite:

@@ -46,6 +46,7 @@ from .scheduler import Scheduler
 from .short import ShortDirector, propose_narration
 from .handlers import ace as ace_handler
 from .handlers import acecpp as acecpp_handler
+from .handlers import acemusic as acemusic_handler
 from .handlers import upscale as upscale_handler
 from .songplan import SongPlanError, make_caption, make_plan
 from .tts import Tts, TtsError
@@ -539,7 +540,7 @@ async def api_music_models():
     if name not in app.state.sched.comps:           # studio.toml で ACE を無効にしている: 画面が落ちないよう、空の一覧で答える
         return {"models": [], "default_model": None, "note": "音楽のエンジン(ACE-Step)は無効になっています"}
     spec = _comp(name).spec
-    lister = acecpp_handler.list_models if name == "acecpp" else ace_handler.list_models
+    lister = {"acecpp": acecpp_handler.list_models, "acemusic": acemusic_handler.list_models}.get(name, ace_handler.list_models)
     return await lister(spec.base_url, app.state.jobs.ctx.transport)
 
 
