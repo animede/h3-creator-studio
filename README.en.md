@@ -3,7 +3,14 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.5.2 (2026-12-22 JST)** — the automatic quality check of a music video sometimes looked only at scene 1 and left the rest unchecked with "no frames were provided" (the bundled E4B on a laptop, 1 scene out of 10). Fixed.
+**Latest: v3.6.0 (2026-12-23 JST)** — [ACE Music](https://acemusic.ai) v1 Flash can now be added as an optional music engine. Nothing changes unless you install it.
+
+- **Install**: `setup.bat --only acemusic` (`./setup.sh --only acemusic` on Linux). About 4.4GB of models. setup shows the main points of the ACE Music v1 Flash Community License and downloads only if you agree, then asks whether to use it in the Music tab.
+- **Light**: on GPUs under 10GB it runs in a memory-saving mode; on a Windows RTX 4060 Laptop 8GB, dedicated GPU memory during music generation was about 3GB. On the development PC a 60-second song takes about 13 seconds.
+- **Differences**: the model does not write lyrics, so the bundled LLM writes them in Omakase. Details has only the seed and the number of songs.
+- Checked on 2026-12-23 on a Windows RTX 4060 Laptop 8GB: setup, songs (English and Japanese vocals), a lip-synced MV from such a song (34 scenes) and another song after the MV. See "ACE Music v1 Flash (optional music engine)" below and [docs/release-notes/v3.6.0.md](docs/release-notes/v3.6.0.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
+
+**What 3.5.2 (2026-12-22) added** — the automatic quality check of a music video sometimes looked only at scene 1 and left the rest unchecked with "no frames were provided" (the bundled E4B on a laptop, 1 scene out of 10). Fixed.
 
 - When scenes are still unchecked after a verdict, the agent fetches their frames two scenes at a time, attaches them and asks for the verdicts. A scene that was not looked at still cannot be saved. It stops after two rounds in a row that save nothing (no loop).
 - Checked: a test in which every scene gets a verdict, and no regression on an 8-scene music video on the development machine (all 8 scenes in 134 s). Not yet checked on the laptop. Details in [docs/release-notes/v3.5.2.md](docs/release-notes/v3.5.2.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
