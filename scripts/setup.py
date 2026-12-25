@@ -49,7 +49,7 @@ from typing import Callable, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from studio import edition, h3cache, h3config, h3imgcache, h3skill, lite_setup, storage  # noqa: E402
+from studio import edition, gpu as studio_gpu, h3cache, h3config, h3imgcache, h3skill, lite_setup, storage  # noqa: E402
 from studio.config import Settings, load_settings  # noqa: E402
 
 AIVIS_VERSION = "1.2.0"
@@ -898,7 +898,7 @@ def plan_existing_h3image(img_dir: Path, steps: int = None, env: dict = None, pl
     if not st["ready"]:
         say(f"  MiniMax-H3-Image の本体のキャッシュ(ステップ数 {st['steps']}、約 11GB)がありません(場所: {st['dir']})。"
             "初回の生成で 62GB をダウンロードして作るため 1 時間以上かかります")
-    command = h3imgcache.prepare_command(img_dir, st["steps"], plat, env)
+    command = h3imgcache.prepare_command(img_dir, st["steps"], plat, {**env, **studio_gpu.pin_env(env)})
     if st["venv"] is None:
         say("  エンジンの venv がありません。環境を作ってから、次で作れます:")
         say("    " + command)
@@ -1496,13 +1496,14 @@ def resolve_argv(argv: list, cwd: Path) -> list:
     return argv
 
 
-def fail(step_label: str, argv: list, cwd: Path, rc: Optional[int] = None) -> int:
+def fail(step_label: str, argv: list, cwd: Path, rc: Optional[int] = None, env: dict = None) -> int:
+    """env はこの手順に足した環境変数。やり直しのコマンドには、置き場所と使う GPU の分だけを付ける(API キーなどを記録に残さない)。"""
     say()
     say(f"失敗しました: {step_label}" + (f"(終了コード {rc})" if rc is not None else ""))
     say("上の出力に原因が出ています。直したら、setup をもう一度実行してください(済んでいる所は飛ばして続きから進みます)。")
     say("この手順だけをやり直すなら:")
     say(f"  cd {cwd}")
-    say(f"  {format_command(argv)}")
+    say(f"  {h3imgcache.command_env(env)}{format_command(argv)}")
     if _log_path is not None:
         say(f"setup の経過の記録: {_log_path}")
     return 1
@@ -1513,6 +1514,10 @@ def run_step(step: Step, comp_dir: Path) -> bool:
     argv = resolve_argv(step.argv, cwd)
     say(f"\n>>> {step.label}\n    ({cwd} で {format_command(step.argv)})")
     env = {**os.environ, "PYTHONUNBUFFERED": "1", **step.env}
+    # GPU が 2 枚以上なら、エンジンの起動(studio/procman.py)と同じ 1 枚に寄せる。寄せないと、MiniMax-H3-Image の準備がテキストエンコーダ
+    # (約 17GB)を 2 枚目の GPU に丸ごと置き、16GB の 2 枚目では OOM で setup が終わらなかった(Issue #4)
+    pin = studio_gpu.pin_env(env)
+    env.update(pin)
     t0 = time.time()
     try:
         rc = subprocess.call(argv, cwd=cwd, env=env)
@@ -1521,7 +1526,7 @@ def run_step(step: Step, comp_dir: Path) -> bool:
         rc = 127
     log_line(f"    (終了コード {rc}、{time.time() - t0:.0f} 秒)")
     if rc != 0:
-        fail(step.label, step.argv, cwd, rc)
+        fail(step.label, step.argv, cwd, rc, {**step.env, **pin})
         return False
     return True
 
@@ -1539,16 +1544,21 @@ def git_clone(url: str, dest: Path) -> bool:
 
 
 def gpu_info() -> Optional[tuple]:
-    from studio.gpu import find_nvidia_smi
-    exe = find_nvidia_smi()
+    """管理する GPU([gpu] devices の番号、CUDA_VISIBLE_DEVICES の先頭、無ければ 0 番)の (名前, 総 VRAM の MiB)。
+    その番号が読めなければ、読める最初の GPU。"""
+    exe = studio_gpu.find_nvidia_smi()
     if exe is None:
         return None
-    try:
-        out = subprocess.run([exe, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return parse_gpu_query(out.stdout) if out.returncode == 0 else None
+    for select in (["-i", str(studio_gpu._gpu_index())], []):
+        try:
+            out = subprocess.run([exe, *select, "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
+                                 capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        info = parse_gpu_query(out.stdout) if out.returncode == 0 else None
+        if info is not None:
+            return info
+    return None
 
 
 def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool = True, external: bool = False,
@@ -2397,6 +2407,7 @@ def _main(argv: list = None) -> int:
     args = parse_args(argv)
     ASSUME_YES = bool(args.yes)
     cfg = load_settings(REPO_ROOT)
+    studio_gpu.configure_devices(cfg.gpu_devices)     # 管理役と同じ GPU で準備する(run_step と gpu_info が見る)
     if args.shortcut:
         if not is_win():
             say("起動アイコンを作るのは Windows だけです。Linux は ./run.sh --open で、準備ができたらブラウザが開きます。")

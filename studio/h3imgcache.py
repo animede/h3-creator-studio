@@ -131,16 +131,23 @@ def prepare_argv(steps, plat: str = None) -> list:
     return [py, script, "--build-cache"] + [str(s) for s in (steps if isinstance(steps, (list, tuple)) else [steps])]
 
 
-PREPARE_ENV_KEYS = ("H3IMG_MODELS_DIR", "H3IMG_TE_DIR", "H3IMG_CACHE_DIR")     # 置き場所を変える環境変数(手で流すときも同じ場所に作る)
+# 手で流すときも付ける環境変数: 置き場所を変えるもの(同じ場所に作る)と、使う GPU(2 枚以上ある PC。gpu.pin_env。無いとエンジンが
+# テキストエンコーダを 2 枚目の GPU に丸ごと置き、16GB の 2 枚目では OOM になる。Issue #4)
+PREPARE_ENV_KEYS = ("H3IMG_MODELS_DIR", "H3IMG_TE_DIR", "H3IMG_CACHE_DIR", "CUDA_DEVICE_ORDER", "CUDA_VISIBLE_DEVICES")
+
+
+def command_env(env: dict = None, plat: str = None) -> str:
+    """env のうち PREPARE_ENV_KEYS にあるものを、コマンドの前に付ける形にする(Windows は PowerShell 向け)。無ければ空。"""
+    extra = {k: str(env.get(k)).strip() for k in PREPARE_ENV_KEYS if env and str(env.get(k) or "").strip()}
+    if _is_win(plat):
+        return "".join("$env:%s='%s'; " % (k, v.replace("'", "''")) for k, v in extra.items())
+    return "".join(f"{k}={shlex.quote(v)} " for k, v in extra.items())
 
 
 def prepare_command(img_dir, steps, plat: str = None, env: dict = None) -> str:
     """画面・setup に出す 1 行(Windows は PowerShell 向けに cd; で続ける)。env に置き場所の環境変数(H3IMG_TE_DIR など)があれば前置する
-    (無いと、動画のエンジンのテキストエンコーダを使う設定で 約 57GB の取得が始まる)。"""
+    (無いと、動画のエンジンのテキストエンコーダを使う設定で 約 57GB の取得が始まる)。使う GPU の指定は、呼ぶ側が env に重ねて渡す。"""
     argv = " ".join(prepare_argv(steps, plat))
-    extra = {k: str(env.get(k)).strip() for k in PREPARE_ENV_KEYS if env and str(env.get(k) or "").strip()}
     if _is_win(plat):
-        env_part = "".join("$env:%s='%s'; " % (k, v.replace("'", "''")) for k, v in extra.items())
-        return f"cd \"{img_dir}\"; {env_part}.\\{argv}"
-    env_part = "".join(f"{k}={shlex.quote(v)} " for k, v in extra.items())
-    return f"cd '{img_dir}' && {env_part}{argv}"
+        return f"cd \"{img_dir}\"; {command_env(env, plat)}.\\{argv}"
+    return f"cd '{img_dir}' && {command_env(env, plat)}{argv}"

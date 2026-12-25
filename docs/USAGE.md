@@ -1010,7 +1010,7 @@ JSON の形:
 ### GPU が 2 枚以上ある PC
 
 - 管理役が VRAM を数えるのは 1 枚だけ(管理役を起動した環境の `CUDA_VISIBLE_DEVICES` の先頭、無ければ 0 番)。上の段に「使用 GPU: 0 <名前>」と出る(2 枚以上のときだけ)。
-- 既定(`[gpu] devices = "auto"`)では、すべてのエンジンと同梱 LLM に `CUDA_VISIBLE_DEVICES=<その番号>` を渡して、同じ 1 枚で動かす。
+- 既定(`[gpu] devices = "auto"`)では、すべてのエンジンと同梱 LLM に `CUDA_VISIBLE_DEVICES=<その番号>` を渡して、同じ 1 枚で動かす。setup のモデルの準備も同じ 1 枚で動く。
 - 別の GPU なら `devices = "1"` など、寄せないなら `devices = "all"` を `studio.local.toml` の `[gpu]` に書く。`[components.<名前>.env]` に `CUDA_VISIBLE_DEVICES` を書いたエンジンは、その指定のまま。
 
 ### Windows の共有 GPU メモリ

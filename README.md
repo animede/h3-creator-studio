@@ -683,7 +683,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
    自分で変えたいときは、`studio.local.toml` の `[components.ace.env]` に書く。
 5. **Windows の「共有 GPU メモリ」への退避に警告。** Windows は VRAM があふれると、CPU メモリを GPU メモリの代わりに使い始める。止まりはしないが、極端に遅くなる。画面の上に **「VRAM があふれて共有 GPU メモリに退避しています…」** と出たら、画角を小さくするか、他の GPU を使うアプリを閉じる。
 
-6. **GPU が 2 枚以上ある PC。** 管理役が VRAM を数えるのは 1 枚だけ(管理役を起動した環境の `CUDA_VISIBLE_DEVICES` の先頭、無ければ 0 番)。既定(`[gpu] devices = "auto"`)では、すべてのエンジンと同梱 LLM に `CUDA_VISIBLE_DEVICES=<その番号>` を渡して同じ 1 枚に寄せる(MiniMax-H3-Image が 2 枚目の小さい GPU に TE を置いて OOM になる、などを防ぐ)。画面の上には「使用 GPU: 0 <名前>」と出る。別の GPU を使うなら `devices = "1"` など番号を、寄せたくなければ `devices = "all"` を `studio.local.toml` の `[gpu]` に書く(VRAM の計算は 1 枚分のまま)。管理役を起動する環境や `[components.<名前>.env]` に `CUDA_VISIBLE_DEVICES` を書いたときは、そちらが優先。
+6. **GPU が 2 枚以上ある PC。** 管理役が VRAM を数えるのは 1 枚だけ(管理役を起動した環境の `CUDA_VISIBLE_DEVICES` の先頭、無ければ 0 番)。既定(`[gpu] devices = "auto"`)では、すべてのエンジンと同梱 LLM に `CUDA_VISIBLE_DEVICES=<その番号>` を渡して同じ 1 枚に寄せる(MiniMax-H3-Image が 2 枚目の小さい GPU に TE を置いて OOM になる、などを防ぐ)。setup のモデルの準備も同じ 1 枚で動く。画面の上には「使用 GPU: 0 <名前>」と出る。別の GPU を使うなら `devices = "1"` など番号を、寄せたくなければ `devices = "all"` を `studio.local.toml` の `[gpu]` に書く(VRAM の計算は 1 枚分のまま)。管理役を起動する環境や `[components.<名前>.env]` に `CUDA_VISIBLE_DEVICES` を書いたときは、そちらが優先。
 
 ### メモリの使用量表示の見方
 

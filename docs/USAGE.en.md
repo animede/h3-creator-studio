@@ -1015,7 +1015,7 @@ The quickest way is to copy the built-in `samples/mv-starry-night/sample.json` a
 ### PCs with 2 or more GPUs
 
 - The supervisor counts VRAM on one GPU only (the first entry of `CUDA_VISIBLE_DEVICES` in its environment, or GPU 0). The top bar shows "GPU in use: 0 <name>" (only with 2 or more GPUs).
-- By default (`[gpu] devices = "auto"`) every engine and the bundled LLM get `CUDA_VISIBLE_DEVICES=<that index>` and run on that same GPU.
+- By default (`[gpu] devices = "auto"`) every engine and the bundled LLM get `CUDA_VISIBLE_DEVICES=<that index>` and run on that same GPU. The model preparation in setup runs on it too.
 - For another GPU write `devices = "1"` etc., to not pin write `devices = "all"`, in `[gpu]` of `studio.local.toml`. An engine with `CUDA_VISIBLE_DEVICES` in `[components.<name>.env]` keeps that setting.
 
 ### Shared GPU memory on Windows

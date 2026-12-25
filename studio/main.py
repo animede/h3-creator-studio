@@ -737,7 +737,7 @@ def api_image_cache():
     missing = [s for s, ok in st["ready"].items() if not ok]
     return {"installed": True, "default_steps": st["default_steps"], "quant": st["quant"], "te_ready": h3imgcache.te_ready(d, env),
             "ready": {str(k): v for k, v in st["ready"].items()},
-            "command": h3imgcache.prepare_command(d, missing, env=env) if missing else None}
+            "command": h3imgcache.prepare_command(d, missing, env={**env, **gpu.pin_env(env)}) if missing else None}
 
 
 @app.post("/api/mv/tools/install")
