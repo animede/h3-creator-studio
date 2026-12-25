@@ -116,7 +116,8 @@ On a full edition with under 28GiB of total VRAM, such as a 16GB or 24GB card, y
 | **As before (int8)** (default) | about 88GB | 57.5 s | the picture so far |
 | **Light and fast (4-bit)** | about 45GB | 29.4 s | fine details differ from int8; lip sync, likeness and amount of motion are about the same |
 
-- Measured on the development PC with the GPU capped to act like a 16GB card, reference mode at 768×448 and 5 s, with the same prompts and seeds. Times are the average of 3 scenes; the picture comparison covers 8 pairs. **Not yet measured on a real 16GB card or on Windows.**
+- Measured on the development PC with the GPU capped to act like a 16GB card, reference mode at 768×448 and 5 s, with the same prompts and seeds. Times are the average of 3 scenes; the picture comparison covers 8 pairs. **The two have not yet been compared on a real 16GB card or on Windows.**
+- The times above are from before the engine update that decodes in int8 (2026-12-25). On PCs with up to roughly 20GB of VRAM, a scene now takes a few seconds less with either model, and disk use grows by about 2.3GB.
 - **New install**: setup asks one question, whether to use only the Light and fast (4-bit) video model. Pressing Enter keeps int8. To pick 4-bit without being asked, run `.\setup.bat --h3-4bit` (`./setup.sh --h3-4bit` on Linux).
 - **Already using int8**: stop the studio and add 4-bit with `.\setup.bat --only h3 --h3-4bit` (`./setup.sh --only h3 --h3-4bit` on Linux), about 31GB. int8 is kept, and adding 4-bit does not switch to it.
 - **Switching**: with both installed, choose under "H3 setup" in the MiniMax-H3 row of the engine panel. Only the video engine stops, and the next clip uses the new model. You can switch back at any time, but not while something is generating or a music video or short video is in progress.

@@ -208,6 +208,24 @@ class WorkingSetTest(Base):
         self.assertEqual(st.working_set("h3"), ["h3/prequant/transformer_int8", "h3/prequant/vae_decoder_fp16", proj])
         self.assertEqual(st.working_set("h3", "ref")[0], "h3/prequant/transformer_ref_int8")
 
+    def test_the_int8_vae_decoder_replaces_the_fp16_copy_when_it_is_used(self):
+        pq = "h3/prequant/"
+        self.h3_store()
+        self.assertIn(pq + "vae_decoder_fp16", self.store(self.cfg()).working_set("h3"))           # エンジンがまだ作っていない
+        fill(self.ext / "h3/prequant/vae_decoder_int8", 512)
+        st = self.store(self.cfg())
+        for env, vae in (({}, "int8"), ({"H3_PROFILE": "16gb"}, "int8"), ({"H3_VAE_INT8": "0"}, "fp16"),      # 止めている
+                         ({"H3_PROFILE": "32gb"}, "fp16"), ({"H3_LOWVRAM": "group"}, "fp16"),                 # 級の既定が入らない
+                         ({"H3_LOWVRAM": "group", "H3_VAE_INT8": "1"}, "int8")):
+            units = st.working_set("h3", "ref", env)
+            self.assertEqual([u for u in units if "vae_decoder" in u], [pq + "vae_decoder_" + vae], env)
+        for mib, vae in ((12288, "int8"), (16380, "int8"), (20475, "fp16"), (24564, "fp16"), (None, "fp16")):   # 20GB 以上は 32gb 級
+            units = self.store(self.cfg(), vram_mib=lambda m=mib: m).working_set("h3", env={})
+            self.assertEqual([u for u in units if "vae_decoder" in u], [pq + "vae_decoder_" + vae], mib)
+        lite = {"H3_PROFILE": "lite"}
+        self.assertEqual([Path(u).name for u in st.working_set("h3", "ref", lite)][1:], ["vae_decoder_int8", "te_proj_Qwen--Qwen3-VL-4B-Instruct_bnb-4bit"])
+        self.assertFalse([u for u in st.working_set("h3", env={**lite, "H3_VAE_INT8": "0"}) if "vae_decoder" in u])   # fp16 はエンジンのフォルダにある
+
     def test_h3image_steps_and_quant(self):
         st = self.store(self.cfg())
         self.assertEqual(st.working_set("h3image", env={}), ["h3image/te", "h3image/cache/ckw4a8_adaln_table"])     # 既定 6
@@ -324,6 +342,18 @@ class StageTest(Base):
         self.assertFalse(storage.is_link(farm / "vae_decoder_fp16"))             # 両方の組にあるものは残る
         self.assertIn("作業場の transformer_int8 を消しました(しばらく使っていないため)", steps)
         self.assertFalse((farm / ".transformer_int8.evict").exists())
+
+    def test_the_int8_vae_decoder_the_engine_made_stays_inside_when_switching_sets(self):
+        self.h3_store()
+        st = self.store(self.cfg(hot_limit_gb=8000 / GiB))
+        self.run_prepare(st, needs="base")
+        farm = self.hot / "h3/prequant"
+        fill(farm / "vae_decoder_int8", 512)                        # 1 回目の起動でエンジンが作った
+        for needs in ("ref", "base", "ref"):
+            self.run_prepare(st, needs=needs)
+            self.assertFalse(storage.is_link(farm / "vae_decoder_int8"), needs)      # 外付けへの近道に戻さない(毎回読む)
+        self.assertTrue((self.ext / "h3/prequant/vae_decoder_int8/model.safetensors").is_file())    # 倉庫にも残る
+        self.assertIn("h3/prequant/vae_decoder_int8", st.current["h3"])
 
     def test_protected_copies_are_not_evicted_and_the_new_set_is_read_directly(self):
         self.h3_store()

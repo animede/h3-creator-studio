@@ -20,7 +20,7 @@ MV とショート動画まで作れるようにする。フル版の機能(画�
 |---|---|---|---|
 | 画像 | MiniMax-H3-Image(Python、重み 33GB + venv 5GB) | **stable-diffusion.cpp + FLUX 3 Klein**(GGUF Q4_K_M 3.7GB + Qwen3-VL-4B Q4 2.5GB + VAE 0.3GB、エンジン 0.2GB) | 1024²・16 step 20.5 秒、VRAM 6.8GB(`--max-vram 6`)。画質は今の INT8 版と同等(文字・手も崩れない)。参照画像も可 |
 | 音楽 | ACE-Step-1.5-fast(Python、重み 8GB + venv 9GB) | **acestep.cpp**(turbo Q4 1.5GB + LM 0.6B Q8 0.7GB + TE Q8 0.8GB + VAE 0.3GB、エンジン 0.1GB) | 60 秒の曲 6.9 秒、VRAM 5.6GB。歌詞の聞き取りやすさは今の版と同等(18 曲ずつの CER) |
-| 動画(通常・参照・リップシンク) | MiniMax-H3(int8 キャッシュ 32GB × 2、VAE キャッシュ 4.8GB、投影 TE 3GB) | **同じ MiniMax-H3** を枝刈り W4A8(12.55GB × 2)+ fp16 VAE 5.2GB + 投影 TE 3GB + LoRA 2.8GB で | 512²・5 秒: t2va 87 秒 / ref2va 137 秒、VRAM 5.1〜5.3GB。RAM 16GB 制限で匿名メモリ 7〜8GB、8GB 制限でも完走(4.9GB)。出力は従来と同一 |
+| 動画(通常・参照・リップシンク) | MiniMax-H3(int8 キャッシュ 32GB × 2、VAE キャッシュ 4.8GB、投影 TE 3GB) | **同じ MiniMax-H3** を枝刈り W4A8(12.55GB × 2)+ fp16 VAE 5.2GB + VAE のデコーダの int8 2.3GB(最初の起動でエンジンが作る)+ 投影 TE 3GB + LoRA 2.8GB で | 512²・5 秒: t2va 87 秒 / ref2va 137 秒、VRAM 5.1〜5.3GB。RAM 16GB 制限で匿名メモリ 7〜8GB、8GB 制限でも完走(4.9GB)。出力は従来と同一 |
 | 読み上げ・同梱 LLM・MV の道具 | AivisSpeech、gemma-4-E4B、Demucs | 同じ | — |
 | AI アップスケール | Real-ESRGAN / SeedVR2(12GB) | 入れない(`setup --only upscale` で足せる) | — |
 
@@ -121,7 +121,8 @@ sd-server は `--max-vram` に利用枠を渡せる。acestep.cpp は VRAM 節�
    `scripts/convert_comfy_vae_fp16.py` で `models/vae_fp16/` に変換(元を消す)。投影 TE の NF4 キャッシュは初回起動時にエンジンが作る(今と同じ)。
 4. `llm`、`aivis`、`mvtools`: 今と同じ。`upscale` は入れない。
 
-ディスクの空き: 入れ終わった後の大きさ(約 61GB、参照モードなしなら約 48GB)だけでよい。Kijai の本体は早い段階で 1 つずつ
+ディスクの空き: 約 64GB(参照モードなしなら約 51GB)。内訳は、入れ終わった後の大きさ(約 61GB / 約 48GB)と、最初の起動で動画のエンジンが作る
+映像 VAE のデコーダの int8 の写し(約 2.3GB。2026-12-25 のエンジンから。空きが足りなければ作らずに、今までの fp16 で動く)。Kijai の本体は早い段階で 1 つずつ
 「取得 → 変換 → 元を消す」ので、作業中の使用量の山(参照用の変換中、約 56GB)は入れ終わった後とほぼ同じで、一時領域は実質要らない
 (画像・音楽の約 12GB がそのあとに来て、消した元ファイルの分と入れ替わる。画像・音楽を先にすると山が約 68GB になる)。
 

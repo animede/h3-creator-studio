@@ -26,7 +26,7 @@
 
 | エンジン | 重み | 置き場所を変える環境変数・設定 | 生成のたびに読む(作業場に写す)条件 |
 |---|---|---|---|
-| MiniMax-H3 | `H3_TRANSFORMER_PREQUANT_DIR` の中: `transformer_int8`(本体 32GB)、`transformer_ref_int8`(参照モード用 32GB)、`vae_decoder_fp16`(4.6GB)、大きな GPU 向けの版 / `H3_TE_PREQUANT_DIR` の中: `te_proj_<モデル>_bnb-4bit`(投影 TE 2.9GB。初回起動時にエンジンが作る)、`te_bnb-4bit_prune1`(32B の TE、大きな GPU 向け)/ `HF_HUB_CACHE`(Qwen3-VL-4B、VAE、LoRA など) | 低 VRAM の段(group。VRAM 32GB 級以下)で、ホスト RAM 48GB 未満か Windows(エンジンが `H3_GROUP_STREAM_HOST=file` を選ぶ)。本体か参照モード用のどちらか(仕事による)・VAE デコーダ・投影 TE |
+| MiniMax-H3 | `H3_TRANSFORMER_PREQUANT_DIR` の中: `transformer_int8`(本体 32GB)、`transformer_ref_int8`(参照モード用 32GB)、`vae_decoder_fp16`(4.6GB)、`vae_decoder_int8`(2.3GB。VRAM およそ 20GB までの PC で、最初の起動のときにエンジンが作る。2026-12-25 から)、大きな GPU 向けの版 / `H3_TE_PREQUANT_DIR` の中: `te_proj_<モデル>_bnb-4bit`(投影 TE 2.9GB。初回起動時にエンジンが作る)、`te_bnb-4bit_prune1`(32B の TE、大きな GPU 向け)/ `HF_HUB_CACHE`(Qwen3-VL-4B、VAE、LoRA など) | 低 VRAM の段(group。VRAM 32GB 級以下)で、ホスト RAM 48GB 未満か Windows(エンジンが `H3_GROUP_STREAM_HOST=file` を選ぶ)。本体か参照モード用のどちらか(仕事による)・VAE デコーダ(int8 の写しがあって使う設定ならそれ、無ければ fp16)・投影 TE |
 | MiniMax-H3-Image | `H3IMG_CACHE_DIR`(本体のキャッシュ。ステップ数ごと 11〜19GB)、`H3IMG_TE_DIR`(TE 17GB。H3 と共有することがある)、`H3IMG_LORA_PATH`、`HF_HUB_CACHE` | TE / 本体をストリーミングする段で、ホスト RAM 48GB 未満(エンジンが `file` / `mmap` を選ぶ)。使うステップ数のキャッシュと TE |
 | ACE-Step | `ACESTEP_CHECKPOINTS_DIR`(15〜61GB)、`HF_HUB_CACHE` | なし(起動時に 1 回) |
 | 同梱 LLM | `[llm] tools_dir`(約 5GB) | なし |
@@ -89,12 +89,12 @@ llm = "external"
 <hot_dir>/h3/prequant/
   transformer_int8/          実体(写した)
   transformer_ref_int8   ->  <external>/h3/prequant/transformer_ref_int8(近道)
-  vae_decoder_fp16/          実体
+  vae_decoder_int8/          実体(無い PC では vae_decoder_fp16/)
   te_proj_..._bnb-4bit/      実体
   te_bnb-4bit_prune1     ->  近道
 ```
 
-エンジンが農場に新しく作ったフォルダ(初回起動時の投影 TE のキャッシュなど)は、次に写すとき(エンジンが止まっているとき)に倉庫へ写して取り込む(倉庫にも残る)。
+エンジンが農場に新しく作ったフォルダ(初回起動時の投影 TE のキャッシュ、デコーダの int8 の写しなど)は、次に写すとき(エンジンが止まっているとき)に倉庫へ写して取り込む(倉庫にも残る)。
 
 ### 3. 作業場への写し
 

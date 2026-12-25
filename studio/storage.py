@@ -70,10 +70,12 @@ FARM_DIRS = {"h3": (H3_PREQUANT,), "h3image": (H3IMG_CACHE,)}
 
 # MiniMax-H3 の毎回読む重み(core/runner.py)。本体か参照モード用のどちらか(仕事による)・VAE デコーダ・投影 TE
 H3_BASE, H3_REF, H3_VAE, H3_TE_PROJ_PREFIX = "transformer_int8", "transformer_ref_int8", "vae_decoder_fp16", "te_proj_"
+H3_VAE_INT8 = "vae_decoder_int8"  # 映像 VAE のデコーダの int8 の写し(約 2.3GiB。エンジンが初めて要るときに作る。2026-12-25 のエンジンから)
 H3_NEEDS = ("base", "ref")
 H3_LITE_TIER = "lite"            # ライト版と、28GiB 未満のフル版の「軽くて速い(4bit)」: 4bit の本体を、いつもファイルから流す
 H3_GROUP_TIERS, H3_BIG_TIERS = ("32gb", "16gb", "8gb", H3_LITE_TIER), ("48gb", "80gb", "96gb")
 H3_GROUP_BELOW_GB = 40.0         # core/profile.py TIERS: 48gb 級の下限(総 VRAM、10 進の GB)。未満は group の級
+H3_VAE_INT8_TIERS, H3_VAE_INT8_BELOW_GB = ("16gb", "8gb", H3_LITE_TIER), 20.0    # デコーダの int8 が既定の級(32gb 級の下限 20GB 未満)
 H3_FILE_BELOW_GB = 48.0          # H3_GROUP_STREAM_FILE_BELOW_GB の既定(10 進の GB)
 # core/profile.py MAIN_KNOBS: どれかが書いてあれば手動(級の既定を入れない)
 H3_MAIN_KNOBS = ("H3_LOWVRAM", "H3_TRANSFORMER_QUANT", "H3_TE_PROJ", "H3_TE_QUANT", "H3_TE_PRUNE", "H3_VIDEO_VAE_FP16",
@@ -358,6 +360,19 @@ def h3_group(env: dict, vram_mib: Optional[int]) -> bool:
     if any(k in env for k in H3_MAIN_KNOBS):      # 手動(級の既定を入れない)で H3_LOWVRAM が無い: group ではない
         return False
     return vram_mib is not None and vram_mib * 1024 ** 2 / 1e9 < H3_GROUP_BELOW_GB
+
+
+def h3_vae_int8(env: dict, vram_mib: Optional[int]) -> bool:
+    """MiniMax-H3 が映像 VAE のデコーダを int8 で動かす設定か(H3_VAE_INT8。書いてあればその値、無ければ core/profile.py の級の既定)。
+    実際に使えるかはエンジンが決める(使えなければ fp16)ので、int8 の写しがあるかと合わせて見る。"""
+    if "H3_VAE_INT8" in env:
+        return str(env.get("H3_VAE_INT8") or "").strip() == "1"
+    prof = str(env.get("H3_PROFILE") or "auto").strip().lower() or "auto"
+    if prof != "auto":
+        return prof in H3_VAE_INT8_TIERS
+    if any(k in env for k in H3_MAIN_KNOBS):      # 手動: 級の既定は入らない
+        return False
+    return vram_mib is not None and vram_mib * 1024 ** 2 / 1e9 < H3_VAE_INT8_BELOW_GB
 
 
 def h3_file_host(env: dict, plat: str = None, ram_bytes: Optional[int] = None) -> bool:
@@ -694,14 +709,17 @@ class Storage:
 
     def working_set(self, component: str, needs=None, env: dict = None) -> list:
         """毎回読む重みの組(倉庫の中の相対パス)。H3: needs = "ref" なら参照モード用、それ以外は本体 + VAE デコーダ + 投影 TE。
+        VAE デコーダは、エンジンが作った int8 の写しがあって使う設定ならそれ、無ければ fp16 の写し。
         H3-Image: needs = ステップ数(None ならエンジンの既定)のキャッシュ + テキストエンコーダ。"""
         env = self.default_env(component) if env is None else env
         if component == "h3":
-            if h3_lite_tier(env):          # 4bit の本体 + 投影 TE(映像 VAE の fp16 はエンジンのフォルダにあるので、写すものは無い)
-                units = [f"{H3_PREQUANT}/{h3cache.LITE_REF_CACHE if needs == 'ref' else h3cache.LITE_BASE_CACHE}"]
+            names = self._names(H3_PREQUANT)
+            int8 = [H3_VAE_INT8] if H3_VAE_INT8 in names and h3_vae_int8(env, self.vram_mib()) else []
+            if h3_lite_tier(env):          # 4bit の本体 + デコーダの int8 + 投影 TE(映像 VAE の fp16 はエンジンのフォルダにあるので、写さない)
+                units = [h3cache.LITE_REF_CACHE if needs == "ref" else h3cache.LITE_BASE_CACHE] + int8
             else:
-                units = [f"{H3_PREQUANT}/{H3_REF if needs == 'ref' else H3_BASE}", f"{H3_PREQUANT}/{H3_VAE}"]
-            return units + [f"{H3_PREQUANT}/{n}" for n in self._names(H3_PREQUANT) if n.startswith(H3_TE_PROJ_PREFIX)]
+                units = [H3_REF if needs == "ref" else H3_BASE] + (int8 or [H3_VAE])
+            return [f"{H3_PREQUANT}/{n}" for n in units + [n for n in names if n.startswith(H3_TE_PROJ_PREFIX)]]
         if component == "h3image":
             return [h3image_te_rel(self.cfg), h3image_cache_rel(needs, env)]
         return []

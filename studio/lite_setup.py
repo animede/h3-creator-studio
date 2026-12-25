@@ -32,7 +32,7 @@ LITE_RAM_BELOW_GIB = 30.0
 LITE_DISK_BELOW_GIB = 110.0
 LITE_DISK_BELOW_INT8_GIB = 165.0
 LITE_4BIT_VRAM_GIB = 28.0
-NEED_DISK_GIB, NEED_DISK_NO_REF_GIB = 61, 48        # ライト版に要るディスク(入れ終わった後の大きさ。変換の一時領域は山を越えない)
+NEED_DISK_GIB, NEED_DISK_NO_REF_GIB = 64, 51        # ライト版に要るディスク(入れ終わった後の約 61 / 48 + 最初の起動でエンジンが作るデコーダの int8 の約 2.3。変換の一時領域は山を越えない)
 
 HF = "https://huggingface.co"
 SDCPP_URL = "https://github.com/leejet/stable-diffusion.cpp.git"
