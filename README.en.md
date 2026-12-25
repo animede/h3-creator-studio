@@ -3,7 +3,12 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.6.0 (2026-12-23 JST)** — [ACE Music](https://acemusic.ai) v1 Flash can now be added as an optional music engine. Nothing changes unless you install it.
+**Latest: v3.6.1 (2026-12-25 JST)** — on PCs with 2 or more GPUs, setup could stop with CUDA out of memory while preparing the image engine. Fixed ([issue #4](https://github.com/animede/h3-creator-studio/issues/4), 2x RTX 5060 Ti 16GB). Nothing changes on PCs with one GPU.
+
+- When the image engine sees two GPUs, it puts its whole text encoder (about 17GB) on the second one. The studio kept every engine on one GPU at startup, but setup did not. The model preparation in setup now runs on that same GPU (`[gpu] devices`, GPU 0 by default).
+- Checked: with the two GPUs of the development PC limited to the equivalent of 16GB, the same failure before the fix and a complete load after it. Not yet checked on a real 2x 16GB PC. Details in [docs/release-notes/v3.6.1.md](docs/release-notes/v3.6.1.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
+
+**What 3.6.0 (2026-12-23) added** — [ACE Music](https://acemusic.ai) v1 Flash can now be added as an optional music engine. Nothing changes unless you install it.
 
 - **Install**: `setup.bat --only acemusic` (`./setup.sh --only acemusic` on Linux). About 4.4GB of models. setup shows the main points of the ACE Music v1 Flash Community License and downloads only if you agree, then asks whether to use it in the Music tab.
 - **Light**: on GPUs under 10GB it runs in a memory-saving mode; on a Windows RTX 4060 Laptop 8GB, dedicated GPU memory during music generation was about 3GB. On the development PC a 60-second song takes about 13 seconds.
@@ -718,7 +723,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.5.2、1a2b3c4、2026-12-22)
+[スタジオ本体] 更新はありません(v3.6.1、1a2b3c4、2026-12-25)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)

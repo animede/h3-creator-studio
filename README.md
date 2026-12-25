@@ -4,7 +4,12 @@
 
 (リポジトリ名は `h3-creator-studio` のまま)
 
-**最新版: v3.6.0(2026-12-23 JST)** — 音楽のエンジンに [ACE Music](https://acemusic.ai) v1 Flash を、任意の選択肢として足した。入れなければ今までと何も変わらない。
+**最新版: v3.6.1(2026-12-25 JST)** — GPU が 2 枚以上ある PC で、setup が画像のエンジンの準備中に CUDA out of memory で止まることがあったのを直した([Issue #4](https://github.com/animede/h3-creator-studio/issues/4)、RTX 5060 Ti 16GB × 2)。GPU が 1 枚の PC は今までと変わらない。
+
+- 画像のエンジンは、GPU が 2 枚見えるとテキストエンコーダ(約 17GB)を 2 枚目に丸ごと置く。スタジオの起動時はエンジンを 1 枚に寄せていたが、setup は寄せていなかった。setup のモデルの準備も同じ 1 枚(`[gpu] devices`、既定は 0 番)で動く。
+- 確かめたこと: 開発機の 2 枚の GPU を 16GB 相当に制限して、同じ失敗の再現と、直した後の読み込みの完了。16GB × 2 の実機ではまだ。詳しくは [docs/release-notes/v3.6.1.md](docs/release-notes/v3.6.1.md)。上げ方は `update.bat`(Linux は `./update.sh`)。
+
+**3.6.0(2026-12-23)で入ったもの** — 音楽のエンジンに [ACE Music](https://acemusic.ai) v1 Flash を、任意の選択肢として足した。入れなければ今までと何も変わらない。
 
 - **入れ方**: `setup.bat --only acemusic`(Linux は `./setup.sh --only acemusic`)。モデル 約 4.4GB。利用条件(ACE Music v1 Flash Community License)の要点を見せて、同意したときだけ取得する。最後に、音楽タブで使うかを聞く。
 - **軽い**: 10GB 未満の GPU では省メモリの設定で動き、Windows の RTX 4060 Laptop 8GB で音楽の生成中の専用 GPU メモリは 約 3GB。開発機では 60 秒の曲が 約 13 秒。
@@ -715,7 +720,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.5.2、1a2b3c4、2026-12-22)
+[スタジオ本体] 更新はありません(v3.6.1、1a2b3c4、2026-12-25)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(取り込んだ変更の件名)
     ・(取り込んだ変更の件名)
