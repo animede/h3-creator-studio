@@ -3,7 +3,13 @@
 
 (The repository is still named `h3-creator-studio`.)
 
-**Latest: v3.6.1 (2026-12-25 JST)** — on PCs with 2 or more GPUs, setup could stop with CUDA out of memory while preparing the image engine. Fixed ([issue #4](https://github.com/animede/h3-creator-studio/issues/4), 2x RTX 5060 Ti 16GB). Nothing changes on PCs with one GPU.
+**Latest: v3.7.0 (2026-12-25 JST)** — on PCs with up to roughly 20GB of VRAM, the final decode of a video takes 40-50% less time (5-16% off the total per clip). On the full edition with under 28GiB of total VRAM, you can now choose a **Light and fast (4-bit)** video model. Nothing changes on PCs with 28GiB or more.
+
+- **Faster decode** (video engine update, no setting needed): one music-video scene from the second on (768×448, 5 s) went from 125 to 106 s on a Windows RTX 4060 Laptop 8GB, 190 to 172 s on an RTX 3060 12GB, and 102 to 94 s on an RTX 4060 Ti 16GB. The picture looks the same to the eye, but fine details change slightly even with the same seed. A file of about 2.3GB is written once at the first start.
+- **Light and fast (4-bit)**: images and music stay on the full edition's engines; only video runs in the lite edition's 4-bit. With the development PC capped to act like a 16GB card, one scene went from 57.5 to 29.4 s with about the same lip sync and likeness (not yet compared on real 12GB / 16GB cards). Existing users add it with `setup.bat --only h3 --h3-4bit` (about 31GB) and switch in the engine panel. If you do nothing, it stays int8. See [docs/USAGE.en.md](docs/USAGE.en.md#choosing-the-video-model-full-edition-under-28gib-of-vram).
+- On PCs that keep the weights on an external SSD, the new decode file now stays on the internal SSD. Measurements and what is not yet checked are in [docs/release-notes/v3.7.0.md](docs/release-notes/v3.7.0.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
+
+**What 3.6.1 (2026-12-25) added** — on PCs with 2 or more GPUs, setup could stop with CUDA out of memory while preparing the image engine. Fixed ([issue #4](https://github.com/animede/h3-creator-studio/issues/4), 2x RTX 5060 Ti 16GB). Nothing changes on PCs with one GPU.
 
 - When the image engine sees two GPUs, it puts its whole text encoder (about 17GB) on the second one. The studio kept every engine on one GPU at startup, but setup did not. The model preparation in setup now runs on that same GPU (`[gpu] devices`, GPU 0 by default).
 - Checked: with the two GPUs of the development PC limited to the equivalent of 16GB, the same failure before the fix and a complete load after it. Not yet checked on a real 2x 16GB PC. Details in [docs/release-notes/v3.6.1.md](docs/release-notes/v3.6.1.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).
@@ -726,7 +732,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.6.1、1a2b3c4、2026-12-25)
+[スタジオ本体] 更新はありません(v3.7.0、1a2b3c4、2026-12-25)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
