@@ -10,6 +10,7 @@
   python scripts/setup.py                 # 取り込み + 環境 + モデル + MV の音声処理の道具(スタジオ全体でディスクに約 165GB 残る。--no-ref は約 130GB、VRAM 28GiB 以上のフル版で動画を標準の構成の 4bit だけにすると約 104GB。ダウンロードは int8 で約 290GB・4bit で約 172GB。どちらも取得しながら量子化して元を消す)
   python scripts/setup.py --no-models     # 環境だけ(モデルは後で)
   python scripts/setup.py --h3-4bit       # 動画(h3)の標準の構成の 4bit の重み 2 つ(約 25GB)だけを入れる / 既に int8 で入れてあるエンジンに足す
+                                          # (VRAM 28GiB 未満のフル版では「軽くて速い(4bit)」。int8 に足しても、画面で選ぶまで int8 のまま)
   python scripts/setup.py --h3-best       # 動画(h3)の最高画質の構成(int8 の重み 2 つ、ディスク +約 87GB)も入れる
   python scripts/setup.py --only h3 --h3-high48   # 動画(h3)の高画質(48GB)の重み(刈り込み版の 8bit。約 38GB を取得して変換、残るのは約 20GB)を足す。先に標準の構成の 4bit が要る
   python scripts/setup.py --only h3,ace   # 指定したエンジンだけ
@@ -73,6 +74,8 @@ NEED_DISK_NO_REF_GIB = 130     # --no-ref のとき。旧 145
 NEED_DISK_BEST_GIB = 195       # 4bit に最高画質(int8 の 2 つ・投影 TE・fp32 の VAE と写し = +約 87GB)も入れるとき(新規 + --h3-best / 問いに y)。約 191 の切り上げ
 NEED_DISK_BEST_NO_REF_GIB = 160   # 同じく --no-ref(参照用の int8 32GB を作らない)。約 159
 NEED_DISK_4BIT_GIB = 110       # 動画を標準の構成(4bit)だけにするとき。旧 120(公式の fp32 の VAE と写しを作っていた)、その前 115(旧は TE を数えていなかった。int8 の 2 つ 64GB と投影の TE 9GB を取らない)
+NEED_DISK_LIGHT_GIB = 120      # 28GiB 未満のフル版で、動画を「軽くて速い(4bit)」だけにするとき。上の 4bit だけの約 104 に、投影の TE(約 9 と、初回に作る nf4 のキャッシュ 約 3)を足した約 116 の切り上げ
+NEED_DISK_ADD_4BIT_GIB = 35    # int8 のある PC に 4bit だけを足すとき(--only h3 --h3-4bit。残るのは約 31GB)の切り上げ
 # ライト版から --full で戻すときの確認(confirm_full_from_lite)に出す量。上の「2026-12-12 に実物で測った」ものだけを使う(ここで計算し直さない)。
 # (取得 GB, ディスクに残る GB)。取得しながら量子化して元を消すので、2 つは別。動画は int8(28GiB 未満の PC の流れ)。--no-ref は参照用 66.7GB を取らない
 FULL_FETCH_GB = {"image": (123, 31.5), "music": (15, 15.3), "video": (152, 88), "video_no_ref": (85, 56)}
@@ -205,9 +208,14 @@ def resource_warnings(ram_gib: Optional[float], vram_mib: Optional[int]) -> list
     return out
 
 
-def disk_warning(free_gib: float, models: bool, ref: bool = True, h3_4bit_only: bool = False, h3_best: bool = False) -> Optional[str]:
+def disk_warning(free_gib: float, models: bool, ref: bool = True, h3_4bit_only: bool = False, h3_best: bool = False, h3_light: bool = False,
+                 h3_add: Optional[int] = None) -> Optional[str]:
     """h3_4bit_only: 動画は 4bit だけ(110)。h3_best: 4bit に最高画質も足す(195 / --no-ref 160)。どちらでもない = int8 だけの従来の流れ(165 / 130)。"""
-    if h3_4bit_only:
+    if h3_add is not None:             # 入っている int8 に 4bit を足すだけ(h3_add_need_gib)
+        return f"ディスクの空きが {free_gib:.0f}GB です。4bit のモデルを足すには約 {h3_add}GB 要ります" if models and free_gib < h3_add else None
+    if h3_light:                       # 28GiB 未満のフル版で 4bit だけ(120)
+        need = NEED_DISK_LIGHT_GIB
+    elif h3_4bit_only:
         need = NEED_DISK_4BIT_GIB
     elif h3_best:
         need = NEED_DISK_BEST_GIB if ref else NEED_DISK_BEST_NO_REF_GIB
@@ -216,6 +224,15 @@ def disk_warning(free_gib: float, models: bool, ref: bool = True, h3_4bit_only: 
     if models and free_gib < need:
         return f"ディスクの空きが {free_gib:.0f}GB です。モデルまで入れると約 {need}GB 要ります"
     return None
+
+
+def h3_add_need_gib(selected: list, st: dict, tier: Optional[dict], ref: bool = True, high48: bool = False) -> Optional[int]:
+    """setup --only h3 で、int8 のキャッシュが揃っている PC に 4bit を足すとき、足す分だけの空きの目安(もう入っていれば 0)。
+    ほかのとき(新しく入れる・ほかのエンジンも入れる・int8 が揃っていない)は None = 全部を入れるときの目安を使う。
+    st は h3cache.cache_status に "w4a8"(4bit の 2 つが揃っている)を足したもの。"""
+    if list(selected) != ["h3"] or high48 or not (tier and tier["int8"] and tier["w4a8"]) or not st["base"] or (ref and not st["ref"]):
+        return None
+    return 0 if st["w4a8"] else NEED_DISK_ADD_4BIT_GIB
 
 
 # ---- 取り込みの判断(純粋な部分) ----
@@ -631,11 +648,43 @@ def h3_tier_skip_reason(args, models: bool, lite: bool, vram_mib: Optional[int],
         why = "--no-models です(モデルは入れません)"
     elif not vram_mib:
         why = "GPU の VRAM が分かりません(nvidia-smi が読めません)"
-    elif vram_mib < h3config.STANDARD_MIN_MIB:
-        why = f"総 VRAM が {h3config.STANDARD_MIN_MIB // 1024}GiB 未満です"
     else:
         return None
     return f"{flags} は使いません: {why}。動画(h3)は今までの手順(int8)で入れます"
+
+
+# ---- 28GiB 未満のフル版の動画のモデル: 今までどおり(int8)と、軽くて速い(4bit)(studio/h3config.py の small_pc)----
+# 新しく入れる人には 1 問だけ聞く(Enter だけなら今までどおりの int8)。int8 で使っている人には聞かず、足し方を 1 行で知らせる
+# (--h3-4bit で足す。int8 は消さず、画面で選ぶまで int8 のまま)。画像と音楽のエンジンは変わらない。
+
+H3_LIGHT_QUESTION = ("  動画のモデルを、軽くて速い(4bit)だけにしますか?\n"
+                     "    Enter / n: 今までどおり(int8)。取得 約 152GB、ディスクに残るのは 約 88GB、数時間かかります\n"
+                     "    y        : 軽くて速い(4bit)。取得 約 41GB、ディスクに残るのは 約 45GB。1 場面の生成も短くなります(画の細部は int8 と変わります)\n"
+                     "  あとから、もう片方も足せます(--h3-4bit / --h3-best)。両方あれば、画面の「エンジン」の MiniMax-H3 の行で切り替えられます")
+
+
+def h3_small_eligible(models: bool, lite: bool, vram_mib: Optional[int], cfg: Settings = None) -> bool:
+    """動画のモデル(int8 / 4bit)を選べる PC か: モデルまで入れる、ライト版でない、総 VRAM 28GiB 未満(分からなければ今までどおり)。"""
+    return bool(models and not lite and vram_mib and vram_mib < h3config.STANDARD_MIN_MIB and not (cfg is not None and edition.is_lite(cfg)))
+
+
+def decide_h3_small(have: dict, prior: Optional[dict] = None, best: bool = False, four_bit: bool = False,
+                    chosen: Optional[str] = None, ask: Callable = None) -> dict:
+    """28GiB 未満のフル版で、動画のエンジン(h3)に何を入れるか。返す形は decide_h3_tier と同じで、"small": True と、4bit だけにしたので
+    [h3] config = "light" を書くか("write_light")が付く。chosen は [h3] config に書いてある値(4bit を選んで途中で止まった人に、もう一度聞かない)。
+    問いは、まだ何も入っていない人にだけ。int8 のある人の既定は変えない(4bit を足しても "light" は書かない)。"""
+    ask = ask or ask_yes
+    ref = prior or have
+    if ref["int8"]:
+        int8, w4a8 = True, bool(four_bit or ref["w4a8"])
+    elif ref["w4a8"]:
+        int8, w4a8 = bool(best), True
+    elif best:
+        int8, w4a8 = True, bool(four_bit)
+    else:
+        w4a8 = bool(four_bit or chosen == "light" or (chosen != "best" and ask(H3_LIGHT_QUESTION, default=False)))
+        int8 = not w4a8
+    return {"small": True, "int8": int8, "w4a8": w4a8, "write_best": False, "write_light": bool(w4a8 and not ref["int8"] and not (best and not ref["w4a8"]))}
 
 
 def h3_high48_skip_reason(args, models: bool, lite: bool, vram_mib: Optional[int], selected: list) -> Optional[str]:
@@ -693,6 +742,10 @@ def decide_h3_tier(have: dict, prior: Optional[dict] = None, best: bool = False,
 
 def h3_tier_message(tier: dict, have: dict) -> str:
     """決めたことを 1 行で。"""
+    if tier.get("small"):
+        names = [h3config.SMALL_LABEL[key] + ("(入っています)" if have[k] else "") for key, k in (("best", "int8"), ("light", "w4a8")) if tier[k]]
+        hint = "" if tier["w4a8"] else (f"\n  軽くて速い(4bit)も {h3cache.LIGHT_COMMAND} で足せます(約 31GB。int8 は消しません。足したあと、画面で切り替えられます)")
+        return "動画(h3)に入れるもの: " + " + ".join(names) + hint
     parts = []
     if tier["w4a8"]:
         parts.append("標準の構成の 4bit" + ("(入っています)" if have["w4a8"] else ""))
@@ -1562,7 +1615,7 @@ def gpu_info() -> Optional[tuple]:
 
 
 def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool = True, external: bool = False,
-                        h3_4bit_only: bool = False, h3_best: bool = False) -> bool:
+                        h3_4bit_only: bool = False, h3_best: bool = False, h3_light: bool = False, h3_add: Optional[int] = None) -> bool:
     """事前確認を表示する。続行できなければ False。"""
     say("== 事前確認 ==")
     ok = True
@@ -1584,7 +1637,7 @@ def check_prerequisites(selected: list, models: bool, free_path: Path, ref: bool
     free = shutil.disk_usage(free_path).free / 2**30
     say(f"  ディスクの空き({free_path}): {free:.0f}GB")
     # 重みを倉庫(外付け)に入れるときは、内蔵の空きをモデルの大きさと比べない(倉庫の空きは check_storage が見る)
-    for w in resource_warnings(ram, gpu[1] if gpu else None) + [x for x in [disk_warning(free, models and not external, ref, h3_4bit_only, h3_best)] if x]:
+    for w in resource_warnings(ram, gpu[1] if gpu else None) + [x for x in [disk_warning(free, models and not external, ref, h3_4bit_only, h3_best, h3_light, h3_add)] if x]:
         say(f"  ※ {w}")
     return ok
 
@@ -2207,7 +2260,8 @@ def parse_args(argv: list = None) -> argparse.Namespace:
     p.add_argument("--no-ref", action="store_true", help="h3 の参照モード用キャッシュ(最高画質の int8 の transformer_ref、+約 32GB)を作らない"
                                                         "(標準の構成の 4bit の 2 つには効かない)")
     p.add_argument("--h3-4bit", action="store_true", dest="h3_4bit",
-                   help="動画(h3)の標準の構成の 4bit の重み 2 つ(Kijai の W4A8、約 25GB)を入れる。int8 で入れてあるエンジンには足す(int8 は消さない。"
+                   help="VRAM 28GiB 未満のフル版: 動画の「軽くて速い(4bit)」の重み(約 31GB)を足す(int8 は消さず、画面で切り替える。新しく入れるときは int8 の代わりに 4bit だけを入れる)。"
+                        "28GiB 以上: 動画(h3)の標準の構成の 4bit の重み 2 つ(Kijai の W4A8、約 25GB)を入れる。int8 で入れてあるエンジンには足す(int8 は消さない。"
                         "足すと設定の既定が標準の構成になる)。VRAM 28GiB 以上のフル版が対象(オプション無しでも、足すかを 1 問聞く)。--no-ref でも 2 つ入れる")
     p.add_argument("--h3-best", action="store_true", dest="h3_best",
                    help="動画(h3)の最高画質の構成(int8 の重み 2 つ・投影のテキストエンコーダ・fp32 の VAE で、ディスク +約 87GB。元は取得しながら量子化して消す)も入れる(聞かずに)。4bit の 2 つも入り、"
@@ -2328,9 +2382,9 @@ def full_presence(cfg: Settings, no_ref: bool = False) -> dict:
     return out
 
 
-def plan_full_fetch(presence: dict, vram_mib: Optional[int], no_ref: bool = False, only: set = None) -> dict:
+def plan_full_fetch(presence: dict, vram_mib: Optional[int], no_ref: bool = False, only: set = None, four_bit: bool = False) -> dict:
     """足りない大きな部品と合計(純粋。何も確かめない)。only は --only で指した名前(空なら全部)。動画は総 VRAM 28GiB 未満(h3_tier_eligible でない)で
-    int8 の流れに入る PC だけ数える(28GiB 以上はライト版の 4bit が標準の構成の重みなので、この段では大きな取得は無い)。
+    int8 の流れに入る PC だけ数える(four_bit = --h3-4bit なら、動画はいまの 4bit のまま使うので数えない。28GiB 以上はライト版の 4bit が標準の構成の重みなので、この段では大きな取得は無い)。
     {"pieces": [(名前, 取得 GB(Python の環境は None = 測っていない), 残る GB, 補足)], "download": モデルの取得の合計(整数 GB), "disk": 整数 GB,
      "image_music": 画像か音楽が足りないか, "video": 動画の int8 を取るか}。"""
     only = only or set()
@@ -2347,7 +2401,7 @@ def plan_full_fetch(presence: dict, vram_mib: Optional[int], no_ref: bool = Fals
         if not env_ok:          # Python の環境は別の行(ディスクに残る量だけ。取得の量は測っていない)
             pieces.append((f"Python の環境({name})", None, FULL_ENV_GB[name], ""))
             disk += FULL_ENV_GB[name]
-    if (not only or "h3" in only) and not h3_tier_eligible(True, False, vram_mib) and presence["int8_missing"]:
+    if (not only or "h3" in only) and not four_bit and not h3_tier_eligible(True, False, vram_mib) and presence["int8_missing"]:
         d, k = FULL_FETCH_GB["video_no_ref" if no_ref else "video"]
         pieces.append(("MiniMax-H3(動画)の int8", d, k, "参照用を取らない(--no-ref)" if no_ref else ""))
         dl, disk, video = dl + d, disk + k, True
@@ -2375,6 +2429,8 @@ def confirm_full_from_lite(plan: dict, vram_mib: Optional[int], free_gib: Option
     if vram_mib is not None and vram_mib / 1024 < lite_setup.LITE_VRAM_BELOW_GIB:
         say(f"  ※ フル版は VRAM 12GB 以上を推奨しています。この PC(VRAM {vram_mib / 1024:.1f}GB)では重みが VRAM に載りきらず、"
             "生成に時間がかかります。速くするための切り替えではありません(替わるのは画像と音楽のエンジン、動画の重みです)")
+    if plan.get("video") and vram_mib:
+        say("  動画は、いまの重みのまま「軽くて速い(4bit)」で使うこともできます(動画の取得が要りません): setup --full --h3-4bit")
     if plan["image_music"]:
         say("  画像と音楽だけ替えるなら setup --only h3image,ace(動画はライト版の構成のまま)")
     if ASSUME_YES:
@@ -2430,7 +2486,8 @@ def _main(argv: list = None) -> int:
             except OSError:
                 free0 = None
             only0 = {n.strip() for n in args.only.split(",") if n.strip()}
-            go = confirm_full_from_lite(plan_full_fetch(full_presence(cfg, args.no_ref), vram0, args.no_ref, only0), vram0, free0)
+            keep4 = args.h3_4bit and not args.h3_best and h3_small_eligible(True, False, vram0)
+            go = confirm_full_from_lite(plan_full_fetch(full_presence(cfg, args.no_ref), vram0, args.no_ref, only0, keep4), vram0, free0)
             if not go:
                 return 0 if go is False else 1      # 利用者の「いいえ」は失敗ではない。端末でなくて確認できなかったときだけ 1
     if lite:
@@ -2525,12 +2582,21 @@ def _main(argv: list = None) -> int:
     h3_tiers = {}
 
     def h3_tier_for(src: Source) -> Optional[dict]:
-        if not (src.action in ("existing", "present", "clone") and h3_tier_eligible(models, lite, vram_mib, cfg)):
+        small = h3_small_eligible(models, lite, vram_mib, cfg)
+        if not (src.action in ("existing", "present", "clone") and (small or h3_tier_eligible(models, lite, vram_mib, cfg))):
+            return None
+        if small and was_lite and not args.h3_4bit:       # ライト版から --full で戻す: 今までどおり int8 を入れる(確認で見せた取得のとおり)
             return None
         key = str(src.path)
         if key not in h3_tiers:
             have = h3_presence(src.path, h3cache.engine_env(cfg))
-            tier = decide_h3_tier(have, h3_prior if "h3" in moved else None, args.h3_best, args.h3_4bit)
+            if small and not have["int8"]:           # キャッシュが無くても、エンジンが bf16 から作って動いている PC(RAM の多い Linux)は「int8 で使っている人」
+                have["int8"] = h3cache.int8_usable(src.path, h3cache.engine_env(cfg))
+            prior = h3_prior if "h3" in moved else None
+            tier = (decide_h3_small(have, prior, args.h3_best, args.h3_4bit, h3config.saved(cfg)["config"]) if small
+                    else decide_h3_tier(have, prior, args.h3_best, args.h3_4bit))
+            tier["disk_add"] = h3_add_need_gib(selected, {**h3cache.cache_status(src.path, h3cache.engine_env(cfg)), "w4a8": have["w4a8"]}, tier,
+                                               ref=not args.no_ref, high48=args.h3_high48)
             say(h3_tier_message(tier, have))
             h3_tiers[key] = tier
         return h3_tiers[key]
@@ -2551,7 +2617,9 @@ def _main(argv: list = None) -> int:
         external = any(storage.is_external(n, cfg) for n in selected)
         if selected and not check_prerequisites(selected, models, Path(cfg.root) / cfg.components_dir, ref=not args.no_ref,
                                                 external=external, h3_4bit_only=bool(h3_early and not h3_early["int8"]),
-                                                h3_best=bool(h3_early and h3_early["int8"] and h3_early["w4a8"])):
+                                                h3_best=bool(h3_early and h3_early["int8"] and h3_early["w4a8"]),
+                                                h3_light=bool(h3_early and h3_early.get("small") and not h3_early["int8"]),
+                                                h3_add=h3_early.get("disk_add") if h3_early else None):
             say("\n足りないものを入れてから、setup をもう一度実行してください。")
             return 1
     except KeyboardInterrupt:
@@ -2577,7 +2645,8 @@ def _main(argv: list = None) -> int:
             tier = h3_tier_for(src) if name == "h3" else None
             if name == "h3" and src.action == "existing" and models:
                 if tier is not None and not tier["int8"]:
-                    say("  最高画質の int8 のキャッシュは作りません(標準の構成の 4bit だけ。足すなら setup --h3-best)")
+                    say("  int8 のキャッシュは作りません(軽くて速い(4bit)だけ。足すなら setup --only h3 --h3-best)" if tier.get("small")
+                        else "  最高画質の int8 のキャッシュは作りません(標準の構成の 4bit だけ。足すなら setup --h3-best)")
                 else:
                     h3_build = plan_existing_h3(src.path, want_ref=not args.no_ref, env=h3cache.engine_env(cfg), moved="h3" in moved)
                     if h3_build is not None:
@@ -2640,7 +2709,7 @@ def _main(argv: list = None) -> int:
             h3_dir = sources["h3"].path
             h3_py = h3_venv_python(h3_dir)
             if h3_py is None:
-                say("\n[h3] 標準の構成の 4bit を入れるには、先にエンジンの install が要ります(venv がありません)。終わってから setup をもう一度実行してください:")
+                say("\n[h3] 4bit の重みを入れるには、先にエンジンの install が要ります(venv がありません)。終わってから setup をもう一度実行してください:")
                 say(f"    cd {h3_dir}")
                 say("    " + format_command(component_steps("h3", models=False)[0].argv))
                 return 1
@@ -2648,8 +2717,11 @@ def _main(argv: list = None) -> int:
             if h3_tier["write_best"] and h3config.saved(cfg)["config"] is None:
                 if write_local_value(local_toml, "[h3]", "config", toml_string("best")):
                     say("  最高画質を選んだので、[h3] config = \"best\" を studio.local.toml に書きました(設定の「構成」で標準の構成にも切り替えられます)")
+            if h3_tier.get("write_light") and h3config.saved(cfg)["config"] is None:       # 同じ理由で、4bit を選んだ記録も先に
+                if write_local_value(local_toml, "[h3]", "config", toml_string("light")):
+                    say("  [h3] config = \"light\"(軽くて速い(4bit))を studio.local.toml に書きました")
             if not lite_setup.install_h3_4bit(cfg, _lite_tools(), h3_dir, h3cache.prequant_dir(h3_dir, h3cache.engine_env(cfg)),
-                                              h3_4bit_step_env(cfg), str(h3_py), want_vae=True):
+                                              h3_4bit_step_env(cfg), str(h3_py), want_vae=True, light=bool(h3_tier.get("small"))):
                 # fp16 の映像 VAE は 4bit を入れるときは常に(標準の構成はそれを読む。最高画質も入れる人・int8 に足す人も。--h3-best の非対話で
                 # int8 の準備が走らなかったとき、fp32 の VAE が無いまま標準の構成が起動して 10GB を取りに行くのも防ぐ。12-12 の監査)
                 return 1

@@ -201,7 +201,7 @@ def _project_in_progress() -> bool:
 
 
 class H3SettingsIn(BaseModel):
-    config: Optional[str] = None     # standard(標準の構成)/ high48(高画質(48GB))/ best_fast(最高画質(高速))/ best(最高画質)
+    config: Optional[str] = None     # standard(標準の構成)/ high48(高画質(48GB))/ best_fast(最高画質(高速))/ best(最高画質)。28GiB 未満のフル版は best(今までどおり(int8))/ light(軽くて速い(4bit))
     look: Optional[str] = None       # crisp(くっきり)/ soft(やわらか)
 
 
@@ -214,7 +214,8 @@ def _h3_view() -> dict:
 @app.get("/api/h3/settings")
 def api_h3_settings():
     """H3 の構成(標準の構成 / 高画質(48GB)/ 最高画質(高速)/ 最高画質。choices = [{key, label, available, note}])・画の傾向(くっきり / やわらか)・
-    4bit の重みの有無・効いている値(書いた env が勝っているか)。available が false の PC(総 VRAM 28GiB 未満・ライト版)は、画面に出さない。"""
+    4bit の重みの有無・効いている値(書いた env が勝っているか)。available が false の PC(総 VRAM 28GiB 未満・ライト版)は、画面に出さない。
+    ただし 28GiB 未満のフル版で重みが入っていれば select が true で、choices の 2 つ(今までどおり(int8)/ 軽くて速い(4bit))だけを出す。"""
     return _h3_view()
 
 
@@ -223,9 +224,12 @@ async def api_h3_settings_put(body: H3SettingsIn):
     """構成・画の傾向を保存する(studio.local.toml の [h3])。H3 が載っていれば、生成中でなければ止める(次の生成で新しい設定で起動し直す。
     他のエンジンは止めない)。生成中は 409 で断る。"""
     sched, total = app.state.sched, _total_mib()
-    if not h3config.available(settings, total):
+    small = h3config.small_pc(settings, total)          # 28GiB 未満のフル版: 動画のモデル(best = 今までの int8 / light = 4bit)だけを選べる
+    if not (small or h3config.available(settings, total)):
         raise HTTPException(400, "この PC では設定できません(総 VRAM 28GiB 以上のフル版だけです)")
-    if body.config in ("high48", "best_fast"):          # この PC で使えない構成は保存しない(足りないものと足し方を返す。標準の構成は 4bit が無くても保存できて、起動のとき警告する)
+    if small and body.look is not None:
+        raise HTTPException(400, "画の傾向は、総 VRAM 28GiB 以上のフル版だけで選べます")
+    if body.config is not None and (small or body.config in ("high48", "best_fast", "light")):          # この PC で使えない構成は保存しない(足りないものと足し方を返す。標準の構成は 4bit が無くても保存できて、起動のとき警告する)
         why = h3config.config_unavailable(body.config, settings, total)
         if why:
             raise HTTPException(400, why)

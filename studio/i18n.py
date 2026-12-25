@@ -455,6 +455,27 @@ EN = {
         "Keeps the pruned 8-bit music-video model resident on the GPU (48GB of VRAM or more)",
     "最高画質と同じ重みを GPU に載せたままにします(VRAM 80GB 以上)": "Keeps the same weights as Best quality resident on the GPU (80GB of VRAM or more)",
     "これまでの構成です": "The setup used until now",
+    # 28GiB 未満のフル版の動画のモデル(h3config.py の small_pc)
+    "今までどおり(int8)": "As before (int8)", "軽くて速い(4bit)": "Light and fast (4-bit)",
+    "4bit の小さいモデルをファイルから流して、速く動かします": "Streams a small 4-bit model from file so it runs faster",
+    "4bit の重みがありません。`setup --only h3 --h3-4bit` で足せます(約 31GB。int8 は消しません)":
+        "The 4-bit weights are missing. Add them with `setup --only h3 --h3-4bit` (about 31GB; int8 is kept)",
+    "int8 の重みがありません。`setup --only h3 --h3-best` で足せます(ディスク +約 78GB、数時間)":
+        "The int8 weights are missing. Add them with `setup --only h3 --h3-best` (about 78GB more on disk, several hours)",
+    "4bit の重みがありません。`setup --only h3 --h3-4bit` で足せます(約 31GB。int8 は消しません)。今までどおり(int8)で起動します":
+        "The 4-bit weights are missing. Add them with `setup --only h3 --h3-4bit` (about 31GB; int8 is kept). H3 starts as before (int8)",
+    "int8 の重みがありません。`setup --only h3 --h3-best` で足せます(ディスク +約 78GB、数時間)。軽くて速い(4bit)で起動します":
+        "The int8 weights are missing. Add them with `setup --only h3 --h3-best` (about 78GB more on disk, several hours). H3 starts in Light and fast (4-bit)",
+    "軽くて速い(4bit)は、総 VRAM 28GiB 未満のフル版で選べます(この PC では、標準の構成が 4bit です)":
+        "Light and fast (4-bit) is for the full edition with under 28GiB of VRAM (on this PC the standard setup is the 4-bit one)",
+    "この構成は、総 VRAM 28GiB 以上のフル版で選べます": "This setup needs the full edition with 28GiB of VRAM or more",
+    "画の傾向は、総 VRAM 28GiB 以上のフル版だけで選べます": "The Look can only be chosen in the full edition with 28GiB of VRAM or more",
+    "MiniMax-H3 の「軽くて速い(4bit)」に要る重み(transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8、"
+    "約 25GB)がありません。スタジオを止めてから、setup.bat --only h3 --h3-4bit(Linux は ./setup.sh --only h3 --h3-4bit)を"
+    "実行すると足せます(Kijai の公開済みの重み 約 24GB を取得して変換します)":
+        "The weights MiniMax-H3's Light and fast (4-bit) needs (transformer_base_pruned_ck_w4a8 and transformer_ref_pruned_ck_w4a8, "
+        "about 25GB) are missing. Stop the studio, then run setup.bat --only h3 --h3-4bit (./setup.sh --only h3 --h3-4bit on Linux) to add them "
+        "(downloads about 24GB of weights published by Kijai and converts them)",
     "標準の構成の 4bit の重みがありません。選んで保存はできますが、最高画質で起動します(setup --h3-4bit で足せます)":
         "The standard setup's 4-bit weights are missing. You can select and save it, but H3 starts in Best quality (add them with setup --h3-4bit)",
     "高画質(48GB)は総 VRAM が {}GiB 以上のカードで使えます": "High quality (48GB) needs a card with {0}GiB of total VRAM or more",

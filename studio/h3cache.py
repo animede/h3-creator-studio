@@ -106,6 +106,38 @@ STANDARD_MISSING_TEMPLATE = ("MiniMax-H3 の標準の構成に要る 4bit の重
                              "(Kijai の公開済みの重み 約 24GB を取得して変換します)。または、設定で最高画質に切り替えてください")
 
 
+# 28GiB 未満のフル版で「軽くて速い(4bit)」(studio/h3config.py の light。エンジンの級はライト版と同じ H3_PROFILE=lite)を選んだときに使う重み
+LIGHT_COMMAND = "setup --only h3 --h3-4bit"
+LIGHT_MISSING_TEMPLATE = ("MiniMax-H3 の「軽くて速い(4bit)」に要る重み(transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8、"
+                          "約 25GB)がありません。スタジオを止めてから、setup.bat --only h3 --h3-4bit(Linux は ./setup.sh --only h3 --h3-4bit)を"
+                          "実行すると足せます(Kijai の公開済みの重み 約 24GB を取得して変換します)")
+
+
+def light_ready(h3_dir, env: dict = None) -> bool:
+    """「軽くて速い(4bit)」の重みが 2 つとも揃っているか。lite の級はファイルから流すので、config.json と safetensors が要る
+    (標準の構成が受ける .pt だけでは足りない)。置き場所は prequant_dir と同じ。"""
+    try:
+        root = prequant_dir(h3_dir, env)
+        return all(lite_cache_ready(root / cache) for cache in W4A8_CACHES)
+    except OSError:
+        return False
+
+
+def int8_usable(h3_dir, env: dict = None, plat: str = None) -> bool:
+    """今までの int8 で動かせるか: int8 のキャッシュが 1 つでもできている(--no-ref の人は本体だけ)か、エンジンが起動時に作れる
+    (重みをファイルから流さない PC = RAM の多い Linux で、bf16 の原本が HF のキャッシュにある)。"""
+    env = os.environ if env is None else env
+    try:
+        d = prequant_dir(h3_dir, env)
+        if cache_ready(d / BASE_CACHE) or cache_ready(d / REF_CACHE):
+            return True
+        if file_streaming(env, plat):
+            return False
+        return any((hf_hub_cache(env) / HF_MODEL_DIR / "snapshots").glob(f"*/transformer/{SHARD_GLOB}"))
+    except OSError:
+        return False
+
+
 def w4a8_ready(h3_dir, env: dict = None) -> bool:
     """標準の構成の 4bit の重み(transformer_base_pruned_ck_w4a8 と transformer_ref_pruned_ck_w4a8 の state)が両方あるか。
     置き場所は prequant_dir と同じ(env の置き場所の指定も見る)。MV 用だけでは文章から動画でエンジンが止まるので、両方を要る。"""
@@ -371,18 +403,18 @@ def has_prepare_script(h3_dir) -> bool:
 
 
 def four_bit_config(cfg: Settings, env: dict, total_mib: Optional[int] = None) -> Optional[str]:
-    """H3 が 4bit の本体(H3_PROFILE=w4a8)で動く構成なら、その名前(standard / high48)。そうでなければ None(最高画質・最高画質(高速)・ライト版)。
+    """H3 が 4bit の本体で動く構成なら、その名前(standard / high48。28GiB 未満のフル版の「軽くて速い(4bit)」は light)。そうでなければ None(最高画質・最高画質(高速)・ライト版)。
     4bit が無く、書いた env も級を指していなければ、4bit の構成にはならない(resolve は最高画質に倒す)ので、総 VRAM を測らずに None。"""
     from . import gpu, h3config
     if lite_profile(env):
         return None
     manual = str(cfg.component_env(COMPONENT).get("H3_PROFILE") or "").strip()
-    if not (manual or h3config.w4a8_ready(cfg)):
+    if not (manual or h3config.w4a8_ready(cfg) or h3config.saved(cfg)["config"] == "light"):
         return None
     if total_mib is None:
         total_mib = gpu.smi_mib("total")
     conf = h3config.resolve(cfg, total_mib)["config"]
-    return conf if conf in ("standard", "high48") else None
+    return conf if conf in ("standard", "high48", "light") else None
 
 
 def standard_active(cfg: Settings, env: dict, total_mib: Optional[int] = None) -> bool:
@@ -411,6 +443,10 @@ def ref_cache_state(cfg: Settings = None, plat: str = None, total_mib: Optional[
         needed = COMPONENT in cfg.component_names() and d.is_dir()
         return {"needed": bool(needed), "ready": w4a8_ready(d, env) and high48_ready(d, env), "dir": str(d),
                 "cache_dir": str(prequant_dir(d, env) / HIGH48_CACHE), "command": HIGH48_COMMAND, "lite": False, "high48": True}
+    if four == "light":
+        needed = COMPONENT in cfg.component_names() and d.is_dir()
+        return {"needed": bool(needed), "ready": light_ready(d, env), "dir": str(d), "cache_dir": str(prequant_dir(d, env) / LITE_REF_CACHE),
+                "command": LIGHT_COMMAND, "lite": False, "light": True}
     if four == "standard":
         needed = COMPONENT in cfg.component_names() and d.is_dir()
         return {"needed": bool(needed), "ready": w4a8_ready(d, env), "dir": str(d), "cache_dir": str(prequant_dir(d, env) / LITE_REF_CACHE),
@@ -422,8 +458,10 @@ def ref_cache_state(cfg: Settings = None, plat: str = None, total_mib: Optional[
             "command": prepare_command(d, env, plat), "lite": False}
 
 
-def missing_message(command: str, lite: bool = False, standard: bool = False, high48: bool = False):
+def missing_message(command: str, lite: bool = False, standard: bool = False, high48: bool = False, light: bool = False):
     """キャッシュが無いときの案内(画面・400・ジョブの失敗に出す。英訳は studio/i18n.py の EN)。"""
+    if light:
+        return msg(LIGHT_MISSING_TEMPLATE)
     if high48:
         return msg(HIGH48_MISSING_TEMPLATE)
     if standard:
@@ -437,7 +475,8 @@ def ref_cache_hint(st: dict, cfg: Settings = None):
     from . import storage
     if not (st["needed"] and not st["ready"]):
         return None
-    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False), st.get("standard", False), st.get("high48", False))
+    return storage.offline_message(COMPONENT, cfg) or missing_message(st["command"], st.get("lite", False), st.get("standard", False), st.get("high48", False),
+                                                                      st.get("light", False))
 
 
 def ref_cache_error(cfg: Settings = None, total_mib: Optional[int] = None) -> Optional[str]:

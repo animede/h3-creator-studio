@@ -219,10 +219,12 @@ What goes into the video engine (MiniMax-H3) depends on the GPU's total VRAM (se
 |---|---|---|---|---|
 | 28GiB+ total VRAM (default) | Standard setup (4-bit) only | about 104GB | about 172GB | 110GB |
 | 28GiB+ total VRAM, Best quality too | Standard (4-bit) + Best quality (int8) | about 191GB (`--no-ref` about 159GB) | about 325GB (`--no-ref` about 258GB) | 195GB (`--no-ref` 160GB) |
-| Under 28GiB total VRAM | int8 (same as v2) | about 157GB (`--no-ref` about 125GB) | about 290GB (`--no-ref` about 224GB) | 165GB (`--no-ref` 130GB) |
+| Under 28GiB total VRAM (default) | int8 (same as v2) | about 157GB (`--no-ref` about 125GB) | about 290GB (`--no-ref` about 224GB) | 165GB (`--no-ref` 130GB) |
+| Under 28GiB total VRAM, video on "Light and fast (4-bit)" only | 4-bit | about 115GB | about 180GB | 120GB |
 | Lite edition (`setup --lite`) | Engines swapped for small weights | [docs/LITE.md](docs/LITE.md) | same | same |
 
 - On 28GiB+ PCs, setup asks one question: also install the Best quality setup (the two int8 weights)? The default is no. `--h3-best` installs it without asking, and you can add it later with `setup --h3-best`.
+- On PCs under 28GiB, a new install asks one question: use only the "Light and fast (4-bit)" video model? Pressing Enter keeps int8 as before. `--h3-4bit` picks 4-bit without asking. The image and music engines are the same either way. You can add the other model later (`--only h3 --h3-4bit` / `--only h3 --h3-best`), and with both installed you switch in the engine panel (MiniMax-H3 row). See [docs/USAGE.en.md](docs/USAGE.en.md#choosing-the-video-model-full-edition-under-28gib-of-vram).
 - With Best quality installed, the default setting becomes Best quality. You can switch to the standard setup at any time in the engine panel (MiniMax-H3 row).
 
 #### Windows (quick version)
@@ -292,7 +294,7 @@ cd h3-creator-studio
 | `--llm-model e4b`/`12b`/`26b-a4b` | Choose the bundled LLM's model and download it (see "[Installing the bundled LLM (Gemma 4)](#installing-the-bundled-llm-gemma-4)" below). Written to `[llm] model` in `studio.local.toml` |
 | `--no-mv` | Skip the Music Video tab's audio processing (Demucs, librosa, CPU torch; about 0.3–0.4GB download, about 1.3GB on disk), which is installed into `components/mvtools/` by default. `--only mvtools` installs just this. `--mv` is still accepted but does nothing |
 | `--ace-xl` | Also install the XL models for music (about 45GB; the default is 2B only, about 15GB) |
-| `--h3-4bit` | Install the video engine's **standard setup weights** (Kijai's two W4A8 weights: about 24GB downloaded and converted, about 25GB on disk; the fp16 video VAE, about 5GB, and turbo LoRAs come with them). For the full edition (28GiB+ VRAM); a new install gets only the 4-bit weights without any option (one question asks whether to add Best quality; default no). If you already have int8, plain setup asks once "add the 4-bit weights?" (default no); with this option they are added without asking (int8 is not deleted). Adding them makes the standard setup the default (Best quality can be switched back in the settings). Both weights are installed even with `--no-ref` |
+| `--h3-4bit` | Install the video engine's **standard setup weights** (Kijai's two W4A8 weights: about 24GB downloaded and converted, about 25GB on disk; the fp16 video VAE, about 5GB, and turbo LoRAs come with them). **Full edition under 28GiB of VRAM**: the same two weights serve "Light and fast (4-bit)"; a PC with int8 just gets them added (about 31GB, and it stays on int8 until you switch on screen), and a new install gets 4-bit instead of int8. **Full edition with 28GiB+**: a new install gets only the 4-bit weights without any option (one question asks whether to add Best quality; default no). If you already have int8, plain setup asks once "add the 4-bit weights?" (default no); with this option they are added without asking (int8 is not deleted). Adding them makes the standard setup the default (Best quality can be switched back in the settings). Both weights are installed even with `--no-ref` |
 | `--h3-best` | Also install the video engine's **Best quality setup** (the two int8 weights): +about 87GB on disk (int8 weights 64 + projection text encoder 9 + fp32 VAE and its fp16 copy 14), +about 150GB to download; originals are quantized and deleted as they arrive; hours. Installs without asking; the 4-bit weights come too, and `config = "best"` is written under `[h3]` in `studio.local.toml` (only if unset) |
 | `--no-ref` | Skip the int8 cache (about 32GB) for video reference mode (from references, Vocal Lock); it does not apply to the two 4-bit weights of the standard setup. For people who won't use reference mode (on Windows and on PCs with less than 48GB of RAM, this also rules out music videos and short videos that use reference images (lip-syncing narration to a person image, or using scenery images); to build it later, see "Troubleshooting") |
 | `--storage <folder>` / `--refresh-storage` | Put the model weights in a folder on an external SSD or similar (the warehouse), e.g. `.\setup.bat --storage D:\yuzu-models`. Only the weights read on every generation are copied to a work area on the internal SSD. setup checks that it is writable, the file system (exFAT gets a warning), free space, and speed before writing `[storage]`. Weights already on the internal SSD are not moved. `--storage local` makes later installs go to the internal SSD again. `--refresh-storage` rewrites the weights on the external SSD when old data has become slow to read. Details: "[Keeping model weights on an external SSD](docs/USAGE.en.md#keeping-model-weights-on-an-external-ssd)" in docs/USAGE.en.md |
@@ -393,7 +395,7 @@ To return to the latest, run `git checkout main` and then `git pull` in each.
    .\setup.bat --h3-4bit
    ```
 
-   On PCs under 28GiB and the lite edition, plain `.\setup.bat` is enough (nothing extra is downloaded).
+   On PCs under 28GiB and the lite edition, plain `.\setup.bat` is enough (nothing extra is downloaded). Only if you also want "Light and fast (4-bit)" on a full edition under 28GiB, add it with `.\setup.bat --only h3 --h3-4bit`.
 
    setup keeps the edition (full or lite) that is installed. A PC that an earlier setup switched to the lite edition can go back with `setup.bat --full` (Linux: `./setup.sh --full`). This removes the LITE marker and the `[edition]` and `H3_PROFILE` lines setup wrote; the full engines and weights already installed are reused, and missing ones are installed. `--full` first shows what is missing and how much it will download, and asks (Enter = no; `--yes` skips the question). On a PC that was lite from the start this is a large download: about 123GB for images, 15GB for music and 152GB for video int8 (about 85GB with `--no-ref`).
 
@@ -403,7 +405,8 @@ To return to the latest, run `git checkout main` and then `git pull` in each.
 |---|---|---|---|
 | 28GiB+ and adding the 4-bit weights (`--h3-4bit`, or y to the question) | The three below plus the pruned model's config files (a few MB) | about 31GB | +about 31GB |
 | 28GiB+ without adding them | Nothing; it keeps running Best quality (int8) as in v2 | 0 | 0 |
-| Under 28GiB, lite edition | Nothing | 0 | 0 |
+| Full edition under 28GiB, adding "Light and fast (4-bit)" (`--only h3 --h3-4bit`) | The two 4-bit weights and the video VAE below, plus the pruned model's config files | about 30GB | +about 30GB |
+| Under 28GiB without adding anything, lite edition | Nothing | 0 | 0 |
 
 Weights added with the 4-bit setup (inside the video engine's folder):
 

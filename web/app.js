@@ -40,7 +40,8 @@ async function post(url) {
 }
 
 // H3 の構成・画の傾向・仕上がり(/api/h3/settings。docs/SPEC.md「H3 の構成と仕上がり」)。info.available が false の PC(総 VRAM 28GiB 未満・ライト版)は
-// どれも出さない。finish_choices は、標準の構成で動くとき(= 高速・標準の仕上がりを選べる)
+// どれも出さない。ただし 28GiB 未満のフル版で動画の重みが入っていれば select が true で、動画のモデル(int8 / 4bit)の選択だけを出す。
+// finish_choices は、標準の構成で動くとき(= 高速・標準の仕上がりを選べる)
 const H3SET = {
   info: null, subs: [],
   onChange(fn) { this.subs.push(fn); },
@@ -65,12 +66,15 @@ function wireFinish(fld, select, extra) {
 }
 
 // 構成の名前と説明(エンジンの欄の箱に、選んでいる構成の説明を出す。サーバの choices の label / note は、サーバが言語に合わせて返す)
-function h3ConfigLabel(key) {
-  return { standard: t("標準の構成"), high48: t("高画質(48GB)"), best_fast: t("最高画質(高速)"), best: t("最高画質") }[key] || key;
+function h3ConfigLabel(key, small) {
+  if (small && key === "best") return t("今までどおり(int8)");      // 28GiB 未満のフル版(select)での名前
+  return { light: t("軽くて速い(4bit)"), standard: t("標準の構成"), high48: t("高画質(48GB)"), best_fast: t("最高画質(高速)"), best: t("最高画質") }[key] || key;
 }
 
-function h3ConfigDesc(key) {
+function h3ConfigDesc(key, small) {
+  if (small && key === "best") return t("これまでのモデルです。");
   return {
+    light: t("4bit の小さいモデルで動かします。1 場面の生成が短くなり、使う VRAM も減ります。画の細部は int8 と変わります。画像と音楽のエンジンは変わりません"),
     standard: t("標準の構成: 4bit のモデルを常駐させて速く動かします(32GB のカードでも動きます)"),
     high48: t("刈り込み版の 8bit の MV 用モデルを GPU に載せたままにします(VRAM 48GB 以上)。MV・ショート動画・参照からの動画で、顔が標準の構成より参照に近くなります。文章からの動画は標準の構成と同じです"),
     best_fast: t("最高画質と同じ重みを GPU に載せたままにします(VRAM 80GB 以上)。MV の 1 場面が約 45% 短くなります。画は最高画質と細部が少し変わります(顔の似かたは同じ)。文章からの動画はあまり速くなりません"),
@@ -97,8 +101,13 @@ function fillH3Choices(b, info, current) {
 function wireH3Line(span) {
   const apply = () => {
     const i = H3SET.info;
-    span.hidden = !(i && i.available);
+    const two = !!(i && i.select && (i.choices || []).filter((c) => c.available).length > 1);      // 28GiB 未満のフル版: 両方入っていて切り替えられるときだけ
+    span.hidden = !(i && (i.available || two));
     if (span.hidden) return;
+    if (two) {
+      span.textContent = t("動画のモデル: {config}(エンジンの欄の MiniMax-H3 の行で変えます)", { config: h3ConfigLabel(i.config, true) });
+      return;
+    }
     const config = h3ConfigLabel(i.config);
     const look = i.look_applies === false ? t("画の傾向は効きません") : i.look === "crisp" ? t("くっきり") : i.look === "soft" ? t("やわらか") : t("書いた LoRA");
     span.textContent = t("動画の H3: {config}・{look}(構成と画の傾向は、エンジンの欄の MiniMax-H3 の行で変えます)", { config, look });
@@ -114,7 +123,9 @@ function buildH3Box() {
   for (const [v, ja] of [["crisp", t("くっきり")], ["soft", t("やわらか")]]) b.look.append(new Option(ja, v));
   b.look.title = t("画の傾向: 参照モード(MV・ショート・動画の参照)の turbo LoRA を替えます。どの仕上がりにも効きますが、文章から動画は常に 4step です");
   const lab = (text, sel) => { const l = el("label", "h3sel", text + " "); l.append(sel); return l; };
-  b.box.append(lab(t("H3 の構成"), b.cfg), lab(t("画の傾向"), b.look), b.desc, b.note, b.missing, b.err);
+  b.cfgLab = lab(t("H3 の構成"), b.cfg);
+  b.lookLab = lab(t("画の傾向"), b.look);
+  b.box.append(b.cfgLab, b.lookLab, b.desc, b.note, b.missing, b.err);
   const save = async (which) => {
     // 触った欄だけ送る(両方送ると、未設定の構成が「いまの実効値」で書かれて固定され、あとで 4bit を入れても標準の構成に上がらない)
     b.cfg.disabled = b.look.disabled = true;
@@ -142,21 +153,25 @@ function buildH3Box() {
 
 function renderH3Box(b) {
   const i = H3SET.info;
-  b.box.hidden = !(i && i.available);
+  const small = !!(i && i.select);             // 28GiB 未満のフル版: 動画のモデルだけ(画の傾向は出さない)
+  b.box.hidden = !(i && (i.available || small));
   if (b.box.hidden) return;
+  b.lookLab.hidden = small;
   if (b.saved && b.savedState !== undefined && i.state !== b.savedState) b.saved = "";      // 起動し直したので「保存しました…」は役目を終えた
   const current = i.saved.config || i.config;
   fillH3Choices(b, i, current);
   b.cfg.value = current;
-  b.desc.textContent = h3ConfigDesc(current);       // 選んでいる構成の説明
+  b.desc.textContent = h3ConfigDesc(current, small);       // 選んでいる構成の説明
   b.look.value = i.saved.look;
   const manual = Object.keys(i.manual || {});
   const lines = [];
-  if (manual.length) lines.push(t("studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config}・{look} で動きます)",
+  if (manual.length && small) lines.push(t("studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config} で動きます)",
+    { keys: manual.join(" / "), config: h3ConfigLabel(i.config, true) }));
+  else if (manual.length) lines.push(t("studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config}・{look} で動きます)",
     { keys: manual.join(" / "), config: h3ConfigLabel(i.config), look: i.look === "crisp" ? t("くっきり") : i.look === "soft" ? t("やわらか") : t("書いた LoRA") }));
   if (i.warning) lines.push(i.warning);
   if (i.budget_warning) lines.push(i.budget_warning);
-  if (i.look_applies === false) lines.push(t("この最高画質の構成(占有モードで総 VRAM 40GB 以上、または共有の利用枠 48GiB 以上の級)は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効きません"));
+  if (i.look_applies === false && !small) lines.push(t("この最高画質の構成(占有モードで総 VRAM 40GB 以上、または共有の利用枠 48GiB 以上の級)は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効きません"));
   if (i.size_cap) lines.push(t("標準の構成の動画の大きさは「画素 × 秒」{n} 万まで(1344×768 で 15 秒)。超える組は、設定で最高画質に切り替えれば作れます", { n: Math.round(i.size_cap / 1e4) }));
   if (b.saved) lines.push(b.saved);
   b.note.textContent = lines.join(" / ");

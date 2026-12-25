@@ -373,7 +373,8 @@ class ChoicesTest(TierBase):
 
     def test_view_carries_choices_only_where_the_boxes_are_shown(self):
         self.assertEqual(self.keys(h3config.view(self.cfg(), T96)["choices"]), ["standard", "high48", "best_fast", "best"])
-        self.assertEqual(h3config.view(self.cfg(), 24 * GIB)["choices"], [])
+        self.assertEqual(self.keys(h3config.view(self.cfg(), 24 * GIB)["choices"]), ["best", "light"])       # 28GiB 未満のフル版は動画のモデルだけ(tests/test_h3_light.py)
+        self.assertEqual(h3config.view(self.cfg(four_bit=False, int8=False), 24 * GIB)["choices"], [])
 
     def test_english_labels_and_notes(self):
         for c in h3config.choices(self.cfg(high48=False, te=False), T48):

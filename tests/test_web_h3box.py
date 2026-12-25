@@ -101,6 +101,32 @@ const INFO = (over = {}) => ({ available: true, config: "standard", look: "crisp
   X.H3SET.set(INFO({ available: false }));
   assert.strictEqual(b.box.hidden, true);
 
+  // 28GiB 未満のフル版(select): 動画のモデルの 2 つだけ。画の傾向は出さない
+  const SMALL = (over = {}) => INFO({ available: false, small: true, select: true, config: "best", saved: { config: null, look: "crisp" }, look_applies: false,
+    choices: [{ key: "best", label: "今までどおり(int8)", available: true, note: "", reason: null }, { key: "light", label: "軽くて速い(4bit)", available: true, note: "", reason: null }], ...over });
+  X.H3SET.set(SMALL());
+  assert.strictEqual(b.box.hidden, false);
+  assert.strictEqual(b.lookLab.hidden, true);
+  assert.deepStrictEqual(J(b.cfg.children.map((o) => [o.value, o.text, o.disabled])), [["best", "今までどおり(int8)", false], ["light", "軽くて速い(4bit)", false]]);
+  assert.strictEqual(b.cfg.value, "best");
+  assert.strictEqual(b.desc.textContent, "これまでのモデルです。");
+  assert.strictEqual(b.note.textContent, "");                    // 28GiB 以上の PC 向けの「画の傾向は効きません」は出さない
+  X.H3SET.set(SMALL({ config: "light", saved: { config: "light", look: "crisp" } }));
+  assert.strictEqual(b.cfg.value, "light");
+  assert.ok(b.desc.textContent.startsWith("4bit の小さいモデルで動かします"), b.desc.textContent);
+  const one = SMALL({ choices: [{ key: "best", label: "今までどおり(int8)", available: true, note: "", reason: null }, { key: "light", label: "軽くて速い(4bit)", available: false, note: "足し方", reason: "weights" }] });
+  X.H3SET.set(one);
+  assert.strictEqual(b.cfg.children[1].disabled, true);          // 片方だけ: 選べず、足し方を 1 行
+  assert.deepStrictEqual(J(b.missing.children.map((e) => e.textContent)), ["軽くて速い(4bit): 足し方"]);
+  const line = new (class { constructor() { this.hidden = false; this.textContent = ""; } })();
+  X.wireH3Line(line);
+  assert.strictEqual(line.hidden, true);                         // 作成の画面の 1 行は、切り替えられるときだけ
+  X.H3SET.set(SMALL({ config: "light" }));
+  assert.strictEqual(line.hidden, false);
+  assert.strictEqual(line.textContent, "動画のモデル: 軽くて速い(4bit)(エンジンの欄の MiniMax-H3 の行で変えます)");
+  X.H3SET.set(INFO());
+  assert.strictEqual(b.lookLab.hidden, false);
+
   // 作成の画面の 1 行
   const span = new (class { constructor() { this.hidden = false; this.textContent = ""; } })();
   X.wireH3Line(span);
@@ -157,6 +183,11 @@ class H3BoxTest(unittest.TestCase):
 class H3BoxStaticTest(unittest.TestCase):
     def setUp(self):
         self.src = (WEB / "app.js").read_text(encoding="utf-8")
+
+    def test_hidden_parts_of_the_box_are_really_hidden(self):
+        """箱の中の .h3sel は display を書いているので、hidden だけでは消えない(28GiB 未満で「画の傾向」が出たままだった。2026-12-25)。"""
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.h3box \[hidden\][^{]*\{\s*display:\s*none")
 
     def test_no_two_name_hardcoding_is_left(self):
         self.assertNotIn('i.config === "standard" ? t("標準の構成") : t("最高画質")', self.src)

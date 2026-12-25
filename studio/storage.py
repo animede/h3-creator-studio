@@ -30,7 +30,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from . import config, h3imgcache
+from . import config, h3cache, h3config, h3imgcache
 from .config import Settings
 from .i18n import msg
 
@@ -71,7 +71,8 @@ FARM_DIRS = {"h3": (H3_PREQUANT,), "h3image": (H3IMG_CACHE,)}
 # MiniMax-H3 の毎回読む重み(core/runner.py)。本体か参照モード用のどちらか(仕事による)・VAE デコーダ・投影 TE
 H3_BASE, H3_REF, H3_VAE, H3_TE_PROJ_PREFIX = "transformer_int8", "transformer_ref_int8", "vae_decoder_fp16", "te_proj_"
 H3_NEEDS = ("base", "ref")
-H3_GROUP_TIERS, H3_BIG_TIERS = ("32gb", "16gb", "8gb"), ("48gb", "80gb", "96gb")
+H3_LITE_TIER = "lite"            # ライト版と、28GiB 未満のフル版の「軽くて速い(4bit)」: 4bit の本体を、いつもファイルから流す
+H3_GROUP_TIERS, H3_BIG_TIERS = ("32gb", "16gb", "8gb", H3_LITE_TIER), ("48gb", "80gb", "96gb")
 H3_GROUP_BELOW_GB = 40.0         # core/profile.py TIERS: 48gb 級の下限(総 VRAM、10 進の GB)。未満は group の級
 H3_FILE_BELOW_GB = 48.0          # H3_GROUP_STREAM_FILE_BELOW_GB の既定(10 進の GB)
 # core/profile.py MAIN_KNOBS: どれかが書いてあれば手動(級の既定を入れない)
@@ -338,6 +339,10 @@ def _num(value, default: float) -> float:
         return default
 
 
+def h3_lite_tier(env: dict) -> bool:
+    return str(env.get("H3_PROFILE") or "").strip().lower() == H3_LITE_TIER
+
+
 def h3_group(env: dict, vram_mib: Optional[int]) -> bool:
     """MiniMax-H3 が group(ブロックごとに GPU へ流す)の段で動くか(core/profile.py apply と同じ順に決める)。"""
     lowvram = str(env.get("H3_LOWVRAM") or "").strip().lower()
@@ -360,7 +365,7 @@ def h3_file_host(env: dict, plat: str = None, ram_bytes: Optional[int] = None) -
     host = str(env.get("H3_GROUP_STREAM_HOST") or "auto").strip().lower()
     if host in ("pinned", "file"):
         return host == "file"
-    if _is_win(plat):
+    if _is_win(plat) or h3_lite_tier(env):
         return True
     below = _num(env.get("H3_GROUP_STREAM_FILE_BELOW_GB"), H3_FILE_BELOW_GB)
     return ram_bytes is not None and ram_bytes / 1e9 < below
@@ -668,6 +673,8 @@ class Storage:
     def default_env(self, component: str) -> dict:
         """エンジンを載せる前(状態の表示・上限の計算)に判定に使う環境: 管理役の環境 + 設定の env + 既定のステップ数。"""
         env = {**os.environ, **self.cfg.component_env(component)}
+        if component == "h3" and h3config.light_active(self.cfg, self.vram_mib()):
+            env["H3_PROFILE"] = H3_LITE_TIER
         if component == "h3image":
             env.setdefault("H3IMG_STEPS", str(h3imgcache.default_steps(env)))
         return env
@@ -690,7 +697,10 @@ class Storage:
         H3-Image: needs = ステップ数(None ならエンジンの既定)のキャッシュ + テキストエンコーダ。"""
         env = self.default_env(component) if env is None else env
         if component == "h3":
-            units = [f"{H3_PREQUANT}/{H3_REF if needs == 'ref' else H3_BASE}", f"{H3_PREQUANT}/{H3_VAE}"]
+            if h3_lite_tier(env):          # 4bit の本体 + 投影 TE(映像 VAE の fp16 はエンジンのフォルダにあるので、写すものは無い)
+                units = [f"{H3_PREQUANT}/{h3cache.LITE_REF_CACHE if needs == 'ref' else h3cache.LITE_BASE_CACHE}"]
+            else:
+                units = [f"{H3_PREQUANT}/{H3_REF if needs == 'ref' else H3_BASE}", f"{H3_PREQUANT}/{H3_VAE}"]
             return units + [f"{H3_PREQUANT}/{n}" for n in self._names(H3_PREQUANT) if n.startswith(H3_TE_PROJ_PREFIX)]
         if component == "h3image":
             return [h3image_te_rel(self.cfg), h3image_cache_rel(needs, env)]

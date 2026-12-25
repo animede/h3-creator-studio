@@ -11,6 +11,9 @@
   48gb / 80gb / 96gb 級 = turbo を使わず 30 ステップなので効かない。12-12 の監査)。文章から動画(fl2v)は常に 4step(8step の fl2v は無い)。
 - 仕上がり(リクエストごと。finish): 標準(standard)= 参照画像の短い辺 2048 / 高速(fast。プレビュー向け)= 1024。標準の構成のときだけ送る。
 - 総 VRAM が 28GiB 未満の PC と、ライト版(H3_PROFILE=lite)は、この 3 つを出さず、いままでどおり。
+- ただし 28GiB 未満のフル版(small_pc)では、動画のモデルだけを選べる(2026-12-25): 今までどおり(int8)(best)/ 軽くて速い(4bit)(light。
+  エンジンの級はライト版の動画と同じ H3_PROFILE=lite。画像と音楽のエンジンはフル版のまま)。重みは setup で入れ、両方あれば画面で切り替える。
+  選んでいなければ int8(int8 が無く 4bit だけある PC は 4bit)。画の傾向・仕上がりは出さない。
 - 更新前に作った作品は「最高画質 + やわらか」で作ったものとして扱う(LEGACY)。
 測定の根拠: story-studio の docs/probe-ii-creator-fast-20261212.md。
 """
@@ -24,12 +27,16 @@ from .config import Settings
 log = logging.getLogger("studio.h3config")
 
 CONFIGS = ("standard", "high48", "best_fast", "best")       # 画面に並べる順
+SMALL_CONFIGS = ("best", "light")                           # 28GiB 未満のフル版(small_pc)で選べるもの(画面に並べる順)
+SAVED_CONFIGS = CONFIGS + ("light",)                         # [h3] config に書ける値
 LOOKS = ("crisp", "soft")
 FINISHES = ("standard", "fast")
 DEFAULT_LOOK, DEFAULT_FINISH = "crisp", "standard"
 LEGACY = {"h3_config": "best", "h3_look": "soft"}       # 記録の無い(更新前の)作品
 
-CONFIG_LABEL = {"standard": "標準の構成", "high48": "高画質(48GB)", "best_fast": "最高画質(高速)", "best": "最高画質"}
+CONFIG_LABEL = {"standard": "標準の構成", "high48": "高画質(48GB)", "best_fast": "最高画質(高速)", "best": "最高画質",
+                "light": "軽くて速い(4bit)"}
+SMALL_LABEL = {"best": "今までどおり(int8)", "light": CONFIG_LABEL["light"]}      # small_pc での名前(同じ int8 でも、28GiB 以上の「最高画質」とは級が違う)
 LOOK_LABEL = {"crisp": "くっきり", "soft": "やわらか", "custom": "書いた LoRA"}   # custom = [components.h3.env] の H3_TURBO_LORA_FILE が別のファイル
 FINISH_LABEL = {"standard": "標準", "fast": "高速(プレビュー向け)"}
 
@@ -93,10 +100,10 @@ def total_mib(sched=None) -> Optional[int]:
 # ---- 設定の読み書き ----
 
 def saved(cfg: Settings = None) -> dict:
-    """設定([h3])に書かれた値 {"config": standard / high48 / best_fast / best / None(未設定), "look": crisp / soft}。読めない値は警告を出して無いことにする。"""
+    """設定([h3])に書かれた値 {"config": standard / high48 / best_fast / best / light / None(未設定), "look": crisp / soft}。読めない値は警告を出して無いことにする。"""
     h3 = _cfg(cfg).h3
     out = {"config": None, "look": DEFAULT_LOOK}
-    for key, allowed in (("config", CONFIGS), ("look", LOOKS)):
+    for key, allowed in (("config", SAVED_CONFIGS), ("look", LOOKS)):
         v = str(h3.get(key) or "").strip().lower()
         if not v:
             continue
@@ -110,7 +117,7 @@ def saved(cfg: Settings = None) -> dict:
 def save(cfg: Settings, conf: Optional[str] = None, look: Optional[str] = None) -> None:
     """設定を studio.local.toml の [h3] に書き、メモリの設定にも反映する(次に H3 を起動するときから効く)。不正な値は ValueError。"""
     writes = {}
-    for key, value, allowed in (("config", conf, CONFIGS), ("look", look, LOOKS)):
+    for key, value, allowed in (("config", conf, SAVED_CONFIGS), ("look", look, LOOKS)):
         if value is None:
             continue
         if value not in allowed:
@@ -129,6 +136,29 @@ def available(cfg: Settings = None, total_mib: Optional[int] = None) -> bool:
     """構成・画の傾向・仕上がりを出す PC か: 総 VRAM 28GiB 以上で、ライト版でない。総 VRAM が分からなければ出さない。"""
     cfg = _cfg(cfg)
     return bool(total_mib) and total_mib >= STANDARD_MIN_MIB and not edition.is_lite(cfg)
+
+
+def small_pc(cfg: Settings = None, total_mib: Optional[int] = None) -> bool:
+    """動画のモデル(今までの int8 / 4bit)だけを選べる PC か: 総 VRAM 28GiB 未満のフル版。総 VRAM が分からなければ出さない。"""
+    cfg = _cfg(cfg)
+    return bool(total_mib) and total_mib < STANDARD_MIN_MIB and not edition.is_lite(cfg)
+
+
+def light_ready(cfg: Settings = None) -> bool:
+    """「軽くて速い(4bit)」の重みが 2 つとも揃っているか(h3cache.light_ready)。"""
+    cfg = _cfg(cfg)
+    return h3cache.light_ready(cfg.component_dir("h3"), h3cache.engine_env(cfg))
+
+
+def int8_usable(cfg: Settings = None) -> bool:
+    """今までの int8 で動かせるか(h3cache.int8_usable)。"""
+    cfg = _cfg(cfg)
+    return h3cache.int8_usable(cfg.component_dir("h3"), h3cache.engine_env(cfg))
+
+
+def light_active(cfg: Settings = None, total_mib: Optional[int] = None) -> bool:
+    """28GiB 未満のフル版で、H3 が「軽くて速い(4bit)」(H3_PROFILE=lite)で動くか。"""
+    return small_pc(cfg, total_mib) and resolve(cfg, total_mib)["config"] == "light"
 
 
 def w4a8_ready(cfg: Settings = None) -> bool:
@@ -176,13 +206,40 @@ def best_fast_unavailable(cfg: Settings, total_mib: Optional[int]) -> Optional[s
     return None
 
 
+LIGHT_UNREADY = f"4bit の重みがありません。`{h3cache.LIGHT_COMMAND}` で足せます(約 31GB。int8 は消しません)"
+INT8_UNREADY = "int8 の重みがありません。`setup --only h3 --h3-best` で足せます(ディスク +約 78GB、数時間)"
+LIGHT_ONLY_SMALL = "軽くて速い(4bit)は、総 VRAM 28GiB 未満のフル版で選べます(この PC では、標準の構成が 4bit です)"
+SMALL_ONLY = "この構成は、総 VRAM 28GiB 以上のフル版で選べます"
+
+
+def _resolve_small(cfg: Settings, out: dict) -> dict:
+    """28GiB 未満のフル版: 動画のモデルを int8(best)と 4bit(light)から決める。env は light のときの H3_PROFILE=lite だけ(int8 は今までどおり何も足さない)。
+    未設定なら int8、int8 が無く 4bit だけあれば 4bit。選んだほうの重みが無ければ、あるほうで起動して warning に出す。4bit を選んだのにどちらも無いときは
+    4bit のままにする(int8 に倒すと、エンジンが約 133GB の取得を始めうるため)。"""
+    light, int8 = light_ready(cfg), int8_usable(cfg)
+    sv = {**out["saved"], "config": out["saved"]["config"] if out["saved"]["config"] in SMALL_CONFIGS else None}
+    manual = {k: v for k, v in cfg.component_env("h3").items() if k == "H3_PROFILE" and str(v).strip()}
+    conf, warning = sv["config"] or ("light" if light and not int8 else "best"), None
+    if conf == "light" and not light:
+        warning = LIGHT_UNREADY
+        if int8:
+            conf, warning = "best", f"{LIGHT_UNREADY}。{SMALL_LABEL['best']}で起動します"
+    elif conf == "best" and light and not int8:
+        conf, warning = "light", f"{INT8_UNREADY}。{SMALL_LABEL['light']}で起動します"
+    if manual:                   # 書いた env の級で動く
+        conf, warning = ("light" if manual["H3_PROFILE"].strip().lower() == "lite" else "best"), None
+    out.update(small=True, select=light or int8, saved=sv, w4a8=light, manual=manual, warning=warning, config=conf,
+               env={"H3_PROFILE": "lite"} if conf == "light" else {})
+    return out
+
+
 def look_of_file(filename: str) -> Optional[str]:
     return next((k for k, v in LOOK_FILES.items() if v == filename), None)
 
 
 def resolve(cfg: Settings = None, total_mib: Optional[int] = None, saved_override: Optional[dict] = None) -> dict:
     """いまの設定から、この PC で H3 がどの構成・画の傾向で動くか。
-    {available, config(実際に動く構成: standard / high48 / best_fast / best)、look(crisp / soft / custom(書いた env が別の LoRA を指す))、w4a8、saved、
+    {available, small(28GiB 未満のフル版。config は best / light だけ = _resolve_small)、select(small で、画面に動画のモデルの選択を出すか)、config(実際に動く構成: standard / high48 / best_fast / best)、look(crisp / soft / custom(書いた env が別の LoRA を指す))、w4a8、saved、
      manual(書いた env が勝っている項目 {"H3_PROFILE": 値, "H3_TURBO_LORA_FILE": 値})、warning(黙って変えた分の知らせ。無ければ None)、env(エンジンに足す環境変数)}。
     standard を選んだのに 4bit が無ければ、最高画質で起動して warning に理由を出す(黙って変えない)。high48 を選んだのに使えなければ(4bit があれば標準の構成、
     無ければ最高画質)、best_fast を選んだのに使えなければ最高画質で起動し、warning に足りないものと足し方を出す。設定に何も無ければ、4bit があれば標準の構成、無ければ最高画質。
@@ -192,10 +249,14 @@ def resolve(cfg: Settings = None, total_mib: Optional[int] = None, saved_overrid
     sv = saved(cfg)
     if saved_override:          # 保存する前に「この値ならどう動くか」を見る(PUT /api/h3/settings が、実効の構成が変わるときだけ H3 を止めるため)
         sv = {**sv, **{k: v for k, v in saved_override.items() if v is not None}}
-    out = {"available": ok, "saved": sv, "w4a8": False, "manual": {}, "warning": None, "env": {},
+    out = {"available": ok, "small": False, "select": False, "saved": sv, "w4a8": False, "manual": {}, "warning": None, "env": {},
            "config": "best", "look": LEGACY["h3_look"]}
+    if small_pc(cfg, total_mib):
+        return _resolve_small(cfg, out)
     if not ok:
         return out
+    if sv["config"] == "light":          # 小さい PC で選んだ設定のまま、カードを替えた: 未設定とみなす(4bit があれば標準の構成)
+        sv = out["saved"] = {**sv, "config": None}
     ready = out["w4a8"] = w4a8_ready(cfg)
     manual = {k: v for k, v in cfg.component_env("h3").items() if k in ("H3_PROFILE", "H3_TURBO_LORA_FILE") and str(v).strip()}
     out["manual"] = manual
@@ -269,8 +330,10 @@ def budget_env(env: dict, cfg: Settings, total_mib: Optional[int], budget_mib: O
     """share のときの h3_budget_env の結果を、標準の構成なら H3_PROFILE = w4a8 に置き換える(VRAM の上限 H3_VRAM_LIMIT_GB はそのまま)。
     lean block は、利用枠(budget_mib)が 40GiB 以上なら外し(H3_LEAN_BLOCK=0)、未満なら級の既定を明示する(総 VRAM が大きくても、枠が小さければ外さない)。
     高画質(48GB)は H3_PROFILE = w4a8 と、利用枠で決めた lean block・FF 分割(high48_lean。56GiB 以上なら外す)、最高画質(高速)は H3_PROFILE = 32gb
-    (h3_budget_env は利用枠 64GiB で 48gb 級を返すが、この構成は 32gb 級の組み合わせで測った)。"""
+    (h3_budget_env は利用枠 64GiB で 48gb 級を返すが、この構成は 32gb 級の組み合わせで測った)。28GiB 未満のフル版の「軽くて速い(4bit)」は H3_PROFILE = lite。"""
     r = resolve(cfg, total_mib)
+    if r["config"] == "light":
+        return {**env, "H3_PROFILE": "lite"}
     if not r["available"]:
         return env
     if r["config"] == "high48":
@@ -365,7 +428,9 @@ def record(cfg: Settings, total_mib: Optional[int], finish=None) -> dict:
     return {"h3_config": r["config"], "h3_look": r["look"] if r["available"] else LEGACY["h3_look"], "finish": check_finish(finish)}
 
 
-def describe(conf: str, look: str) -> str:
+def describe(conf: str, look: str, small: bool = False) -> str:
+    if small and conf in SMALL_LABEL or conf == "light":          # 画の傾向は選べないので、動画のモデルの名前だけ
+        return SMALL_LABEL[conf]
     return f"{CONFIG_LABEL.get(conf, conf)}・{LOOK_LABEL.get(look, look)}"
 
 
@@ -376,7 +441,8 @@ def mismatch_warning(params: dict, cfg: Settings, total_mib: Optional[int]) -> s
     cur = (now["h3_config"], now["h3_look"])
     if rec == cur:
         return ""
-    return (f"この作品は {describe(*rec)} で作りました。今の設定({describe(*cur)})で作り直すと見た目が変わることがあります")
+    small = small_pc(cfg, total_mib)
+    return (f"この作品は {describe(*rec, small)} で作りました。今の設定({describe(*cur, small)})で作り直すと見た目が変わることがあります")
 
 
 # ---- 画面・API 用 ----
@@ -385,6 +451,14 @@ def config_unavailable(key: str, cfg: Settings = None, total_mib: Optional[int] 
     """構成 key をこの PC で選べない理由(PUT /api/h3/settings が 400 で返す)。選べるなら None。標準の構成は 4bit が無くても保存できる
     (起動のとき最高画質に倒して警告する)ので、ここでは断らない。"""
     cfg = _cfg(cfg)
+    if small_pc(cfg, total_mib):
+        if key == "light":
+            return None if light_ready(cfg) else LIGHT_UNREADY
+        if key == "best":
+            return None if int8_usable(cfg) else INT8_UNREADY
+        return SMALL_ONLY
+    if key == "light":
+        return LIGHT_ONLY_SMALL
     if key == "high48":
         return high48_unavailable(cfg, total_mib)
     if key == "best_fast":
@@ -396,6 +470,7 @@ CONFIG_NOTE = {"standard": "4bit の MV 用モデルを GPU に載せたまま�
                "high48": "刈り込み版の 8bit の MV 用モデルを GPU に載せたままにします(VRAM 48GB 以上)",
                "best_fast": "最高画質と同じ重みを GPU に載せたままにします(VRAM 80GB 以上)",
                "best": "これまでの構成です"}
+SMALL_NOTE = {"best": "これまでの構成です", "light": "4bit の小さいモデルをファイルから流して、速く動かします"}
 STANDARD_UNREADY_NOTE = ("標準の構成の 4bit の重みがありません。選んで保存はできますが、最高画質で起動します"
                          "(setup --h3-4bit で足せます)")
 
@@ -411,9 +486,14 @@ def config_reason(key: str, cfg: Settings = None, total_mib: Optional[int] = Non
 
 def choices(cfg: Settings = None, total_mib: Optional[int] = None) -> list:
     """画面の構成の選択肢 [{key, label, available, note, reason}](4 つ全部。reason は config_reason。note は使えない理由、使えるときは 1 行の説明。agent_llm.bundled_choices と同じ形)。
-    標準の構成は 4bit が無くても保存できる(available は真。note に、最高画質で起動することを書く)。"""
+    標準の構成は 4bit が無くても保存できる(available は真。note に、最高画質で起動することを書く)。28GiB 未満のフル版は、動画のモデルの 2 つだけ。"""
     cfg = _cfg(cfg)
     out = []
+    if small_pc(cfg, total_mib):
+        for key in SMALL_CONFIGS:
+            why = config_unavailable(key, cfg, total_mib)
+            out.append({"key": key, "label": SMALL_LABEL[key], "available": why is None, "note": why or SMALL_NOTE[key], "reason": why and "weights"})
+        return out
     for key in CONFIGS:
         why = config_unavailable(key, cfg, total_mib)
         note = why or (STANDARD_UNREADY_NOTE if key == "standard" and not w4a8_ready(cfg) else CONFIG_NOTE[key])
@@ -425,7 +505,7 @@ def view(cfg: Settings = None, total_mib: Optional[int] = None, mode: Optional[s
     """GET /api/h3/settings の中身。"""
     cfg = _cfg(cfg)
     r = resolve(cfg, total_mib)
-    return {"available": r["available"], "config": r["config"], "look": r["look"], "saved": r["saved"], "w4a8": r["w4a8"],
+    return {"available": r["available"], "small": r["small"], "select": r["select"], "config": r["config"], "look": r["look"], "saved": r["saved"], "w4a8": r["w4a8"],
             "manual": r["manual"], "warning": r["warning"], "finish_choices": r["available"] and r["config"] == "standard",
             "look_applies": look_applies(cfg, total_mib, mode), "size_cap": size_cap(cfg, total_mib, mode), "total_mib": total_mib,
-            "choices": choices(cfg, total_mib) if r["available"] else [], "budget_warning": budget_warning(cfg, total_mib, mode)}
+            "choices": choices(cfg, total_mib) if r["available"] or r["select"] else [], "budget_warning": budget_warning(cfg, total_mib, mode)}

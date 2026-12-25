@@ -1634,7 +1634,7 @@ class H3TierDecisionTest(unittest.TestCase):
         ok = (True, False, 32607, ["h3"])
         self.assertIsNone(S.h3_tier_skip_reason(A(), False, False, None, []))          # フラグなしは言わない
         self.assertIsNone(S.h3_tier_skip_reason(A(h3_best=True), *ok))                 # 効くなら言わない
-        self.assertIn("28GiB", S.h3_tier_skip_reason(A(h3_4bit=True), True, False, 28 * 1024 - 1, ["h3"]))
+        self.assertIsNone(S.h3_tier_skip_reason(A(h3_4bit=True), True, False, 28 * 1024 - 1, ["h3"]))      # 28GiB 未満でも効く(軽くて速い(4bit)。tests/test_h3_light.py)
         self.assertIn("VRAM が分かりません", S.h3_tier_skip_reason(A(h3_4bit=True), True, False, None, ["h3"]))
         self.assertIn("ライト版", S.h3_tier_skip_reason(A(h3_4bit=True), True, True, 32607, ["h3"]))
         self.assertIn("--no-models", S.h3_tier_skip_reason(A(h3_best=True), False, False, 32607, ["h3"]))
@@ -1831,7 +1831,7 @@ class H3TierMainTest(unittest.TestCase):
         self.assertNotIn("量子化キャッシュがありません", self.text())
 
     def test_small_gpu_unknown_gpu_and_no_models_are_unchanged(self):
-        self.ask.return_value = True            # 「いま作りますか?」には はい(構成の問いが出ないことだけを見る)
+        self.ask.side_effect = lambda q, default=True: q != S.H3_LIGHT_QUESTION      # 「いま作りますか?」には はい、動画のモデルの問いには Enter(= 今までどおり)
         for gpu, argv in ((lambda: SMALL_GPU, ()), (lambda: None, ()), (lambda: BIG_GPU, ("--no-models",))):
             self.ask.reset_mock()
             self.install_4bit.reset_mock()
@@ -1883,7 +1883,7 @@ class H3TierMainTest(unittest.TestCase):
         self.assertIn("config = 'best'", self.local.read_text())
 
     def test_flags_that_do_not_apply_say_why(self):
-        for gpu, argv, word in ((lambda: SMALL_GPU, ("--h3-4bit",), "28GiB"), (lambda: None, ("--h3-best",), "VRAM が分かりません"),
+        for gpu, argv, word in ((lambda: None, ("--h3-best",), "VRAM が分かりません"),
                                 (lambda: BIG_GPU, ("--h3-4bit", "--no-models"), "--no-models")):
             self.lines.clear()
             with mock.patch.object(S, "gpu_info", gpu):

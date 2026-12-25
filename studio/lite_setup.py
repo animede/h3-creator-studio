@@ -498,15 +498,28 @@ def h3_extras_code() -> str:
     return "from huggingface_hub import hf_hub_download; " + "; ".join(calls)
 
 
-def install_h3_4bit(cfg: Settings, tools, d: Path, prequant: Path, step_env: dict = None, py: str = None, want_vae: bool = False) -> bool:
+def h3_light_extras_code() -> str:
+    """「軽くて速い(4bit)」(28GiB 未満のフル版。エンジンの級はライト版と同じ)が使う小物のうち、MiniMaxAI の分(h3_4bit_small_code)を除いたもの
+    (刈り込み版の設定・4B + 投影のテキストエンコーダ・turbo LoRA)を HF キャッシュへ取る Python の 1 行。もうあるものは取り直さない。"""
+    calls = []
+    for repo, patterns in H3_SMALL.items():
+        if repo == H3_4BIT_SMALL_REPO:
+            continue
+        calls += [f"snapshot_download({repo!r})"] if patterns is None else [f"hf_hub_download({repo!r}, {name!r})" for name in patterns]
+    return "from huggingface_hub import hf_hub_download, snapshot_download; " + "; ".join(calls)
+
+
+def install_h3_4bit(cfg: Settings, tools, d: Path, prequant: Path, step_env: dict = None, py: str = None, want_vae: bool = False,
+                    light: bool = False) -> bool:
     """フル版の標準の構成(H3_PROFILE=w4a8)に要る 4bit の 2 つ(transformer_base_pruned_ck_w4a8 と transformer_ref_pruned_ck_w4a8)を足す。
     エンジンの venv は作ってあること(py はその python。無ければ d/venv)。int8 のキャッシュには触らない。小物(MiniMaxAI の設定など)は、
     新規のときは setup.py の準備の手順(h3_4bit_small_code。prepare_lowvram.py は使わない)が先に取る。ここは 4bit の 2 つと、
     pruned の設定・turbo LoRA(くっきり 8step、やわらか 4step、文章から動画の 4step)。
     want_vae: 映像 VAE の fp16(models/vae_fp16、install_fp16_vae)も入れる。int8 の無い(公式の fp32 の VAE を取らない)4bit だけの人に。
-    int8 のある人には要らない(公式の fp32 で同じ出力になる)ので既定は False。"""
+    int8 のある人には要らない(公式の fp32 で同じ出力になる)ので既定は False。
+    light: 28GiB 未満のフル版の「軽くて速い(4bit)」。4bit の 2 つは同じで、小物だけが違う(h3_light_extras_code)。"""
     py = py or h3_python(d)
-    tools.say("\n[h3] 標準の構成の 4bit の重み(Kijai の W4A8 の 2 つ、約 24GB の取得)")
+    tools.say(f"\n[h3] {'「軽くて速い(4bit)」' if light else '標準の構成の 4bit '}の重み(Kijai の W4A8 の 2 つ、約 24GB の取得)")
     if not (d / "scripts" / "convert_kijai_w4a8.py").is_file():
         tools.say("  このエンジンは古く、変換の scripts/convert_kijai_w4a8.py がありません。update(update.bat / update.sh。README の「更新(スタジオとエンジン)」)で"
                   "更新してから、setup をもう一度実行してください")
@@ -521,7 +534,8 @@ def install_h3_4bit(cfg: Settings, tools, d: Path, prequant: Path, step_env: dic
         tools.say("  映像 VAE は fp16 版(unsloth、5.2GB)を取って変換します(公式の fp32 の約 10.4GB と、その写しの約 4.6GiB は作りません)")
         if not install_fp16_vae(d, py, tools, step_env):
             return False
-    step = tools.Step("h3: pruned の設定と turbo LoRA を取得", [py, "-c", h3_extras_code()], env=dict(step_env or {}))
+    step = tools.Step("h3: pruned の設定・テキストエンコーダ・turbo LoRA を取得" if light else "h3: pruned の設定と turbo LoRA を取得",
+                      [py, "-c", h3_light_extras_code() if light else h3_extras_code()], env=dict(step_env or {}))
     if not tools.run_step(step, d):
         return False
     shutil.rmtree(d / "models" / "kijai", ignore_errors=True)

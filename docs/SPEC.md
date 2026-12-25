@@ -304,7 +304,7 @@ state = {
 
 ## H3 の構成と仕上がり(2026-12-12。実装は studio/h3config.py)
 
-測定: story-studio の `docs/probe-ii-creator-fast-20261212.md`。32GB のカード(RTX 5090 など)でも動く速い構成を足した。総 VRAM 28GiB 未満の PC とライト版(`H3_PROFILE=lite`)は、ここの 3 つを出さず、いままでどおり。
+測定: story-studio の `docs/probe-ii-creator-fast-20261212.md`。32GB のカード(RTX 5090 など)でも動く速い構成を足した。総 VRAM 28GiB 未満の PC とライト版(`H3_PROFILE=lite`)は、ここの 3 つを出さず、いままでどおり(28GiB 未満のフル版で動画のモデルだけを選ぶ仕組みは、下の「28GiB 未満のフル版の動画のモデル」)。
 
 - **構成(設定)**: 4 つ。標準の構成(`standard`。`H3_PROFILE=w4a8`。4bit の MV 用モデルを常駐)/ 高画質(48GB)(`high48`)/ 最高画質(高速)(`best_fast`)/ 最高画質(`best`。いままでの構成)。後ろの 2 つ(あとから足した 2 つ)は下の「高画質(48GB)と最高画質(高速)」。保存先は `studio.local.toml` の `[h3] config = "standard" | "high48" | "best_fast" | "best"`。既定は、`<エンジン>/models/prequant/transformer_ref_pruned_ck_w4a8/` に `pruned_ck_w4a8_state.safetensors`(か `.pt`)があれば標準の構成、無ければ最高画質。既定が高画質(48GB)・最高画質(高速)になることはない(手で選ぶ)。標準の構成を選んだのに 4bit が無ければ、最高画質で起動し、エンジンの行と操作の行に警告を出す(黙って変えない)。置き場所は `h3cache.prequant_dir`(外付けの倉庫・書いた env の置き場所の指定も見る)。
 - **画の傾向(設定)**: くっきり(既定。turbo LoRA 8step)/ やわらか(4step)。`[h3] look = "crisp" | "soft"`。参照モード(ref2v)の turbo LoRA の種類を `H3_TURBO_LORA_FILE` で替える。**効く範囲**: 標準の構成(w4a8 の級)と、最高画質でもエンジンの級が turbo を既定で使う 32gb / 16gb / 8gb の級(占有モードなら総 VRAM 40GB(10 進)未満、共有モードなら H3 の利用枠 48GiB 未満)。**占有モードで総 VRAM 40GB 以上(48gb / 80gb / 96gb の級)の最高画質は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効かない**(画面にその旨が出る。`GET /api/h3/settings` の `look_applies`)。文章から動画(fl2v)は常に 4step(8step の fl2v は公開されていない)。仕上がり(標準・高速)にはよらず、上の範囲で効く。
@@ -339,6 +339,25 @@ state = {
 - 画面の箱は、選べない構成のうち**重みが足りないもの**(`choices[].reason` = `weights`)だけ「高画質(48GB): <note>」の形で 1 行ずつ出す(VRAM が足りない `reason` = `vram` は出さない。disabled の選択肢の title には両方出る)。
 - 画の傾向は、この 2 つでは常に効く(turbo LoRA を使う級。`look_applies`)。大きさの上限(`size_cap`)と仕上がりの欄(`finish_choices`)は標準の構成だけ。作品の記録(`h3_config`)は 4 つのキーをそのまま残す。
 - **setup で高画質(48GB)の重みを手で足す**(既定では入れない・問いも出さない): `.\setup.bat --only h3 --h3-high48`(Linux は `./setup.sh --only h3 --h3-high48`。ほかの追加と同じく setup に付ける。画面の短い案内は `h3cache.HIGH48_COMMAND` = `setup --only h3 --h3-high48`、重みが無いときの案内は `HIGH48_MISSING_TEMPLATE` に setup.bat / ./setup.sh の形で)。条件はフル版・`--only` に h3(または未指定)・総 VRAM 44GiB 以上・標準の構成の 4bit があること(無ければ「先に --h3-4bit」と言って止める。同じ回に `--h3-4bit` / `--h3-best` を付ければ 4bit のあとに足す)。効かないとき(ライト版・`--no-models`・VRAM 不足など)は `h3_high48_skip_reason` が理由を言って入れない。手順(`lite_setup.install_h3_high48`): できていれば飛ばす → 空きディスク(HF のキャッシュに約 38GB、量子化キャッシュの置き場所に約 20GB。同じディスクなら合計)と空きメモリ(bf16 の約 40GB を CPU に載せるので 45GB 以上)を確かめる → `multimodalart/MiniMax-H3-Pruned`(Apache-2.0)の `transformer_ref/*` を HF のキャッシュへ取る → エンジンの venv の Python で `scripts/h3_high48_build.py`(GPU を使う。エンジンが参照モードの初回に作るキャッシュと同じ処理: `core/pruned.py` の `load_pruned_ref_fresh` → `save_pruned_ref_cache`、`meta.json` は `core/runner.py` の `_transformer_prequant_metadata(pruned=True)` と同じ鍵と値、`.tmp` に作ってから置き換える)で 8bit にしてキャッシュに保存 → **この手順が取得した** bf16 のシャード(`diffusion_pytorch_model-*.safetensors`)だけを 1 つずつ名前を挙げて消す(取得の前にシャードが無かったときに `<prequant>/transformer_ref_pruned_int8convrot.fetched-by-setup`(`HIGH48_FETCH_MARK`)を置き、印があるときだけ消す。前からあったシャードは「前からあったので残します」と知らせて残す。`config.json`・`modeling_minimax_h3_pruned.py`・`adaln_affine.safetensors`・index.json は残す。エンジンはキャッシュから読むとき `pruned_snapshot_dir(weights=False)` でこの 4 つだけを読む)。ディスクは取得で約 38GB・変換後に約 20GB(消したあとに残るのは約 20GB)。**この手順は実機(重みの取得と GPU での量子化)では未確認**(テストは道具を差し替えた単体テストだけ)。
+
+### 28GiB 未満のフル版の動画のモデル(2026-12-25。実装は studio/h3config.py の `small_pc`)
+
+総 VRAM 28GiB 未満のフル版では、動画のモデルだけを 2 つから選べる。画像と音楽のエンジンはフル版のまま。
+
+| 画面の名前 | `[h3] config` | エンジンに渡すもの | 重み |
+|---|---|---|---|
+| 今までどおり(int8)(既定) | `best`(または未設定) | 今までと同じ(何も足さない) | `transformer_int8`・`transformer_ref_int8` |
+| 軽くて速い(4bit) | `light` | `H3_PROFILE=lite`(ライト版の動画と同じ級) | `transformer_{base,ref}_pruned_ck_w4a8`(config.json + safetensors。`h3cache.light_ready`)・`models/vae_fp16`・投影のテキストエンコーダ |
+
+- **既定は変えない**: 未設定なら int8。4bit を足しても、画面で選ぶまで int8 のまま。int8 が無く 4bit だけある PC は 4bit。int8 があるとみなすのは、キャッシュが 1 つでもあるか、エンジンが起動時に bf16 から作れる PC(RAM 48GB 以上の Linux で原本がある。`h3cache.int8_usable`)。
+- **倒し方**(`_resolve_small`): 選んだほうの重みが無ければ、あるほうで起動して `warning` に出す。4bit を選んでいてどちらも無いときは int8 に倒さない(エンジンが約 133GB の取得を始めうるため)。参照モードは `LIGHT_MISSING_TEMPLATE` を案内して断る。
+- **env の優先**: `h3_gpu_env` の `H3_PROFILE=16gb`(18〜28GiB)と、利用枠(share・同梱 LLM の常駐)の級の名前を `lite` に置き換える。`H3_VRAM_LIMIT_GB` は今までの計算。`[components.h3.env]` の `H3_PROFILE` を書けば、そちらが勝つ。
+- **API**: `GET /api/h3/settings` は `available` が false のまま `select` が true になり、`choices` が 2 つになる。PUT は、重みの無いほう・28GiB 以上の構成・画の傾向を 400 で断る。生成中・MV やショート動画の制作中の 409 と、H3 だけを止める動きは同じ。画の傾向と仕上がりは出さない。
+- **setup**(`decide_h3_small`): 何も入っていない人にだけ 1 問(`H3_LIGHT_QUESTION`、既定は int8)。4bit だけにしたら、入れる前に `[h3] config = "light"` を書く。int8 のある人には聞かず、足し方を 1 行で知らせる。`--h3-4bit` は、int8 のある人には足すだけ、新規なら 4bit だけ。`--h3-best` は int8 を入れる。ライト版から `--full` で戻すときは今までどおり int8 を取り、`--full --h3-4bit` なら動画はいまの 4bit のまま使う。
+- **外付けの倉庫**: `lite` の級のときは、作業場に写す組を 4bit の 2 つ + 投影のテキストエンコーダにする(`storage.working_set`)。
+- **作品の記録**: `h3_config` に `light` を残す。いまの設定と違えば、作り直しのときに今までと同じ警告を出す。
+- **setup の空きの目安**: `--only h3 --h3-4bit` で int8 に足すだけなら 35GB(`h3_add_need_gib`)。4bit だけの新規は 120GB。
+- **測定**(2026-12-25、開発機の RTX PRO 5000 を `H3_VRAM_LIMIT_GB=14.8` に絞った 16GB 相当。参照 1 枚 + 歌声、768×448・5 秒、同じ指示とシード): 1 場面(2 本目から、3 場面の平均)は int8 57.5 秒、4bit 29.4 秒(int8 は、エンジンの 16gb 級に `H3_REF_LATENT_CACHE=1`・`H3_LORA_FUSE=2` を足した版での値。足す前の版ではこれより遅い)。画は 8 組(アニメ調 2・写真風 6)の平均で、参照との顔の類似度 0.625 / 0.622、口の開きと歌声の相関 0.25 / 0.30(int8 / 4bit。別の歌声と比べた相関はほぼ 0 か負)。カメラが動く写真風の場面は、どちらも口の相関が低い(-0.04〜0.24)。int8 → 4bit → int8 と戻すと、同じシードの動画は最初の int8 とバイト単位で同じ。**12GB / 16GB の実機と Windows は未測定**。
 
 ## 分かっている制約
 

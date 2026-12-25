@@ -975,6 +975,14 @@ const I18N_EN = {
   "この最高画質の構成(占有モードで総 VRAM 40GB 以上、または共有の利用枠 48GiB 以上の級)は turbo LoRA を使わず 30 ステップで回るので、画の傾向は効きません":
     "This Best-quality setup (exclusive mode with 40GB+ total VRAM, or a shared H3 budget of 48GiB+) runs 30 steps without a turbo LoRA, so the Look has no effect",
   "画の傾向は効きません": "Look has no effect",
+  "今までどおり(int8)": "As before (int8)",
+  "軽くて速い(4bit)": "Light and fast (4-bit)",
+  "これまでのモデルです。": "The model used until now.",
+  "4bit の小さいモデルで動かします。1 場面の生成が短くなり、使う VRAM も減ります。画の細部は int8 と変わります。画像と音楽のエンジンは変わりません":
+    "Runs the small 4-bit model. Each scene takes less time and uses less VRAM. Fine details of the picture differ from int8. The image and music engines stay the same",
+  "動画のモデル: {config}(エンジンの欄の MiniMax-H3 の行で変えます)": "Video model: {config} (change it in the MiniMax-H3 row of the Engines panel)",
+  "studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config} で動きます)":
+    "studio.local.toml sets {keys} in [components.h3.env], so that value wins (currently running as {config})",
   "標準の構成": "Standard setup",
   "最高画質": "Best quality",
   "くっきり": "Crisp",

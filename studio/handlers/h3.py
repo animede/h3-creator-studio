@@ -326,7 +326,8 @@ async def _generate(job: Job, c: httpx.AsyncClient, endpoint: str, data: dict, f
         # 参照モード用のキャッシュが無いのでエンジンが断った(作る前からある制作の再開・やり直しでも、ここに来る)。
         # エンジンの英文の代わりに作り方を出し、原文は log_tail に残す
         log.warning("H3 が参照モードを断りました(参照モード用のキャッシュがありません): %s", detail)
-        raise JobFailed(h3cache.missing_message(h3cache.command_for()), detail)
+        light = h3cache.four_bit_config(config.settings, h3cache.engine_env()) == "light"      # 「軽くて速い(4bit)」で動いていれば、足すのは 4bit
+        raise JobFailed(h3cache.missing_message(h3cache.command_for(), light=light), detail)
     raise JobFailed(f"H3 が生成に失敗しました: {detail}")
 
 
