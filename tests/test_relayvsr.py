@@ -62,6 +62,27 @@ class PlanTest(unittest.TestCase):
         p = self.plan(768, 768, 7.0, 9.9)
         self.assertEqual((p["weights"], p["ram_fits"], p["vram_fits"]), ("file", True, True))      # 768×768 は重みをファイルから読めば動く
 
+    def test_history_goes_to_the_gpu_first_when_ram_is_short(self):
+        """8GB ノートでスタジオとブラウザを開いたまま(RAM の空き 8GB 前後)でも、768×768 が動く置き方になる(2026-12-26 に実機で断られた)。"""
+        full = self.plan(768, 768, 6.94, 9.9)
+        self.assertEqual((full["gpu_blocks"], full["kv_blocks"], full["ram_need_gib"]), (6, 6, 8.4))      # RAM が足りる間は、実機で測った置き方のまま
+        previous = 6
+        for ram in (8.3, 8.0, 7.7, 7.4):
+            p = self.plan(768, 768, 6.94, ram)
+            self.assertEqual((p["ram_fits"], p["vram_fits"], p["weights"]), (True, True, "file"), ram)
+            self.assertLessEqual(p["ram_need_gib"], ram + 0.05)
+            self.assertGreater(p["kv_blocks"], p["gpu_blocks"])
+            self.assertLessEqual(p["gpu_blocks"], previous)
+            previous = p["gpu_blocks"]
+            kv = 9216 * 8 * (3072 + 96)                                          # GPU に置く量が、使ってよい VRAM を超えない
+            self.assertLessEqual(p["gpu_blocks"] * 164_000_000 + p["kv_blocks"] * kv, (6.94 - p["vram_need_gib"] + 0.05) * GIB)
+        p = self.plan(768, 768, 6.94, 6.5)
+        self.assertEqual((p["ram_fits"], p["ram_need_gib"]), (False, 7.3))           # それでも足りないときは、いちばん少ない量を伝える
+        for ram in (4, 8, 16, 64):                                              # 置く数は、いつも 0〜30 の中
+            for vram in (4.5, 7, 12, 40):
+                p = self.plan(768, 768, vram, ram)
+                self.assertTrue(0 <= p["gpu_blocks"] <= p["kv_blocks"] <= 30, p)
+
     def test_limits(self):
         p = self.plan(1920, 1080, 7.0, 64)
         self.assertEqual((p["vram_fits"], p["gpu_blocks"]), (False, 0))

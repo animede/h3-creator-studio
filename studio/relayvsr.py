@@ -129,7 +129,9 @@ def plan(tokens: int, free_vram: float, avail_ram: float, block: int = BLOCK_BYT
     """空き VRAM と空き RAM(バイト)から、段の置き方を決める。
       GPU に置く段   : 重みも、過去 4 枚ぶんの記憶(KV)も GPU に置いたまま。空き VRAM に入るだけ
       残りの段       : KV は RAM。重みは RAM に置いて使うときだけ GPU へ運ぶ("ram")か、RAM が足りなければ毎回ファイルから読む("file")
-    ram_fits / vram_fits が False なら、その大きさは動かせない。*_need は、空いている必要のある量(GiB、残しておく分こみ)。"""
+    それでも RAM が足りなければ、GPU に丸ごと置く段を減らし、空いた所に KV だけを置く(kv_blocks。重みはファイルから読めるが、KV は RAM か GPU にしか
+    置けない)。ram_fits / vram_fits が False なら、その大きさは動かせない。*_need は、空いている必要のある量(GiB、残しておく分こみ)で、
+    動かせないときの ram_need_gib は、いちばん切り詰めた置き方での量。"""
     kv = int(tokens) * 4 * 2 * (3072 + 24 * 4)                      # 1 段の KV(int8。トークンと頭ごとの倍率つき)
     compute = (COMPUTE_BASE_GIB + COMPUTE_PER_KTOKEN_GIB * tokens / 1000) * GIB
     room = free_vram - VRAM_SPARE_GIB * GIB - compute
@@ -138,5 +140,11 @@ def plan(tokens: int, free_vram: float, avail_ram: float, block: int = BLOCK_BYT
     room_ram = avail_ram - (RAM_BASE_GIB + RAM_SPARE_GIB) * GIB
     where = weights if weights != "auto" else ("ram" if rest * (block + kv) <= room_ram else "file")
     need = rest * (kv + (block if where == "ram" else 0))
-    return {"gpu_blocks": on_gpu, "rest": rest, "weights": where if rest else "gpu", "ram_fits": need <= room_ram, "vram_fits": room >= 0,
+    with_kv = on_gpu                                                # KV が GPU にある段の数(丸ごと置く段も含む)
+    while where == "file" and need > room_ram and on_gpu > 0:
+        on_gpu -= 1
+        rest = blocks - on_gpu
+        with_kv = min(blocks, on_gpu + int((room - on_gpu * (block + kv)) // kv))
+        need = (blocks - with_kv) * kv
+    return {"gpu_blocks": on_gpu, "kv_blocks": with_kv, "rest": rest, "weights": where if rest else "gpu", "ram_fits": need <= room_ram, "vram_fits": room >= 0,
             "ram_need_gib": round(need / GIB + RAM_BASE_GIB + RAM_SPARE_GIB, 1), "vram_need_gib": round(compute / GIB + VRAM_SPARE_GIB, 1)}

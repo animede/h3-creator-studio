@@ -889,7 +889,7 @@ Only at export, the resolution can be raised with AI (it doesn't apply while edi
   | RTX 3060 12GB | about 1 min 35 s | about 2 min 40 s | about 4 min 30 s |
   | RTX 4060 Ti 16GB | about 1 min 10 s | about 2 min | about 3 min 20 s |
 
-  The time grows roughly in proportion to the length of the video. Weights that don't fit in GPU memory are kept in system RAM, so sizes that need more than is free are refused with the reason before anything starts (close other apps or use a smaller video). As with SeedVR2, the engine on the GPU and the bundled LLM are taken off first.
+  The time grows roughly in proportion to the length of the video. Weights that don't fit in GPU memory are kept in system RAM, so sizes that need more than is free are refused with the reason before anything starts (close other apps or use a smaller video). Upscaling 768×768 on an 8GB GPU needs about 7.5GB of free system RAM. As with SeedVR2, the engine on the GPU and the bundled LLM are taken off first.
 
 #### Upscaling from the gallery
 

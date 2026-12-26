@@ -366,7 +366,7 @@ def build(home, dev, dt, p: dict):
     def create_streaming_state(**kw):
         state = create(**kw)
         for i, c in enumerate(state.block_caches):
-            c.on_gpu = i < store.k
+            c.on_gpu = i < p["kv_blocks"]
         return state
     wan.create_streaming_state = create_streaming_state
 
@@ -468,6 +468,7 @@ def run(a) -> None:
     free = min(free, a.vram_cap * R.GIB) if a.vram_cap else free
     ram = psutil.virtual_memory().available
     ram = min(ram, a.ram_cap * R.GIB) if a.ram_cap else ram
+    ram += min(psutil.Process().memory_info().rss, R.RAM_BASE_GIB * R.GIB)      # 見積もりの基本の量には、ここまでに読み込んだ分も入っている(二重に引かない)
     p = R.plan(R.tokens_of(w, h), free, ram, R.block_bytes(a.home), weights=a.weights)
     if not p["vram_fits"]:
         fail(f"vram: {p['vram_need_gib']} GiB needed, {free / R.GIB:.1f} GiB free")
@@ -475,7 +476,7 @@ def run(a) -> None:
         fail(f"ram: {p['ram_need_gib']} GiB needed, {ram / R.GIB:.1f} GiB free")
     # 空きを超えそうになったら、共有 GPU メモリ(極端に遅い)へあふれる前に、はっきり止める
     torch.cuda.set_per_process_memory_fraction(min(1.0, max(0.1, (free - 0.15 * R.GIB) / vram)), 0)
-    say(f"plan {w}x{h} x{R.SCALE}: gpu {p['gpu_blocks']} + {p['weights']} {p['rest']}, strength {a.strength:g}, {total} frames")
+    say(f"plan {w}x{h} x{R.SCALE}: gpu {p['gpu_blocks']} + {p['weights']} {p['rest']}, history on gpu {p['kv_blocks']}, strength {a.strength:g}, {total} frames")
     wan, flash = build(a.home, dev, dt, p)
     pipe = WanVSRPipeline(scheduler_config={"num_train_timesteps": 1000, "shift": 5.0},
                           sampling={"execution_mode": "streaming", "num_inference_steps": 1, "timesteps": [1000], "guidance_scale": 1.0,
@@ -509,7 +510,7 @@ def run(a) -> None:
     say(f"progress {done}/{done}")
     total_s = time.perf_counter() - T0
     say("info " + json.dumps({"width": w, "height": h, "frames": done, "strength": a.strength, "load_s": round(load_s, 1), "total_s": round(total_s, 1),
-                              "vram_free_gib": round(free / R.GIB, 1), "ram_free_gib": round(ram / R.GIB, 1), "gpu_blocks": p["gpu_blocks"],
+                              "vram_free_gib": round(free / R.GIB, 1), "ram_free_gib": round(ram / R.GIB, 1), "gpu_blocks": p["gpu_blocks"], "kv_blocks": p["kv_blocks"],
                               "weights": p["weights"], "ram_need_gib": p["ram_need_gib"],
                               "vram_peak_gib": round(torch.cuda.max_memory_reserved() / R.GIB, 1)}))
     say("done")
