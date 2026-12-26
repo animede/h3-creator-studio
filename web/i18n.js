@@ -952,6 +952,7 @@ const I18N_EN = {
   // 生成物ビューアの「拡大」(動画・画像を AI で拡大した新しい生成物にする。web/gallery.js。方式・倍率の欄は上と共通)
   "拡大": "Upscale",
   "この動画・画像を AI で拡大します(2〜4 倍)": "Upscales this video or image with AI (2–4×)",
+  "動画タブで開いて、AI で拡大します(2〜4 倍)。この動画はそのまま残ります": "Opens this video in the Video tab and upscales it with AI (2–4×). This video is kept as it is",
   "拡大する": "Start upscaling",
   "拡大中: {name} {msg}": "Upscaling: {name} {msg}",
   "拡大を始められませんでした: {error}": "Could not start upscaling: {error}",

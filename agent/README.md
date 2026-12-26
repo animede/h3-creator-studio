@@ -95,7 +95,7 @@ Windows(PowerShell):
 | `describe_image` | ギャラリーの画像を MV の人物として説明する(外見・衣装・画風と、確かな事実)。管理役の同梱 LLM が見る |
 | `extract_frame` | ギャラリーの動画の 1 コマ(秒指定。無ければ最後)を画像としてギャラリーに載せる。「この動画の続き」= 最後のコマ → `generate_video`(fl2va) |
 | `join_videos` | ギャラリーの動画 2 本以上を順につないで 1 本にする(編集タブの処理。書き出しのジョブを返す) |
-| `upscale_media` | 完成した画像・動画を 2 倍 / 4 倍に拡大する(ジョブを返す) |
+| `upscale_media` | 完成した画像・動画を 2〜4 倍に拡大する(ジョブを返す)。`method` は省けば自動。`relayvsr`(動画だけ・2 倍だけ)では、細部の強さを `strength`(0〜1)で選べる |
 | `create_edit` / `get_edit` / `export_edit` | 低水準: 編集タブの簡単な編集(クリップの並びと音)を作る・見る・1 本に書き出す。内蔵の制作エージェントの仕上げが使う |
 
 指示の例: 「ギャラリーの最新の曲と、カフェの女性の画像で 16:9 の MV を作って。できたら 3 番目のシーンだけ、カメラをもっとゆっくりにしてやり直して」
@@ -115,7 +115,8 @@ Windows(PowerShell):
 | 単発の生成を止める・失敗作を消す | `cancel_job` / `delete_media` |
 | 読み上げ | `generate_speech`(声は `list_speakers`)。ナレーション入りの動画なら `create_short_video narration=...` |
 | 動画の続きを作る | `generate_video mode="fl2va" first_image_id=...`(前のクリップの最後のコマを画像として `upload_media` してから) |
-| 編集(切る・つなぐ・AI アップスケール) | 道具は無い。ffmpeg などで加工して `upload_media`、アップスケールは画面のギャラリーから |
+| 動画をつなぐ・AI アップスケール | `join_videos` / `upscale_media`(方式の導入は、画面の **拡大** の欄の **入れる** から) |
+| そのほかの編集(切る・字幕など) | ffmpeg などで加工して `upload_media`、または画面の編集タブで |
 
 ## エージェント用の手順書(スキル)
 

@@ -356,7 +356,7 @@ textarea.sm { min-height: 0; }
 .mvbtns button[hidden], .mvs-actions button[hidden], .mvbtns select[hidden] { display: none; }
 .mvbtns select { width: auto; padding: 1px 6px; }
 .mverr { margin-top: 6px; padding: 4px 8px; border-radius: 4px; background: #3d1a18; color: var(--err); font-size: 12px; white-space: pre-wrap; }
-.mverr[hidden], .mvfinal[hidden], .mvs-edit[hidden], .mvs-err[hidden], .mvnote[hidden], .mvs-video[hidden], .mvs-none[hidden] { display: none; }
+.mverr[hidden], .mvfinal[hidden], .mvfinal .btn[hidden], .mvs-edit[hidden], .mvs-err[hidden], .mvnote[hidden], .mvs-video[hidden], .mvs-none[hidden] { display: none; }
 .badge.analyzing, .badge.scripting, .badge.generating, .badge.assembling { background: #16283f; color: var(--accent); }
 .badge.completed { background: #16382a; color: var(--ok); }
 .badge.paused { background: #3a2d12; color: var(--warn); }

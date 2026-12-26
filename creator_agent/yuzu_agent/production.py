@@ -27,6 +27,7 @@ def obj(properties, required=()):
 
 S = {'type':'string','maxLength':3000}
 ID = {'type':'string','minLength':1,'maxLength':128,'pattern':'^[a-zA-Z0-9_-]+$'}
+UPSCALERS = {'rtxvsr':'RTX Video Super Resolution','realesrgan':'Real-ESRGAN','seedvr2':'SeedVR2(時間がかかります)','relayvsr':'RelayVSR(時間がかかります)'}     # studio/upscale.py の METHODS
 STYLE = {'enum':['none','real','cinema','drama','anime','illust','sketch','watercolor','oil','cg3d']}   # studio の画風(studio/styles.py)
 BRIEF = obj({
     'title':S, 'purpose':S, 'concept':S, 'character':S,
@@ -59,7 +60,8 @@ SCHEMAS = {
  'prepare_edit': ('既存画像・動画を並べてトリム・BGM音量を設定した新しい編集を作る。元素材は維持。書き出しは別操作。',obj({'name':S,'clips':{'type':'array','minItems':1,'maxItems':60,'items':obj({'id':ID,'kind':{'enum':['image','video']},'in':{'type':'number','minimum':0},'out':{'type':'number','exclusiveMinimum':0},'duration':{'type':'number','minimum':0.1}},['id','kind'])},'audio_mode':{'enum':['original','music','mix','none']},'song_id':ID,'song_db':{'type':'number','minimum':-60,'maximum':12}},['name','clips'])),
  'get_edit': ('編集状態・プレビューと書出しジョブIDを取得する。',obj({'edit_id':ID},['edit_id'])),
  'export_edit': ('編集を新しい動画に書き出す。get_editで状態を確認してから承認付きで実行。',obj({'edit_id':ID},['edit_id'])),
- 'upscale_media': ('採用済みの画像・動画を拡大する。重い処理なので仕上げ時だけ使う。',obj({'media_id':ID,'scale':{'enum':[2,3,4]}},['media_id','scale'])),
+ 'upscale_media': ('採用済みの画像・動画を拡大する。重い処理なので仕上げ時だけ使う。methodは省略(自動)が基本。ユーザーが方式の名前を挙げたときだけ指定し、入っていないと断られたら、その理由を伝える(導入はユーザーが画面の「拡大」の欄で行う)。relayvsrは動画だけ・2倍だけ。',
+    obj({'media_id':ID,'scale':{'enum':[2,3,4]},'method':{'enum':['auto',*UPSCALERS]}},['media_id','scale'])),
  'recover_project': ('失敗が確認されたMV/ショートの失敗シーンを1つだけ元の条件で再実行。完了したシーンは維持。処理中・停止中・結果不明には実行しない。',obj({'project_id':ID,'kind':{'enum':['mv','short']}},['project_id'])),
  'finish_video': ('既存動画に字幕を焼き込み、縦横比を変更して別ファイルに書き出す。元動画を維持。pad=全体を残して黒帯、crop=中央で切り抜く。字幕時刻は秒。非同期のlocal_ジョブを返す。',obj({'media_id':ID,'aspect':{'enum':['16:9','9:16','1:1','4:5','5:4']},'fit':{'enum':['pad','crop']},'subtitles':{'type':'array','maxItems':100,'items':obj({'start':{'type':'number','minimum':0},'end':{'type':'number','exclusiveMinimum':0},'text':{'type':'string','minLength':1,'maxLength':500}},['start','end','text'])}},['media_id'])),
  'get_export_job': ('字幕・画角変更のlocal_書き出しジョブを確認する。',obj({'job_id':ID},['job_id'])),
@@ -87,6 +89,9 @@ def tool_summary(name, args, brief):
     for key,label in [('concept','世界観'),('aspect','画面比率'),('quality','画質'),('seconds','秒数'),('duration','曲の長さ'),('index','対象シーン')]:
         value = args.get(key)
         if value is not None: details.append(f'{label}: {value}')
+    if name == 'upscale_media':
+        if args.get('scale'): details.append(f"大きさ: {args['scale']} 倍")
+        if args.get('method') in UPSCALERS: details.append(f"方式: {UPSCALERS[args['method']]}")
     if name == 'generate_trial': details.append('5秒・512pxの代表シーン。試作後に本制作へ進むか確認します。')
     if args.get('image_id') or args.get('first_image_id'): details.append('指定の人物・キー画像を使用')
     if args.get('song_id'): details.append('指定の曲を使用')
@@ -207,7 +212,7 @@ class Production:
         if name == 'export_edit':
             return await self.mcp_json('export_edit',{'edit_id':args['edit_id']})
         if name == 'upscale_media':
-            return await self.mcp_json('upscale_media',{'media_id':args['media_id'],'scale':args['scale'],'method':'auto'})
+            return await self.mcp_json('upscale_media',{'media_id':args['media_id'],'scale':args['scale'],'method':args.get('method') or 'auto'})
         if name == 'recover_project':
             kind=args.get('kind','mv')
             data=await self.project(args['project_id'],kind)

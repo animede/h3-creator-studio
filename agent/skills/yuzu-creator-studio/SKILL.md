@@ -117,8 +117,10 @@ What you get:
 
 ## Editing
 
-The studio has no editing tools; use your own. If you can run commands, edit with ffmpeg (or similar) on the `file` paths from `list_media`:
-trim, join, crossfade, replace or mix the song, burn in subtitles.
+`join_videos` joins clips end to end, and `upscale_media` makes a finished image or video larger and sharper. When the user likes a finished
+video, you may mention once that it can be upscaled; many users do not know. Keep `method` on "auto" unless they name one.
+For anything else, use your own tools. If you can run commands, edit with ffmpeg (or similar) on the `file` paths from `list_media`:
+trim, crossfade, replace or mix the song, burn in subtitles.
 - Never overwrite files in the studio's `outputs` folder. Write the result to a new file, like the studio's Edit tab, which keeps originals.
 - Add the result back with `upload_media`, so the user sees it in the gallery and can keep adjusting it in the Edit tab.
 - If you cannot run commands, suggest the Edit tab to the user instead.

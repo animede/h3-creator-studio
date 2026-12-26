@@ -102,6 +102,13 @@ NARRATED_ACTION = re.compile(r"(生成|作成|制作|再生成|やり直|解析|
 ASKS_USER = re.compile(r"(教えてください|お知らせください|ご提供|お聞かせ|ご指定ください|選んでください|いただけますか|いただけますでしょうか|でしょうか|ますか|ですか|？|\?)")
 
 
+# 小さい LLM(core)には拡大の道具を出さない。頼まれると「拡大処理は進行中です」と書いてしまう(2026-12-26: E4B で実測)ので、拡大の話のときだけ、
+# 発言のすぐ後ろ(状態のメッセージ)に、始めたと言わないことと、画面のボタンの場所を添える
+UPSCALE_ASK = re.compile(r"拡大|アップスケール|画質|解像度|鮮明|きれいに|綺麗に|4K|upscal|sharper|resolution|quality", re.I)
+UPSCALE_HINT = ("\n【拡大について】ここには、できている動画・画像を拡大(高画質化)する道具がありません。ユーザーの依頼がそれなら、ツールを呼ばず、「開始します」「進行中です」とも書かず、"
+                "「Studio の画面で、作品の下の『拡大』ボタンからできます」と答えてください(英語の画面では Upscale。方式はその欄で選べます)。"
+                "これから作るものの画質や、カメラの寄りの話なら、この注意は関係ありません。")
+
 # 画面の素材カードのリンク(/media/<id>、右クリックでコピーできる)。ユーザーが本文に貼ったら Studio の素材 ID に読み替える(2026-12-05:
 # 素材の指定は言葉で行う方針だが、ファイル名が長くて写しにくい。リンクのコピー → 貼り付けで指定できるようにする)
 MEDIA_URL = re.compile(r"(?:https?://[^/\s]+)?/media/([0-9a-f]{32})")
@@ -418,6 +425,13 @@ class Agent:
         """LLM に出すツールの数(full / core)。管理役が選んでいる LLM から決めた値(llm.tools_mode)、無ければ config の値。"""
         return getattr(self.llm, "tools_mode", None) or self.config.tools
 
+    def asks_upscale(self, chat):
+        """拡大の道具を出していない設定(core)で、最後の発言が拡大・高画質化の話か。"""
+        if self.tools_mode() != "core":
+            return False
+        said = [e.get("text") or "" for e in self.store.snapshot(chat)["events"] if e["kind"] == "user"]
+        return bool(said and UPSCALE_ASK.search(said[-1]))
+
     def redact(self, text):
         """APIキーを伏せる(鍵は選んでいる LLM のもの。llm.redact)。"""
         fn = getattr(self.llm, "redact", None)
@@ -543,7 +557,8 @@ class Agent:
                     + '\n隣接シーンの一貫性確認記録: ' + json.dumps(continuity,ensure_ascii=False)
                     + '\n依頼内容の確認記録: ' + json.dumps(story,ensure_ascii=False)
                     + ('\n返事の言語: English。ユーザーへの返事は英語で書いてください(Reply to the user in English; tool arguments stay as the tools require).'
-                       if self.store.lang(chat) == 'en' else '')}
+                       if self.store.lang(chat) == 'en' else '')
+                    + (UPSCALE_HINT if self.asks_upscale(chat) else '')}
                 history = self.store.messages(chat)
                 # Recover image references for conversations saved before vision support.
                 user_events = iter(e for e in self.store.snapshot(chat)['events'] if e['kind'] == 'user')

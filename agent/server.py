@@ -65,7 +65,8 @@ generate_speech (AivisSpeech text-to-speech). cancel_job stops one of these; del
 enhance_prompt rewrites a short idea into MiniMax's official prompt form for images or videos (in the Lite edition, whose images are FLUX 3,
 an image prompt becomes a detailed FLUX 3 caption written by the bundled LLM); show the user the result first.
 Finished images and videos come back as pictures you can look at; songs cannot be heard, so use listen_song to check one.
-There are no editing tools: to trim or join, edit the files yourself (for example with ffmpeg) into new files, never overwriting the
+join_videos joins clips end to end, and upscale_media makes a finished image or video larger and sharper (many users do not know
+this exists). For other edits such as trimming, edit the files yourself (for example with ffmpeg) into new files, never overwriting the
 studio's outputs, then add the result with upload_media so the user sees it in the gallery.
 Typical flow for a music video: find or make a song (list_media kind=audio, or generate_music) and one character image (list_media kind=image,
 generate_image, or upload_media), then create_music_video, then wait_for_project. Short videos: create_short_video with a story and/or narration
@@ -604,11 +605,14 @@ async def extract_frame(media_id: str, t: Optional[float] = None) -> dict:
     return media_view(await client.call("POST", f"/api/gallery/{media_id}/frame", json=body, timeout=60.0))
 
 
-async def upscale_media(media_id: str, scale: int = 2, method: str = "auto") -> dict:
-    """Upscale a finished image or video in the gallery (scale 2 or 4; method "auto" picks the installed upscaler;
-    "relayvsr" = high quality but slow, videos only, scale 2 only). Returns the job (JSON); follow it with get_job. The result is
-    added to the gallery as a new item."""
-    r = await client.call("POST", f"/api/gallery/{media_id}/upscale", json={"scale": int(scale), "method": method}, timeout=120.0)
+async def upscale_media(media_id: str, scale: int = 2, method: str = "auto", strength: Optional[float] = None) -> dict:
+    """Upscale a finished image or video in the gallery (scale 2, 3 or 4). Keep method "auto" (the installed fast upscaler) unless the
+    user names one: "rtxvsr", "realesrgan", "seedvr2" (slow) or "relayvsr" (slow, videos only, scale 2 only). strength (0-1, only for
+    relayvsr) is how much detail it adds; leave it out for the studio's setting. If the method is not installed the call is refused with
+    the reason: the user installs it with the Install button (入れる) in the studio's Upscale panel. Returns the job (JSON); follow it with
+    get_job. The result is added to the gallery as a new item."""
+    body = {"scale": int(scale), "method": method, **({} if strength is None else {"strength": strength})}
+    r = await client.call("POST", f"/api/gallery/{media_id}/upscale", json=body, timeout=120.0)
     return {**job_view(r), "job_id": r.get("id") or r.get("job_id"), "status": r.get("status") or "queued"}
 
 

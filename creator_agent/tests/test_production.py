@@ -1,11 +1,13 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import re
+from pathlib import Path
 import pytest
 from test_agent import config, setup, call, pending, tool
 from test_review import preview
 from yuzu_agent.store import Store
-from yuzu_agent.production import tool_summary
+from yuzu_agent.production import UPSCALERS, tool_summary
 
 
 async def test_production_memo_is_saved_and_injected_after_restart(config):
@@ -118,6 +120,42 @@ async def test_finishing_calls_are_scoped_to_studio_ids(config):
     await agent.production.call(chat,'export_edit',{'edit_id':'edit-1'})
     assert mcp.calls[1]==('export_edit',{'edit_id':'edit-1'})
     with pytest.raises(ValueError): agent.validated('get_edit',{'edit_id':'../secret'})
+    store.db.close()
+
+
+async def test_upscale_uses_a_method_only_when_the_user_names_one(config):
+    agent,store,mcp,llm,chat=setup(config)
+    async def call(name,args):
+        mcp.calls.append((name,args))
+        return {'content':[{'type':'text','text':json.dumps({'job_id':'u1','status':'queued'})}]}
+    mcp.call=call
+    await agent.production.call(chat,'upscale_media',agent.validated('upscale_media',{'media_id':'video-1','scale':2}))
+    await agent.production.call(chat,'upscale_media',agent.validated('upscale_media',{'media_id':'video-1','scale':2,'method':'relayvsr'}))
+    assert [c[1]['method'] for c in mcp.calls]==['auto','relayvsr']
+    with pytest.raises(ValueError): agent.validated('upscale_media',{'media_id':'video-1','scale':2,'method':'waifu2x'})
+    assert 'RelayVSR' in tool_summary('upscale_media',{'media_id':'video-1','scale':2,'method':'relayvsr'},{})['text']
+    assert '方式' not in tool_summary('upscale_media',{'media_id':'video-1','scale':2},{})['text']
+    source=(Path(__file__).resolve().parents[2]/'studio'/'upscale.py').read_text('utf-8')
+    assert set(UPSCALERS)==set(re.findall(r'^    \("(\w+)", \{"ja":',source,re.M))      # Studio の方式と同じ
+    store.db.close()
+
+
+async def test_a_small_llm_is_told_where_the_upscale_button_is_only_when_asked(config):
+    """小さい LLM には拡大の道具を出さない。頼まれると「進行中です」と書いてしまうので、拡大の話のときだけ、発言のすぐ後ろに注意とボタンの場所を添える。"""
+    agent,store,mcp,llm,chat=setup(config)
+    llm.tools_mode='core'
+    assert 'upscale_media' not in {t['function']['name'] for t in agent.schemas()}
+    for text,hinted in (('この動画を2倍に拡大して',True),('Can you UPSCALE my video?',True),('30秒の縦型動画を作りたい',False)):
+        chat=store.new_chat()
+        agent.submit(chat,text)
+        await agent.tasks[chat]
+        assert ('『拡大』ボタン' in llm.requests[-1][-1]['content'])==hinted, text
+        assert '『拡大』ボタン' not in llm.requests[-1][0]['content']      # system prompt は固定
+    llm.tools_mode='full'                                                # 道具を持つ LLM は、自分で拡大する
+    chat=store.new_chat()
+    agent.submit(chat,'この動画を2倍に拡大して')
+    await agent.tasks[chat]
+    assert '『拡大』ボタン' not in llm.requests[-1][-1]['content']
     store.db.close()
 
 

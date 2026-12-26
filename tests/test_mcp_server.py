@@ -175,6 +175,17 @@ class McpServerTest(unittest.TestCase):
         body = [c[2] for c in self.studio.calls if c[0] == "POST"][-1]
         self.assertEqual((body["ids"], body["name"]), (["a", "b"], "つなぐ"))
 
+    def test_upscale_passes_the_method_and_the_strength_only_when_given(self):
+        self.use({("POST", "/api/gallery/v9/upscale"): {"id": "u1", "method": "relayvsr", "scale": 2}})
+        out = asyncio.run(ms.upscale_media("v9"))
+        self.assertEqual((out["job_id"], out["status"]), ("u1", "queued"))
+        asyncio.run(ms.upscale_media("v9", method="relayvsr", strength=0.0))
+        self.assertEqual([c[2] for c in self.studio.calls if c[0] == "POST"],
+                         [{"scale": 2, "method": "auto"}, {"scale": 2, "method": "relayvsr", "strength": 0.0}])
+        from studio import upscale
+        for method in upscale.METHODS:                      # 方式が増えたら、道具の説明にも足す
+            self.assertIn(f'"{method}"', ms.upscale_media.__doc__)
+
     def test_extract_frame_posts_to_the_gallery_frame_endpoint(self):
         self.use({("POST", "/api/gallery/v9/frame"): {"id": "f1", "kind": "image", "tab": "video", "filename": "v9_4.96s.png", "width": 1344, "height": 768,
                                                       "url": "/outputs/image/frame_x.png", "params": {"source_id": "v9", "source_s": 4.958, "frame": True}}})

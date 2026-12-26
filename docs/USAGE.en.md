@@ -719,6 +719,7 @@ Same as the Music Video tab. Pause / Resume / Cancel, per-scene **Retry** and **
 - At the top: "Timeline: narration / song / set length" (時間軸: セリフ / 曲 / 指定の長さ), "Final audio", and "Captions on" (テロップあり).
 - Scene rows show the **Place** (場所), **Narration** (or **Scene** (場面)), and the **References** used (such as "1: Person"). Narration scenes have a **Narration** badge.
 - Next to **Re-assemble** there's an **Audio: Auto** / **Audio: No audio** choice and a **Captions** (テロップ) checkbox (narration projects only). Change them and re-assemble (the previous video stays in the gallery).
+- **Upscale** (拡大) under the final video makes it 2–4× larger with AI (see [Upscaling from the gallery](#upscaling-from-the-gallery)).
 - With captions, an **SRT** link appears under the final video.
 - The finished video is `outputs/video/short_<ID>.mp4` (`_2`, `_3`… after re-assembly).
 
@@ -895,7 +896,7 @@ Only at export, the resolution can be raised with AI (it doesn't apply while edi
 
 You can also upscale a finished video or image on its own, without joining anything in the Edit tab.
 
-1. Show the video or image in the output area of the Image or Video tab (click it in History, or in the **Gallery**).
+1. Show the video or image in the output area of the Image or Video tab (click it in History, or in the **Gallery**). For a **finished music video or short video**, press **Upscale** (拡大) under it: it opens in the Video tab with the panel of step 2 already open.
 2. Press **Upscale** (拡大) below it; a small panel opens underneath. Pick a **Size** (2× / 3× / 4×) and a **Method** (the choice is shared with the Edit tab's field above and remembered). The note shows the upscaled size ("1344×768 → 2688×1536") and the method that will be used.
 3. Press **Start upscaling** (拡大する). Progress appears in the panel as "拡大中: (source file name) …" (upscaling); **Cancel** (中止) stops it. If you open another output meanwhile, the upscaling keeps going and its progress stays visible.
 4. When it finishes, the result is added to the gallery (and that tab's history) as a **new output** and opens in the output area: videos become MP4, images PNG. **The original video or image stays as it is.** The upscaled one carries a tag such as "×2 Real-ESRGAN (anime)".

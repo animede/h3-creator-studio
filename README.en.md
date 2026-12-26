@@ -5,7 +5,7 @@
 
 **Latest: v3.8.0 (2026-12-26 JST)** — video upscaling (AI) has a fourth method, **RelayVSR (video only, high quality, 2×)**. Nothing changes unless you install it.
 
-- **How to use it**: press **Install** (入れる) in **Upscale** under a video in the Video tab, or in the export fields of the Edit tab, then choose RelayVSR as the method (from the command line: `setup.bat --only upscale-relayvsr`). You can pick one of four **detail strengths**.
+- **How to use it**: press **Install** (入れる) in **Upscale** (拡大) under a finished video (now also under finished music videos and short videos), or in the export fields of the Edit tab, then choose RelayVSR as the method (from the command line: `setup.bat --only upscale-relayvsr`). You can pick one of four **detail strengths**.
 - **Requirements**: an NVIDIA RTX 30 series or newer with 8GB of VRAM or more. It downloads about 13GB and needs up to about 24GB of disk while installing, about 12GB afterwards.
 - **How long it takes**: a 5-second 768×768 clip at 2× takes about 3 min 35 s on a Windows RTX 4060 Laptop 8GB, 2 min 40 s on an RTX 3060 12GB, and 2 min on an RTX 4060 Ti 16GB. On an 8GB PC, 768×768 needs about 7.5GB of free system RAM. Sizes that don't fit are refused with the reason before anything starts.
 - See [docs/USAGE.en.md](docs/USAGE.en.md#upscale-ai); measurements and what is not yet checked are in [docs/release-notes/v3.8.0.md](docs/release-notes/v3.8.0.md) (Japanese). Upgrade with `update.bat` (`./update.sh` on Linux).

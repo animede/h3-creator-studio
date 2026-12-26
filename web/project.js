@@ -304,11 +304,12 @@ function makeProjectPanel(cfg) {
     ui.finfo = el("span");
     ui.save = el("a", "btn", t("保存"));
     ui.save.download = "";
+    ui.upscale = button(t("拡大"), () => { if (ui.output) openUpscale(ui.output); }, t("動画タブで開いて、AI で拡大します(2〜4 倍)。この動画はそのまま残ります"));
     ui.srt = el("a", "btn", "SRT");
     ui.srt.title = t("テロップの SRT(投稿サイトの字幕用)");
     ui.srt.hidden = true;
     const fbar = el("div", "fbar");
-    fbar.append(ui.save, ui.srt, ui.finfo, ui.fnote);
+    fbar.append(ui.save, ui.upscale, ui.srt, ui.finfo, ui.fnote);
     ui.final.append(ui.video, fbar);
 
     ui.scenes = el("div", "mvscenes");
@@ -548,6 +549,7 @@ function makeProjectPanel(cfg) {
     }
     // 最終の動画
     ui.final.hidden = !v.output;
+    ui.output = v.output || null;
     if (v.output) {
       if (ui.video.dataset.src !== v.output.url) {
         ui.video.dataset.src = v.output.url;

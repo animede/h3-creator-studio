@@ -205,6 +205,21 @@ class ViewerUpscaleTest(unittest.TestCase):
         self.assertIn('const UP_KINDS = ["video", "image"];', g)       # 曲は拡大しない
         self.assertIn("renderUpscalePanel(item);", g)                  # 見ている生成物が変わるたびに欄を描き直す
 
+    def test_a_finished_music_video_or_short_leads_to_the_upscale_panel(self):
+        """完成した MV・ショート動画の「拡大」は、その動画を動画タブで開いて欄を出す(MV・ショートのタブはビューアを自前で描くので、共通の「拡大」が出ない)。"""
+        project, g = (WEB / "project.js").read_text("utf-8"), self.gallery
+        self.assertIn('ui.upscale = button(t("拡大"), () => { if (ui.output) openUpscale(ui.output); }', project)
+        self.assertIn("fbar.append(ui.save, ui.upscale,", project)      # 「保存」の隣
+        self.assertIn(".mvfinal .btn[hidden]", (WEB / "style.css").read_text("utf-8"))      # 字幕の無い作品で、同じ並びの SRT が出たままにならない
+        self.assertIn("ui.output = v.output || null;", project)          # 結合し直したら、新しい動画を拡大する
+        f = g[g.index("function openUpscale(item)"):]
+        f = f[:f.index("\n}\n")]
+        for step in ("studio.held = item;", "studio.viewing[item.kind] = item.id;", "vup.open = true;", "UPSCALE.load();", "setTab(item.kind);"):
+            self.assertIn(step, f)
+        self.assertLess(f.index("vup.open = true;"), f.index("setTab(item.kind);"))      # setTab が欄を描く
+        # 一覧から外れた古い動画でも、別の動画を開かない
+        self.assertIn("(id && (byId(id) || (held && held.id === id ? held : null))) || tabItems()[0] || null", g)
+
     def test_the_shared_module_owns_the_tools_api_and_the_preference(self):
         self.assertIn('api("/api/upscale/tools")', self.shared)
         self.assertIn('"edit-upscale"', self.shared)

@@ -11,6 +11,7 @@ const studio = {
   items: [],                 // /api/gallery の結果(新しい順。GALLERY_LIMIT まで)
   complete: false,           // items が全部か(GALLERY_LIMIT で切れていない)。切れていれば、items に無い生成物が消えたとは限らない
   viewing: {},               // タブ -> 生成物ビューアに出している ID(未指定なら、そのタブの最新)
+  held: null,                // 一覧に無くてもビューアで開ける生成物(openUpscale で開いたもの。古くて GALLERY_LIMIT から外れた MV など)
   galleryKind: "all",
   actions: {},               // タブ -> (生成物) => [{label, run}]  生成物ビューアに出すボタン(各タブの js が入れる)
   own: {},                   // タブ -> {history(grid), open(生成物), ids(), remove(ids)}  右側の生成物ビューアと履歴を自前で描くタブ(MV・ショート動画・編集タブ)。open はギャラリーでクリックされたとき(true を返せばギャラリーは開いたまま)、ids と remove は選択モードで、履歴の ID の一覧と、選んだものの削除(消したら true)
@@ -138,8 +139,8 @@ function audioCard(item) {
 }
 
 function currentItem() {
-  const id = studio.viewing[studio.tab];
-  return (id && byId(id)) || tabItems()[0] || null;
+  const id = studio.viewing[studio.tab], held = studio.held;
+  return (id && (byId(id) || (held && held.id === id ? held : null))) || tabItems()[0] || null;
 }
 
 function renderViewer() {
@@ -316,6 +317,18 @@ async function finishUpscale(cur, job) {
     vup.last = { ...job, name: cur.name };
     renderUpscaleProgress();
   }
+}
+
+// 完成した MV・ショート動画の「拡大」(project.js): その動画を動画タブのビューアで開いて、拡大の欄を出す
+function openUpscale(item) {
+  if (!canUpscale(item)) return;
+  studio.held = item;
+  studio.viewing[item.kind] = item.id;
+  vup.open = true;
+  if (!vup.job) vup.last = null;
+  UPSCALE.load();
+  setTab(item.kind);                    // 履歴とビューアも描き直す
+  $("vup-panel").scrollIntoView({ block: "nearest" });
 }
 
 $("vup").onclick = () => {

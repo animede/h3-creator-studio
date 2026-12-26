@@ -95,7 +95,7 @@ If `mcp` is not installed, the server stops and the agent's MCP log shows the co
 | `describe_image` | Describes a gallery image as a music-video character (appearance, clothing, art style, sure facts) with the bundled LLM |
 | `extract_frame` | Saves one frame of a gallery video (at t seconds, or the last frame) as a gallery image. To continue a video: last frame → `generate_video` (fl2va) |
 | `join_videos` | Joins two or more gallery videos end to end into one (the edit tab's processing; returns the export job) |
-| `upscale_media` | Upscales a finished image or video 2x / 4x (returns the job) |
+| `upscale_media` | Upscales a finished image or video 2-4x (returns the job). Leave out `method` for automatic; with `relayvsr` (videos only, 2x only) `strength` (0-1) sets how much detail is added |
 | `create_edit` / `get_edit` / `export_edit` | Low-level: create, show and render a simple edit (clip order + audio) from the edit tab; used by the bundled creator agent's finishing step |
 
 Example instruction: "Make a 16:9 music video from the newest song in the gallery and the image of the woman in the cafe. When it is done, redo only scene 3 with a slower camera."
@@ -115,7 +115,8 @@ Features that other AIs evaluating this MCP tend to report as missing. The tool 
 | Stop a single generation / remove failed attempts | `cancel_job` / `delete_media` |
 | Text-to-speech | `generate_speech` (voices: `list_speakers`); for a narrated video use `create_short_video narration=...` |
 | Continue a video | `generate_video mode="fl2va" first_image_id=...` (after `upload_media` of the previous clip's last frame) |
-| Editing (cut, join, AI upscale) | No tool. Edit with ffmpeg and `upload_media`; upscale from the gallery in the UI |
+| Join videos, AI upscale | `join_videos` / `upscale_media` (methods are installed with **Install** (入れる) in the **Upscale** panel of the UI) |
+| Other editing (cut, subtitles) | Edit with ffmpeg and `upload_media`, or use the Edit tab |
 
 ## A guide for agents (skill)
 
