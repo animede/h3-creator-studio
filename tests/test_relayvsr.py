@@ -359,6 +359,25 @@ class SetupTest(Base):
         self.assertEqual(self.setup(), (True, []))                             # 入っていれば何もしない
         self.assertIn("準備済みです", self.lines[-1])
 
+    def test_an_undeletable_source_never_fails_the_install(self):
+        """Windows は、開いているファイルを消せない(2026-12-26、実機で導入の最後に WinError 5)。消せなくても使えて、あとで片づく。"""
+        source = R.weights_dir(self.home) / R.WAN
+        install(self.home, skip=("q8",))
+        sparse(source, 10)
+        self.assertFalse(R.drop_source(self.home))                             # 8bit がまだなら、消さない(もう一度取ることになる)
+        self.assertTrue(source.is_file())
+        install(self.home)
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(5, "x")) as unlink, mock.patch.object(R.time, "sleep") as wait:
+            self.assertFalse(R.drop_source(self.home))
+            self.assertEqual((unlink.call_count, wait.call_count), (5, 4))
+            self.assertFalse(R.drop_source(self.home, tries=1))
+            self.assertEqual(wait.call_count, 4)                               # 拡大のときは待たない
+            self.assertEqual(R.missing(self.home, "linux"), [])
+            self.assertEqual(self.setup(), (True, []))                         # 導入は「準備済み」
+        self.assertEqual(self.setup(), (True, []))                             # 消せるようになったら、次の導入か拡大で片づく
+        self.assertFalse(source.exists())
+        self.assertTrue(R.drop_source(self.home))
+
     def test_a_failed_step_stops(self):
         ok, steps = self.setup(step=lambda s, d: "check" not in s.argv)
         self.assertEqual((ok, "check" in steps[-1].argv, len(steps)), (False, True, 4))       # 動かない PC では、重みを取らない
@@ -389,6 +408,14 @@ class ScriptTest(Base):
         r = self.run_script(*upscale.relayvsr_argv("py", self.home, self.root / "none.mp4", self.root / "b.mp4", 0.6)[2:])
         self.assertIn("error: 入力の動画がありません", r.stderr)
         self.assertEqual(self.run_script("run", "--home", self.home).returncode, 2)
+
+    def test_prepare_finishes_even_if_the_source_cannot_be_deleted(self):
+        from scripts import upscale_relayvsr as U
+        install(self.home)
+        sparse(R.weights_dir(self.home) / R.WAN, 10)
+        with mock.patch.object(R, "drop_source", return_value=False), mock.patch.object(U, "say") as say:
+            U.prepare(types.SimpleNamespace(home=self.home))
+        self.assertIn("元の重み(約 10GB)をまだ消せませんでした。次に拡大するときに消します", say.call_args.args[0])
 
     def test_the_bundled_code_keeps_its_license(self):
         d = config.REPO_ROOT / "scripts" / "relayvsr"

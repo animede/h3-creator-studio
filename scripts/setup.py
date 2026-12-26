@@ -2055,6 +2055,7 @@ def setup_relayvsr(cfg: Settings, plat: str = None, smi: Callable = None, run: C
         return False
     home = upscale.relayvsr_home(cfg)
     if relayvsr_ready(home, plat, run):
+        relayvsr.drop_source(home)                  # 前の導入で消せなかった元の重み(約 10GB)が残っていれば片づける
         say(f"  準備済みです: {home}")
         return True
     if not ensure_uv_on_path():

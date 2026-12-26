@@ -17,6 +17,7 @@ VRAM と RAM の小さい PC では、基準のコマのモデル(30 段)を GPU
 (メモリ不足は「error: vram: …」「error: ram: …」。管理役が分かる言葉にする)。
 """
 import argparse
+import gc
 import hashlib
 import json
 import math
@@ -142,17 +143,11 @@ def _aligned(n: int) -> int:
     return (n + ALIGN - 1) // ALIGN * ALIGN
 
 
-def prepare(a) -> None:
+def _to_q8(src: Path, dst: Path, idx: Path) -> int:
     """wan.safetensors(bf16、約 10GB)→ wan_q8.bin(段ごとにひと続き)+ wan_q8.json。2 次元の大きな重みは出力の行ごとの最大値で int8 に、
-    ほかは bf16 のまま。1 つずつ読むので、RAM は多く使わない。できたら元のファイルを消す。"""
+    ほかは bf16 のまま。1 つずつ読むので、RAM は多く使わない。戻りは書いた大きさ。"""
     import torch
     from safetensors import safe_open
-    folder = R.weights_dir(a.home)
-    src, dst, idx = folder / R.WAN, folder / R.Q8, folder / R.Q8_INDEX
-    if R.q8_ready(a.home):
-        src.unlink(missing_ok=True)
-        say("8bit の重みは準備済みです")
-        return
     part = dst.with_name(dst.name + ".part")
     try:
         with safe_open(str(src), framework="pt", device="cpu") as f, open(part, "wb") as w:
@@ -184,8 +179,21 @@ def prepare(a) -> None:
         idx.write_text(json.dumps({"version": R.Q8_VERSION, "config": config, "size": pos, "groups": index}), encoding="utf-8")
     finally:
         part.unlink(missing_ok=True)
-    src.unlink(missing_ok=True)
-    say(f"重みを 8bit にしました({pos / R.GIB:.1f}GiB)")
+    return pos
+
+
+def prepare(a) -> None:
+    """8bit のファイルを作り(できていれば飛ばす)、元の約 10GB を消す。
+    作るのは別の関数にする: 読んだ重みの変数が残っていると、元のファイルがメモリに割り当てられたままで、Windows では消せない(WinError 5)。"""
+    folder = R.weights_dir(a.home)
+    if R.q8_ready(a.home):
+        say("8bit の重みは準備済みです")
+    else:
+        size = _to_q8(folder / R.WAN, folder / R.Q8, folder / R.Q8_INDEX)
+        gc.collect()
+        say(f"重みを 8bit にしました({size / R.GIB:.1f}GiB)")
+    if not R.drop_source(a.home):
+        say(f"元の重み(約 10GB)をまだ消せませんでした。次に拡大するときに消します: {folder / R.WAN}")
 
 
 # ---- モデル ----
@@ -451,6 +459,7 @@ def run(a) -> None:
         fail(f"入力の動画がありません: {src}")
     if R.missing(a.home):
         fail("RelayVSR の導入が終わっていません。拡大の欄の「入れる」でもう一度入れてください")
+    R.drop_source(a.home, tries=1)                  # 導入のときに消せなかった元の重みが残っていれば片づける
     try:
         import psutil
         import torch

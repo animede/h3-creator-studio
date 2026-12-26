@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 
 GIB = 1024 ** 3
@@ -90,6 +91,23 @@ def q8_ready(home) -> bool:
         return bool(idx) and (weights_dir(home) / Q8).stat().st_size == idx.get("size")
     except OSError:
         return False
+
+
+def drop_source(home, tries: int = 5) -> bool:
+    """8bit のファイルができていれば、もう使わない元の重み(約 10GB)を消す。残っていなければ True。Windows では、ほかのプログラム(ウイルス対策など)が
+    開いている間は消せないので、少し待ってやり直す。消せなくても拡大はできるので、失敗にはしない。"""
+    src = weights_dir(home) / WAN
+    for i in range(tries):
+        if not src.is_file():
+            return True
+        if not q8_ready(home):
+            return False
+        try:
+            src.unlink()
+        except OSError:
+            if i < tries - 1:
+                time.sleep(1)
+    return not src.is_file()
 
 
 def missing(home, plat: str = None) -> list:
