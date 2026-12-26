@@ -109,6 +109,15 @@ remains under the Apache License, Version 2.0; it carries
                new code for this studio.
 
 ----------------------------------------------------------------------
+Bundled third-party code: RelayVSR
+----------------------------------------------------------------------
+scripts/relayvsr/ contains the Python inference code of RelayVSR
+(https://github.com/kopperx/RelayVSR), unmodified, under the Apache
+License, Version 2.0. The license text is scripts/relayvsr/LICENSE and
+the exact source commit is in scripts/relayvsr/SOURCE.txt. It is used by
+scripts/upscale_relayvsr.py, which is part of this studio.
+
+----------------------------------------------------------------------
 Third-party components
 ----------------------------------------------------------------------
 None of the following is bundled in this repository. setup clones or
@@ -155,6 +164,9 @@ Model weights (downloaded by the engines or by setup)
       on first use into components/llm                 Gemma Terms of Use
       https://ai.google.dev/gemma/terms  (including its Prohibited Use Policy;
       downloading and using the model means accepting them)
+  RelayVSR weights (kopper/RelayVSR; optional, fetched by
+      `setup --only upscale-relayvsr`)                 Apache-2.0 (per the model card)
+      https://huggingface.co/kopper/RelayVSR
   htdemucs weights (Demucs, Meta)                      MIT (Demucs repository)
 
 Music Video audio tools (components/mvtools/.venv, installed by setup)

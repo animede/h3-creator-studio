@@ -936,6 +936,18 @@ const I18N_EN = {
     "A high-quality method that draws in fine detail. It is slow (tens of minutes to hours on some GPUs), and other GPU generation waits while it runs",
   "SeedVR2 を入れます。モデル(約 3.7GB)と CUDA 版の torch などを合わせて約 7GB をダウンロードし、ディスクを約 11GB 使います。回線次第で数十分かかります。\n\n続けますか?":
     "Install SeedVR2? It downloads about 7GB (the model, about 3.7GB, plus the CUDA build of torch and more) and uses about 11GB of disk. It can take tens of minutes depending on your connection.\n\nContinue?",
+  "「自動」は時間のかかる RelayVSR を選びません。方式で RelayVSR を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください":
+    "Auto never picks RelayVSR because it is slow. Choose RelayVSR as the method, or install Real-ESRGAN or RTX Video Super Resolution",
+  "細部を描き足す、動画専用の高画質の方式です。時間がかかり(5 秒の動画で約 1〜5 分が目安)、拡大の間は GPU を使うほかの生成が待ちになります":
+    "A high-quality method for videos only that draws in fine detail. It is slow (roughly 1–5 minutes for a 5-second video), and other GPU generation waits while it runs",
+  "RelayVSR を入れます。重み(約 10.2GB)と CUDA 版の torch などを合わせて約 13GB をダウンロードします。ディスクは途中で最大 約 24GB、終わると約 12GB 使います。回線次第で数十分かかります。\n\n続けますか?":
+    "Install RelayVSR? It downloads about 13GB (the weights, about 10.2GB, plus the CUDA build of torch and more). It needs up to about 24GB of disk while installing and about 12GB afterwards. It can take tens of minutes depending on your connection.\n\nContinue?",
+  "細部の強さ": "Detail strength",
+  "描き足す細部の強さです。強いほどくっきりしますが、元に無い細部やちらつきが増えます": "How strongly fine detail is drawn in. Higher is crisper, but adds more detail that is not in the original and more flicker",
+  "控えめ": "Subtle",
+  "強め": "Strong",
+  "最大": "Maximum",
+  "強さ {n}": "strength {n}",
   "RTX Video Super Resolution は NVIDIA の独自ライセンスのソフトウェアです。入れると NVIDIA の利用条件に同意したことになります。\n{license_url}\n\n続けますか?": "RTX Video Super Resolution is proprietary NVIDIA software. Installing it means you agree to NVIDIA's terms of use.\n{license_url}\n\nContinue?",
   // 生成物ビューアの「拡大」(動画・画像を AI で拡大した新しい生成物にする。web/gallery.js。方式・倍率の欄は上と共通)
   "拡大": "Upscale",

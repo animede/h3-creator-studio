@@ -21,6 +21,7 @@
   python scripts/setup.py --only upscale-realesrgan                        # 編集タブの AI 拡大: Real-ESRGAN(約 46MB)
   python scripts/setup.py --only upscale-rtxvsr --accept-nvidia-license    # 同: RTX Video Super Resolution(NVIDIA の利用条件に同意して。約 3GB)
   python scripts/setup.py --only upscale-seedvr2                           # 同: SeedVR2(高画質・遅い。NVIDIA の GPU と VRAM 6GB 以上。約 7GB)
+  python scripts/setup.py --only upscale-relayvsr                          # 同: RelayVSR(動画専用・高画質・2 倍。NVIDIA の RTX 30 以降と VRAM 8GB 以上。約 13GB)
   python scripts/setup.py --only acemusic                                  # 任意の音楽エンジン: ACE Music v1 Flash(acemusic.cpp。約 4.5GB。重みは独自のライセンス)
   python scripts/setup.py --storage /media/you/ssd/yuzu-models            # モデルの重みを外付け SSD(倉庫)に入れる(docs/STORAGE.md)
   python scripts/setup.py --only h3 --storage local                       # h3 だけ、以後は内蔵に入れ直す(画面の「ローカルに入れ直す」)
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import re
 import shlex
@@ -114,6 +116,7 @@ MV_LABEL = "MV の音声処理の道具(Demucs + librosa、CPU 版 torch)"
 # 編集タブの書き出しの AI 拡大の道具(v1.3.0)。エンジンでも MV の道具でもなく、既定では入れない(--only upscale-<方式> と書いたときだけ。
 # 画面の「入れる」も同じコマンドを動かす)。置き場所・方式の一覧・GPU の条件は studio/upscale.py が唯一の出どころ
 UPSCALE_TARGETS = {"upscale-realesrgan": "realesrgan", "upscale-rtxvsr": "rtxvsr", "upscale-seedvr2": "seedvr2",
+                   "upscale-relayvsr": "relayvsr",
                    "facecheck": "facecheck",      # facecheck は拡大でなく顔照合(studio/facecheck.py)だが、同じ「任意の道具」として扱う
                    "agent": "agent",              # 制作エージェント(YUZU Creator Agent)も同じ経路で入れる(setup_agent)
                    "acemusic": "acemusic"}        # 任意の音楽エンジン ACE Music v1 Flash(acemusic.cpp。setup_acemusic)
@@ -130,6 +133,9 @@ SEEDVR2_TORCH = ["torch==2.11.0", "torchvision==0.26.0"]            # この組�
 SEEDVR2_IMPORTS = ("import torch, cv2; assert torch.cuda.is_available(), 'CUDA が使えません'; "
                    "from src.utils.downloads import download_weight")         # cwd は repo(本体の src を読む)
 SEEDVR2_NOTICE = "約 7GB のダウンロード(CUDA 版の torch と CUDA の部品 約 3GB、モデル 約 3.7GB)で、ディスクには約 11GB 使います"
+# RelayVSR(<tools_dir>/relayvsr に .venv・weights)。版・重み・置き場所は studio/relayvsr.py、推論のコードは scripts/relayvsr/ に同梱
+RELAYVSR_IMPORTS = "import torch, triton, diffusers, accelerate, einops, av, safetensors, psutil; assert torch.cuda.is_available(), 'CUDA が使えません'"
+RELAYVSR_NOTICE = ("約 13GB のダウンロード(重み 約 10.2GB、CUDA 版の torch など 約 3GB)で、ディスクは途中で最大 約 24GB、終わると約 12GB 使います")
 MV_TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 # torch / torchaudio は CPU 版の cp312 の wheel が manylinux_2_28_x86_64 と win_amd64 の両方にある版(2.11.0)。
 # Demucs 4.0.1 は torchaudio の上限を付けていないので、この版で動く(Linux で htdemucs の分離まで確認済み)
@@ -1765,7 +1771,7 @@ def setup_mv(cfg: Settings, models: bool = True) -> bool:
     return True
 
 
-# ---- 編集タブの AI 拡大の道具(--only upscale-realesrgan / upscale-rtxvsr / upscale-seedvr2) ----
+# ---- 編集タブの AI 拡大の道具(--only upscale-realesrgan / upscale-rtxvsr / upscale-seedvr2 / upscale-relayvsr) ----
 
 def _tiny_png() -> bytes:
     """Real-ESRGAN が GPU(Vulkan)で動くかを確かめる 16×16 の灰色の PNG(Pillow を使わずに作る)。"""
@@ -2007,6 +2013,77 @@ def setup_seedvr2(cfg: Settings, plat: str = None, smi: Callable = None, run: Ca
     return True
 
 
+def relayvsr_steps(home: Path, plat: str = None) -> list:
+    """RelayVSR の足りないものを入れるコマンド: 専用の環境 → 計算の部品(Triton)の確かめ → 重みの取得 → 8bit にする。
+    動かない PC では、約 10GB の重みを取る前に、確かめの段で止まる。"""
+    from studio import relayvsr, upscale
+    py, env = relayvsr.python_of(home, plat), relayvsr.child_env(home, plat)
+    run = [str(py), str(upscale.RELAYVSR_SCRIPT)]
+    steps = []
+    if not relayvsr.env_ready(home, plat):
+        if not py.is_file():
+            steps.append(Step("upscale-relayvsr: 仮想環境の作成(uv venv)", ["uv", "venv", "--python", "3.12", str(Path(home) / ".venv")]))
+        steps.append(Step("upscale-relayvsr: torch(CUDA 12.8 版)の導入",
+                          ["uv", "pip", "install", "--python", str(py), "--index-url", relayvsr.TORCH_INDEX] + relayvsr.TORCH))
+        steps.append(Step("upscale-relayvsr: Triton / diffusers / PyAV などの導入", ["uv", "pip", "install", "--python", str(py)] + relayvsr.packages(plat)))
+    steps.append(Step("upscale-relayvsr: 計算の部品(Triton)の確かめ", [*run, "check", "--home", str(home)], env=env))
+    if not (relayvsr.flash_ready(home) and relayvsr.q8_ready(home)):
+        steps.append(Step("upscale-relayvsr: 重みの取得(約 10.2GB。Hugging Face の kopper/RelayVSR)", [*run, "fetch", "--home", str(home)], env=env))
+        steps.append(Step("upscale-relayvsr: 重みを 8bit に縮める", [*run, "prepare", "--home", str(home)], env=env))
+    return steps
+
+
+def relayvsr_ready(home: Path, plat: str = None, run: Callable = subprocess.run) -> bool:
+    """RelayVSR が使えるか: 環境と重みがそろい、venv の Python が torch(CUDA)・Triton などを読み込める。"""
+    from studio import relayvsr
+    if relayvsr.missing(home, plat):
+        return False
+    try:
+        return run([str(relayvsr.python_of(home, plat)), "-c", RELAYVSR_IMPORTS], capture_output=True, timeout=300).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def setup_relayvsr(cfg: Settings, plat: str = None, smi: Callable = None, run: Callable = subprocess.run) -> bool:
+    """RelayVSR を <tools_dir>/relayvsr に入れる(専用の環境と、8bit にした重み)。重みは道具の一部なので、--no-models(画面の「入れる」が付ける)でも取る。
+    使えない GPU とディスクの空き不足は、何も取得する前に断る。止まっても、もう一度実行すれば続きから進む。"""
+    from studio import gpu, relayvsr, upscale
+    plat = plat or sys.platform
+    ok, reason = upscale.relayvsr_gpu_ok((smi or (lambda: gpu.smi_fields(upscale.SMI_FIELDS)))())
+    if not ok:
+        say(f"失敗しました: {reason}")
+        return False
+    home = upscale.relayvsr_home(cfg)
+    if relayvsr_ready(home, plat, run):
+        say(f"  準備済みです: {home}")
+        return True
+    if not ensure_uv_on_path():
+        say("uv が見つかりません。setup.sh / setup.bat から実行してください(uv を入れます)。")
+        return False
+    relayvsr.make_dirs(home)
+    have = sum(f.stat().st_size for f in home.rglob("*") if f.is_file() and not f.is_symlink()) / 2**30      # 途中まで入っている分は、もう要らない
+    free = shutil.disk_usage(home).free / 2**30
+    if not relayvsr.q8_ready(home) and free + have < relayvsr.DISK_NEED_GIB:
+        say(f"失敗しました: ディスクの空きが足りません(途中で最大 約 {relayvsr.DISK_NEED_GIB}GB 使います。今の空きは {free:.0f}GB)。空けてから、もう一度実行してください")
+        return False
+    say(f"  ※ {RELAYVSR_NOTICE}。回線次第で数十分かかります")
+    marker = relayvsr.env_marker(home)
+    for step in relayvsr_steps(home, plat):
+        if not run_step(step, home):
+            return False
+        if step.argv[:3] == ["uv", "pip", "install"] and "--index-url" not in step.argv:      # 環境の最後の手順が済んだ印
+            marker.write_text(json.dumps(relayvsr.TORCH + relayvsr.packages(plat)), encoding="utf-8")
+    if not relayvsr_ready(home, plat, run):
+        say(f"失敗しました: 入れ終わりましたが、torch(CUDA)か Triton を読み込めないか、重みがそろっていません({', '.join(relayvsr.missing(home, plat)) or 'import'})。原因:")
+        try:
+            subprocess.call([str(relayvsr.python_of(home, plat)), "-c", RELAYVSR_IMPORTS])
+        except OSError as e:
+            say(f"  実行できませんでした: {e}")
+        return False
+    say(f"  入りました: {home}")
+    return True
+
+
 AGENT_KEYS = ("provider", "base_url", "model", "api_key_file", "tools", "thinking", "vision_trust", "stream", "context_tokens", "auto_approve")
 
 
@@ -2133,7 +2210,7 @@ def setup_acemusic(cfg: Settings, accept_license: bool = False, use: Optional[bo
 
 
 def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> bool:
-    """任意の道具を 1 つ入れる。拡大の 3 方式のほか、顔照合(facecheck)と制作エージェント(agent)も同じ経路(--only の名前は UPSCALE_TARGETS)。"""
+    """任意の道具を 1 つ入れる。拡大の 4 方式のほか、顔照合(facecheck)と制作エージェント(agent)も同じ経路(--only の名前は UPSCALE_TARGETS)。"""
     from studio import facecheck, upscale
     if method == "facecheck":
         say(f"\n>>> 顔照合の道具(置き場所 {facecheck.tools_dir(cfg)})")
@@ -2146,6 +2223,8 @@ def setup_upscale(cfg: Settings, method: str, accept_license: bool = False) -> b
         return setup_realesrgan(cfg)
     if method == "seedvr2":
         return setup_seedvr2(cfg)
+    if method == "relayvsr":
+        return setup_relayvsr(cfg)
     return setup_rtxvsr(cfg, accept_license)
 
 

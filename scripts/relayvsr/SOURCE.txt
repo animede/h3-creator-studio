@@ -1,0 +1,3 @@
+RelayVSR inference code (Python part only), unmodified.
+Source : https://github.com/kopperx/RelayVSR  commit a9c72a88f4c68c3df31f315ea8972feba640e3d0
+License: Apache-2.0 (see LICENSE)

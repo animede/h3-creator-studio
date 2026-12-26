@@ -8,7 +8,7 @@
   set_state  → 検証して履歴に積む(プレビューは自動では作らない。画面が続けて preview を呼ぶ)
   preview    → 走っている(順番待ちを含む)プレビューを中止して、いまの状態の edit.preview ジョブを入れる
   export     → edit.export ジョブを入れる。書き出しが走っていれば ExportBusy(API は 409)。
-               upscale={"method", "scale"} を渡せば、書き出した動画を AI で拡大する(studio/upscale.py の resolve で検証し、params["upscale"] に入れる)
+               upscale={"method", "scale"(, "strength")} を渡せば、書き出した動画を AI で拡大する(studio/upscale.py の resolve で検証し、params["upscale"] に入れる)
 プレビューは「作ったときの state の指紋」を台帳に残し、いまの state の指紋と違えば stale(最後の操作より古い)。
 ジョブの params に state の写しを入れる(順番待ちの間に操作が続いても、頼んだ時点の状態を作る。ギャラリーの削除の保護も、params に入った ID を見る)。
 状態の変更はイベントループのスレッドで行う(API のルートは async def)。
@@ -138,7 +138,7 @@ class EditManager:
                 raise ValueError("upscale は {method, scale} の辞書で指定してください")
             state = proj["state"]
             resolved = upscale_mod.resolve(self.settings, upscale.get("method", upscale_mod.AUTO), upscale.get("scale"), state["width"], state["height"],
-                                           upscale_mod.max_edge(self.settings))
+                                           upscale_mod.max_edge(self.settings), strength=upscale.get("strength"))
             if resolved is not None:
                 params["upscale"] = resolved
         job = self.runner.submit("edit", "edit.export", params)

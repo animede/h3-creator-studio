@@ -881,6 +881,26 @@ EN = {
         "Installing {0} stopped partway. Install it again with the Install button in the upscale panel (it continues where it left off)",
     "「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください":
         "Auto never picks SeedVR2 because it is slow. Choose SeedVR2 as the method, or install Real-ESRGAN or RTX Video Super Resolution",
+    # RelayVSR(動画専用。upscale.py の relayvsr_*・run_relayvsr)
+    "RelayVSR(動画専用・高画質・2 倍)": "RelayVSR (video only, high quality, 2×)",
+    "NVIDIA の GPU の情報を読めません(nvidia-smi が無いか古い)。RelayVSR は NVIDIA の GPU だけで使えます":
+        "Cannot read the NVIDIA GPU information (nvidia-smi is missing or too old). RelayVSR works only on NVIDIA GPUs",
+    "{} は RelayVSR に対応していません(RTX 30 以降の NVIDIA の GPU が要ります)": "{0} does not support RelayVSR (an NVIDIA RTX 30 or newer GPU is required)",
+    "{} の VRAM({}GB)では RelayVSR を動かせません(8GB 以上が要ります)": "{0} has too little VRAM ({1}GB) for RelayVSR (8GB or more is required)",
+    "{}が入っていません。拡大の欄の「入れる」で入れてください(約 13GB のダウンロードです)":
+        "{0} is not installed. Install it with the Install button in the upscale panel (about a 13GB download)",
+    "「自動」は時間のかかる RelayVSR を選びません。方式で RelayVSR を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください":
+        "Auto never picks RelayVSR because it is slow. Choose RelayVSR as the method, or install Real-ESRGAN or RTX Video Super Resolution",
+    "{} は動画だけに使えます。画像はほかの方式を選んでください": "{0} works only on videos. Choose another method for images",
+    "細部の強さは 0〜1 の数で指定してください": "The detail strength must be a number from 0 to 1",
+    "RelayVSR で {}×{} の動画を拡大するには、GPU のメモリの空きが約 {}GB 要ります(使えるのは約 {}GB)。小さい動画で試すか、ほかの方式を選んでください":
+        "Upscaling a {0}×{1} video with RelayVSR needs about {2}GB of free GPU memory (about {3}GB is usable). Try a smaller video or choose another method",
+    "RelayVSR で {}×{} の動画を拡大するには、PC のメモリ(RAM)の空きが約 {}GB 要ります(使えるのは約 {}GB)。ほかのアプリを閉じるか、小さい動画で試すか、ほかの方式を選んでください":
+        "Upscaling a {0}×{1} video with RelayVSR needs about {2}GB of free system memory (RAM) (about {3}GB is usable). Close other apps, try a smaller video, or choose another method",
+    "拡大に失敗しました(RelayVSR): GPU のメモリが足りませんでした。小さい動画で試すか、GPU を使うほかのアプリを閉じてください":
+        "Upscaling failed (RelayVSR): the GPU ran out of memory. Try a smaller video or close other apps that use the GPU",
+    "拡大に失敗しました(RelayVSR): PC のメモリ(RAM)が足りませんでした。小さい動画で試すか、ほかのアプリを閉じてください":
+        "Upscaling failed (RelayVSR): the PC ran out of memory (RAM). Try a smaller video or close other apps",
     "ほかの拡大が終わるのを待っています": "Waiting for another upscale to finish",
     "GPU を空けています(ほかのエンジンを GPU から降ろします)": "Freeing the GPU (unloading the other engines from it)",
     "AI 拡大({})が GPU を使っています": "AI upscaling ({0}) is using the GPU",

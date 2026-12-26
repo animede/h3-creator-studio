@@ -758,7 +758,7 @@ def api_mv_tools_install():
 
 
 class UpscaleInstallIn(BaseModel):
-    method: str = ""                  # realesrgan / rtxvsr
+    method: str = ""                  # realesrgan / rtxvsr / seedvr2 / relayvsr
     accept_license: bool = False      # rtxvsr は NVIDIA の利用条件(nvidia-vfx)への同意が要る
 
 
@@ -1402,7 +1402,7 @@ async def api_edit_frame(pid: str, body: EditFrameIn):
 
 
 class EditExportIn(BaseModel):
-    upscale: Optional[dict] = None    # {"method": "auto" / "realesrgan" / "rtxvsr", "scale": 1〜4}。無い・倍率 1 なら拡大しない
+    upscale: Optional[dict] = None    # {"method": "auto" / 方式の id, "scale": 1〜4, "strength": 0〜1(relayvsr だけ)}。無い・倍率 1 なら拡大しない
 
 
 @app.post("/api/edit/{pid}/export")
@@ -1664,8 +1664,9 @@ async def api_gallery_frame(output_id: str, body: Optional[GalleryFrameIn] = Non
 
 
 class GalleryUpscaleIn(BaseModel):
-    method: Any = upscale.AUTO          # "auto" / "realesrgan" / "rtxvsr"
+    method: Any = upscale.AUTO          # "auto" / "realesrgan" / "rtxvsr" / "seedvr2" / "relayvsr"
     scale: Any = None                   # 2 / 3 / 4(型は検証で見る。不正は 422 でなく 400 の日本語にする)
+    strength: Any = None                # 描き足す細部の強さ 0〜1(relayvsr だけ。無ければ設定の既定)
     tab: Any = None                     # ジョブを見せるタブ(image / video。ほかは生成物の種類)
 
 
@@ -1678,7 +1679,7 @@ def api_gallery_upscale(output_id: str, body: Optional[GalleryUpscaleIn] = None)
     if rec is None:
         raise HTTPException(404, "その生成物は見つかりません")
     try:
-        params = upscale_handler.plan(app.state.ledger, rec, body.method, body.scale, settings)
+        params = upscale_handler.plan(app.state.ledger, rec, body.method, body.scale, settings, strength=body.strength)
         tab = body.tab if body.tab in upscale_handler.KINDS else rec["kind"]
         job = app.state.jobs.submit(tab, upscale_handler.KIND, params)
     except ValueError as e:

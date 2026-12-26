@@ -40,7 +40,7 @@ LLM_DEFAULTS = {"port": 8701, "gpu": "auto", "gguf": "", "mmproj": "", "llama_se
                 "resident": "off",        # LLM を起動時に GPU へ載せて置いたままにし、エンジンには残りの VRAM だけを渡す。off / auto / GiB の数(studio/llm.py)
                 "save_kv": "on"}          # LLM を入れ替える前後で KV キャッシュを保存・復元する(<tools_dir>/slots、26B で 1 ファイル約 1.2GB)。off で使わない
 # 編集タブの書き出しの AI 拡大(studio/upscale.py)。tools_dir = 道具(Real-ESRGAN・RTX VSR の venv)の置き場所、max_edge = 拡大後の長辺の上限(px)
-UPSCALE_DEFAULTS = {"tools_dir": "components/upscale", "max_edge": 3840, "rtxvsr_quality": "ULTRA"}
+UPSCALE_DEFAULTS = {"tools_dir": "components/upscale", "max_edge": 3840, "rtxvsr_quality": "ULTRA", "relayvsr_strength": 0.6}
 # 制作エージェント(creator_agent/)の設定の上書き。既定は管理役の同梱 LLM を共有する。provider = "openai" で自分の LLM(base_url / model / api_key_file)
 # llm = 選んでいる LLM("studio" = 同梱 LLM / [agent.llms.<名前>] に登録した API の名前。空なら provider から決める)、llms = 登録した API(studio/agent_llm.py)
 AGENT_DEFAULTS = {"provider": "studio", "base_url": "", "model": "", "api_key_file": "", "llm": "", "llms": {},

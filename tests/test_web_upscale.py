@@ -117,11 +117,41 @@ function load(lang, saved) {
   env.answer = new Error("別の導入が走っています");                       // 断られた理由は installErr に残す(次に入れるまで)
   await env.U.install("realesrgan");
   assert.strictEqual(env.U.installErr, "別の導入が走っています");
+
+  // RelayVSR: 動画専用(kinds)・2 倍だけ・細部の強さ(strength)つき。画像では選べず、覚えた選びも「自動」になる
+  env = load("ja", JSON.stringify({ method: "relayvsr", scale: 2 }));
+  const V = env.U, relay = { id: "relayvsr", label: "RelayVSR(動画専用・高画質・2 倍)", scales: [2], kinds: ["video"], strength: 0.6, installed: true, usable: true, hint: null };
+  V.tools = { ...tools, methods: [...tools.methods, relay] };
+  up = J(V.plan("relayvsr", 2, 768, 768, "video"));
+  assert.deepStrictEqual([up.method, up.scales, up.size, up.usable], ["relayvsr", [2], [1536, 1536], true]);
+  assert.deepStrictEqual(J(V.plan("relayvsr", 2, 768, 768)), up);              // 種類なし(編集タブ)は動画と同じ
+  up = J(V.plan("relayvsr", 2, 768, 768, "image"));
+  assert.deepStrictEqual([up.method, up.scale, up.usable], [null, 1, false]);
+  assert.deepStrictEqual([V.pickMethod("video"), V.pickMethod("image"), V.pickMethod()], ["relayvsr", "auto", "relayvsr"]);
+  assert.deepStrictEqual([V.strengthOf("relayvsr"), V.strengthOf("realesrgan"), V.strengthOf("auto")], [0.6, null, null]);     // 選んでいなければサーバの既定
+  V.pref.strength = 0.8;
+  V.remember();
+  assert.deepStrictEqual(env.calls.pop()[2], JSON.stringify({ method: "relayvsr", scale: 2, strength: 0.8 }));
+  assert.strictEqual(V.strengthOf("relayvsr"), 0.8);
+  assert.strictEqual(load("ja", JSON.stringify({ method: "relayvsr", scale: 2, strength: 0.4 })).U.pref.strength, 0.4);
+  assert.strictEqual(V.tagText({ method: "relayvsr", scale: 2, strength: 0.8 }), "×2 RelayVSR(動画専用・高画質・2 倍)  強さ 0.8");
+  assert.strictEqual(V.tagText({ method: "realesrgan", scale: 4 }), "×4 Real-ESRGAN(アニメ向け)");
+  assert.match(V.slowText("relayvsr"), /動画専用/);
+  assert.strictEqual(V.slowText("realesrgan"), "");
+  assert.match(V.noAutoText(), /RelayVSR を選びません/);
+  assert.strictEqual(V.noAutoText("image"), "拡大の方式が入っていません。下の「入れる」で入れてください");      // 画像では選べない方式を勧めない
+  env.confirmed = false;                                                   // 約 13GB の取得は、先に大きさを確かめる
+  await V.install("relayvsr");
+  assert.deepStrictEqual([env.calls, env.confirms], [[], 1]);
+  env.confirmed = true;
+  env.answer = { ...V.tools, installing: "relayvsr" };
+  await V.install("relayvsr");
+  assert.deepStrictEqual(env.calls.pop(), ["POST", "/api/upscale/tools/install", { method: "relayvsr", accept_license: false }]);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
-VIEWER_IDS = ("vup", "vup-panel", "vup-scale", "vup-method", "vup-note", "vup-tools", "vup-go", "vup-stop", "vup-prog")
+VIEWER_IDS = ("vup", "vup-panel", "vup-scale", "vup-method", "vup-strength-box", "vup-strength", "vup-note", "vup-tools", "vup-go", "vup-stop", "vup-prog")
 
 
 class ViewerUpscaleTest(unittest.TestCase):
@@ -162,7 +192,7 @@ class ViewerUpscaleTest(unittest.TestCase):
         始めたタブのビューアで新しい生成物(outputs[0])を開く。中止は POST /api/jobs/{id}/cancel。"""
         g = self.gallery
         self.assertIn("fetch(`/api/gallery/${encodeURIComponent(item.id)}/upscale`, { method: \"POST\"", g)
-        self.assertIn("JSON.stringify({ method: c.method, scale: c.scale, tab })", g)
+        self.assertIn("JSON.stringify({ method: c.method, scale: c.scale, strength: c.strength ?? undefined, tab })", g)
         self.assertIn("fetch(`/api/jobs/${cur.id}`, { headers: langHeaders() })", g)
         self.assertIn("setTimeout(pollUpscale, 1000)", g)
         self.assertIn("fetch(`/api/jobs/${j.id}/cancel`, { method: \"POST\"", g)

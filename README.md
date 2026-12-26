@@ -294,7 +294,7 @@ cd h3-creator-studio
 | オプション | 意味 |
 |---|---|
 | `--no-models` | 環境だけ作る。モデルは後で(もう一度 setup を実行すると取得する) |
-| `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2`。`upscale-rtxvsr` は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
+| `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2` / `upscale-relayvsr`。`upscale-rtxvsr` は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
 | `--llm` | 同梱 LLM(約 5GB)と、画像・音声を読む投影ファイル(約 0.56GB。MV の「画像から作る」「曲から作る」用)も先に取得する。付けなくても、最初に使うときに取得する |
 | `--llm-model e4b`/`12b`/`26b-a4b` | 同梱 LLM のモデルを選んで取得する(下の「[同梱 LLM(Gemma 4)を入れる](#同梱-llmgemma-4を入れる)」)。`studio.local.toml` の `[llm] model` に書く |
 | `--no-mv` | MV タブの音声処理(Demucs・librosa、CPU 版 torch。ダウンロード約 0.3〜0.4GB、ディスク約 1.3GB)を入れない(既定では `components/mvtools/` に入れる)。`--only mvtools` でこれだけ。`--mv` は以前の名残で、付けても何も変わらない |
@@ -650,7 +650,7 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 - 操作のたびに **プレビュー**(短辺 480 の軽い MP4)を作り直す。作っている間は動画がぼけて、進みが出る。続けて操作すると、作りかけは中止して新しく作る。「プレビューは古い版です」と出たら、**作り直す** を押す。
 - **書き出し** は元の解像度の MP4(`outputs/video/edit_<ID>.mp4`。2 回目以降は `_2`…)で、ギャラリーに載る。数分かかることがある(進みが出る)。プレビューの下の「最後に書き出した動画」から保存でき、他のタブの入力欄にも落とせる。
 - 出力の寸法とフレームレートは、**先頭のクリップ** に合わせる(画像だけなら 1024×576・24fps)。大きさの違う動画は、縮めて黒い縁を付ける。
-- **拡大(AI アップスケール)**: 左の欄のいちばん下で **大きさ**(元のまま / 2 倍 / 3 倍 / 4 倍)と **方式** を選ぶと、書き出しのときだけ AI で解像度を上げる(プレビューには掛からない)。方式は **Real-ESRGAN(アニメ向け)**(どの GPU でも。線がくっきりして、アニメ・イラスト調に向く)と **RTX Video Super Resolution**(NVIDIA RTX 20 以降・ドライバ 570 以降。元に忠実で、実写調に向く。NVIDIA の独自ライセンスなので同梱せず、利用条件に同意して入れる)と **SeedVR2(高画質・時間がかかります)**(NVIDIA の GPU・VRAM 6GB 以上。拡散モデルで細部を描き足す。いちばんきれいだが時間がかかる)。どれも任意導入で、欄の **入れる** ボタンか `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license` / `.\setup.bat --only upscale-seedvr2`(Linux は `./setup.sh --only ...`)。長辺は 3840px まで。元の大きさの動画もギャラリーに残る。小さく何通りも作って、よいテイクだけを拡大するのが速い。詳しくは docs/USAGE.md の「拡大(AI アップスケール)」。
+- **拡大(AI アップスケール)**: 左の欄のいちばん下で **大きさ**(元のまま / 2 倍 / 3 倍 / 4 倍)と **方式** を選ぶと、書き出しのときだけ AI で解像度を上げる(プレビューには掛からない)。方式は **Real-ESRGAN(アニメ向け)**(どの GPU でも。線がくっきりして、アニメ・イラスト調に向く)と **RTX Video Super Resolution**(NVIDIA RTX 20 以降・ドライバ 570 以降。元に忠実で、実写調に向く。NVIDIA の独自ライセンスなので同梱せず、利用条件に同意して入れる)と **SeedVR2(高画質・時間がかかります)**(NVIDIA の GPU・VRAM 6GB 以上。拡散モデルで細部を描き足す。いちばんきれいだが時間がかかる)と **RelayVSR(動画専用・高画質・2 倍)**(NVIDIA RTX 30 以降・VRAM 8GB 以上。動画の前後のコマを見ながら細部を描き足す。描き足す強さを選べる。約 13GB)。どれも任意導入で、欄の **入れる** ボタンか `.\setup.bat --only upscale-realesrgan` / `.\setup.bat --only upscale-rtxvsr --accept-nvidia-license` / `.\setup.bat --only upscale-seedvr2` / `.\setup.bat --only upscale-relayvsr`(Linux は `./setup.sh --only ...`)。長辺は 3840px まで。元の大きさの動画もギャラリーに残る。小さく何通りも作って、よいテイクだけを拡大するのが速い。詳しくは docs/USAGE.md の「拡大(AI アップスケール)」。
 
 **元に戻す / やり直す**: 操作 1 回が 1 段(最大 100 段)。管理役を再起動しても、戻せる。
 
@@ -850,7 +850,7 @@ Claude Code・Claude Desktop などの AI エージェントから、言葉の�
 | `[mv]` の `tools_python` | MV の音声処理(Demucs・librosa)を動かす Python。空なら setup が作る `components/mvtools/.venv` |
 | `[mv]` の `device` | ボーカル分離の場所。既定 `cpu`(GPU の生成と並行に動く) |
 | `[mv]` の `subtitle_font` | ショート動画のセリフのテロップ(字幕)の字体。空なら Noto Sans CJK JP(無ければ libass が同じ文字を持つ字体に置き換える。Windows は `"Meiryo"` など) |
-| `[upscale]` の `tools_dir` / `max_edge` / `rtxvsr_quality` | 編集タブの拡大(AI アップスケール)の道具の場所(既定 `components/upscale`)/ 拡大後の長辺の上限(既定 3840px)/ RTX Video Super Resolution の品質(既定 `ULTRA`) |
+| `[upscale]` の `tools_dir` / `max_edge` / `rtxvsr_quality` / `relayvsr_strength` | 編集タブの拡大(AI アップスケール)の道具の場所(既定 `components/upscale`)/ 拡大後の長辺の上限(既定 3840px)/ RTX Video Super Resolution の品質(既定 `ULTRA`)/ RelayVSR が細部を描き足す強さ(0〜1。既定 0.6) |
 
 エンジンの名前は `h3` / `h3image` / `ace` / `aivis`。
 

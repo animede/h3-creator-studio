@@ -605,8 +605,9 @@ async def extract_frame(media_id: str, t: Optional[float] = None) -> dict:
 
 
 async def upscale_media(media_id: str, scale: int = 2, method: str = "auto") -> dict:
-    """Upscale a finished image or video in the gallery (scale 2 or 4; method "auto" picks the installed upscaler). Returns the
-    job (JSON); follow it with get_job. The result is added to the gallery as a new item."""
+    """Upscale a finished image or video in the gallery (scale 2 or 4; method "auto" picks the installed upscaler;
+    "relayvsr" = high quality but slow, videos only, scale 2 only). Returns the job (JSON); follow it with get_job. The result is
+    added to the gallery as a new item."""
     r = await client.call("POST", f"/api/gallery/{media_id}/upscale", json={"scale": int(scale), "method": method}, timeout=120.0)
     return {**job_view(r), "job_id": r.get("id") or r.get("job_id"), "status": r.get("status") or "queued"}
 

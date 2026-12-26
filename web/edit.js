@@ -209,7 +209,7 @@ const EDIT_LOGIC = (() => {
   // (生成物ビューアの「拡大」と共通)。auto は tools.auto_method に解決し、その方式で選べない倍率は 1(元のまま)に戻す
   const upscalePlan = (tools, method, scale, w, h) => UPSCALE.planFor(tools, method, scale, w, h);
   // 書き出し(POST /api/edit/{id}/export)に送る本文。倍率 1(元のまま)なら本文なし(undefined。今までと同じ呼び方)
-  const upscaleBody = (method, scale) => (Number(scale) > 1 ? { upscale: { method, scale: Number(scale) } } : undefined);
+  const upscaleBody = (method, scale, strength) => (Number(scale) > 1 ? { upscale: { method, scale: Number(scale), ...(typeof strength === "number" ? { strength } : {}) } } : undefined);
 
   // 「編集をクリア」: クリップ・境目・フェード・効果・曲を外した state(サーバの empty_state と同じ中身。大きさ・fps はサーバがクリップから決め直す)。曲の音量は設定なので残す
   function cleared(state) {
@@ -743,7 +743,7 @@ const EDIT_LOGIC = (() => {
   function renderUpscale() {
     const sel = ed("up-method"), sc = ed("up-scale"), job = view && view.job, st = view ? view.state : null, tools = UP.tools, pref = UP.pref;
     UP.fillMethods(sel);
-    sel.value = UP.method(pref.method) ? pref.method : "auto";
+    sel.value = UP.pickMethod("video");
     const plan = L.upscalePlan(tools, sel.value, pref.scale, st && st.width, st && st.height);
     for (const o of Array.from(sc.options || [])) o.disabled = o.value !== "1" && !plan.scales.includes(Number(o.value));
     sc.value = String(plan.scale);
@@ -751,21 +751,22 @@ const EDIT_LOGIC = (() => {
     const parts = [];
     if (UP.error) parts.push(UP.error);
     else if (!tools) parts.push(t("拡大の方式を調べています…"));
-    else if (!plan.method && sel.value === "auto") parts.push((UP.method("seedvr2") || {}).usable ? t("「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください")      // SeedVR2 だけ入っている
-      : t("拡大の方式が入っていません。下の「入れる」で入れてください"));
+    else if (!plan.method && sel.value === "auto") parts.push(UP.noAutoText());
     else if (plan.scale > 1 && plan.size) {
       parts.push(`${st.width}×${st.height} → ${plan.size[0]}×${plan.size[1]}` + (sel.value === "auto" ? `  ${UP.label(plan.method)}` : ""));
       if (plan.tooBig) parts.push(t("拡大後の長辺が {max}px を超えます", { max: tools.max_edge }));
       if (!plan.usable) parts.push(plan.hint || t("この方式はまだ使えません"));
       if (plan.method === "rtxvsr" && !(UP.method("rtxvsr") || {}).installed) parts.push(t("NVIDIA の利用条件に同意して入れる方式です"));      // 入れる前の案内
-      if (plan.method === "seedvr2") parts.push(t("細部を描き足す高画質の方式です。時間がかかり(GPU によっては数十分〜数時間)、拡大の間は GPU を使うほかの生成が待ちになります"));
+      if (UP.slowText(plan.method)) parts.push(UP.slowText(plan.method));
     } else if (st && st.width) parts.push(t("{w}×{h}(元のまま)", { w: st.width, h: st.height }));
+    UP.renderStrength(ed("up-strength-box"), ed("up-strength"), plan);
     ed("up-note").textContent = parts.join(" ");
     UP.renderTools(ed("up-tools"));        // 道具の欄: 入っていない方式ごとに「入れる」。導入中はその進み、失敗の理由も
     ed("upscale").disabled = !view || working || !!(job && job.kind === "edit.export");
     return plan.scale > 1 && (plan.tooBig || !plan.usable);
   }
   ed("up-scale").onchange = () => { UP.pref.scale = Number(ed("up-scale").value) || 1; UP.remember(); renderFoot(); };
+  ed("up-strength").onchange = () => { UP.pref.strength = Number(ed("up-strength").value); UP.remember(); renderFoot(); };
   ed("up-method").onchange = () => { UP.pref.method = ed("up-method").value || "auto"; UP.remember(); renderFoot(); };
 
   // ---- ドロップ ----
@@ -986,7 +987,7 @@ const EDIT_LOGIC = (() => {
     }
     const up = o.params && o.params.upscale;        // 拡大して書き出したもの: 寸法の後ろに「×2 Real-ESRGAN(アニメ向け)」の印
     ed("out-info").replaceChildren([o.width ? `${o.width}×${o.height}` : "", o.duration_s ? fmtSec(o.duration_s) : ""].filter(Boolean).join("  "),
-      ...(up ? [el("span", "tag ext edtag", `×${up.scale} ${UP.label(up.method)}`)] : []));
+      ...(up ? [el("span", "tag ext edtag", UP.tagText(up))] : []));
     ed("out-save").href = o.url;
     ed("out-save").download = o.filename || "";
   }
@@ -1082,7 +1083,7 @@ const EDIT_LOGIC = (() => {
     renderSel();
     mutate((v) => L.cleared(v.state));
   };
-  ed("export").onclick = () => work(async (id) => api(`/api/edit/${id}/export`, "POST", L.upscaleBody(ed("up-method").value, ed("up-scale").value)), false);      // 倍率 1 なら本文なし(今までと同じ)
+  ed("export").onclick = () => work(async (id) => api(`/api/edit/${id}/export`, "POST", L.upscaleBody(ed("up-method").value, ed("up-scale").value, UP.strengthOf(ed("up-method").value))), false);      // 倍率 1 なら本文なし(今までと同じ)
 
   // ---- 右下: 編集プロジェクトの一覧(履歴の欄。ギャラリーに切り替え可) ----
 

@@ -162,6 +162,8 @@ assert.strictEqual(L.upscaleBody("auto", 1), undefined);
 assert.strictEqual(L.upscaleBody("auto", "1"), undefined);
 assert.deepStrictEqual(L.upscaleBody("auto", "2"), { upscale: { method: "auto", scale: 2 } });
 assert.deepStrictEqual(L.upscaleBody("rtxvsr", 4), { upscale: { method: "rtxvsr", scale: 4 } });
+assert.deepStrictEqual(L.upscaleBody("rtxvsr", 4, null), { upscale: { method: "rtxvsr", scale: 4 } });
+assert.deepStrictEqual(L.upscaleBody("relayvsr", 2, 0.8), { upscale: { method: "relayvsr", scale: 2, strength: 0.8 } });
 const tools = { methods: [{ id: "rtxvsr", scales: [2, 3, 4], installed: false, usable: false, hint: "入っていません" },
   { id: "realesrgan", scales: [2, 4], installed: true, usable: true, hint: null }], default: "auto", auto_method: "realesrgan", installing: null, max_edge: 3840 };
 let up = L.upscalePlan(tools, "auto", 2, 1024, 576);                 // auto はおすすめの方式に解決する
@@ -234,7 +236,7 @@ class EditPageTest(unittest.TestCase):
     def test_upscale_uses_the_tools_api_and_sends_the_body_at_export(self):
         """拡大(AI アップスケール): 道具の様子は GET /api/upscale/tools、導入は POST /api/upscale/tools/install(RTX VSR は accept_license: true)、
         書き出しは POST /api/edit/{id}/export の本文 {upscale: {method, scale}}(倍率 1 なら本文なし = 今までと同じ)。選びは localStorage の edit-upscale に覚える。"""
-        for i in ("ed-upscale", "ed-up-scale", "ed-up-method", "ed-up-note", "ed-up-tools"):
+        for i in ("ed-upscale", "ed-up-scale", "ed-up-method", "ed-up-strength-box", "ed-up-strength", "ed-up-note", "ed-up-tools"):
             self.assertIn(i, self.ids)
         scale_sel = self.html[self.html.index('id="ed-up-scale"'):self.html.index('id="ed-up-method"')]
         for v in ("1", "2", "3", "4"):
@@ -250,7 +252,7 @@ class EditPageTest(unittest.TestCase):
         for call in ("UP.load()", 'UP.renderTools(ed("up-tools"))', 'UP.fillMethods(sel)', "UP.remember()", "UP.onChange("):
             self.assertIn(call, self.js)
         self.assertEqual(re.findall(r'["`](/api/upscale[^"`]*)["`]', self.js), [])          # 編集タブは道具の API を直に呼ばない
-        self.assertIn('api(`/api/edit/${id}/export`, "POST", L.upscaleBody(ed("up-method").value, ed("up-scale").value))', self.js)
+        self.assertIn('api(`/api/edit/${id}/export`, "POST", L.upscaleBody(ed("up-method").value, ed("up-scale").value, UP.strengthOf(ed("up-method").value)))', self.js)
 
     def test_edit_js_is_loaded_after_the_shared_scripts(self):
         order = re.findall(r'<script src="([\w.]+)"></script>', self.html)

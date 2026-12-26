@@ -7,7 +7,7 @@ POST /api/gallery/{id}/upscale(main.py)が plan() で検証し(方式・倍率�
   動画: outputs/video/<元の名前>_x<倍率>.mp4(アップロード outputs/uploads/<uuid>.mp4 の拡大も outputs/video/ に置く)。作業は outputs/upscale/<ジョブの ID>
   画像: outputs/image/<元の名前>_x<倍率>.png
 どちらも前のものを上書きしない(_2、_3…)。結果はギャラリーに新しい生成物として載せ、params.upscale に方式・倍率・元の生成物の ID を残す。
-params は {"output_id", "kind": "video" / "image", "method"(resolve 済みの方式), "scale", "width", "height"(拡大後), "fps"}。
+params は {"output_id", "kind": "video" / "image", "method"(resolve 済みの方式), "scale", "width", "height"(拡大後), "fps"}(RelayVSR は "strength" も)。
 走っている(順番待ちの)間は、params の output_id で元の生成物が削除から守られる(main.py の _in_use がジョブの params の文字列を見る)。
 """
 import asyncio
@@ -47,7 +47,7 @@ def _size(value) -> int:
     return n
 
 
-def plan(ledger, rec: dict, method=upscale.AUTO, scale=None, settings=None, st: dict = None) -> dict:
+def plan(ledger, rec: dict, method=upscale.AUTO, scale=None, settings=None, st: dict = None, strength=None) -> dict:
     """API の指定(方式・倍率)を検証し、ジョブの params にする。不正・使えない・大きすぎれば ValueError(日本語。API は 400 にする)。
     方式の使えるか・倍率・長辺の上限は upscale.resolve。寸法(とコマ率)は台帳の値で、無ければ動画は ffprobe で読む。止まる処理(nvidia-smi・ffprobe)。"""
     kind = rec.get("kind")
@@ -63,7 +63,8 @@ def plan(ledger, rec: dict, method=upscale.AUTO, scale=None, settings=None, st: 
     if not width or not height:
         raise ValueError(MSG_NO_SIZE)
     method = upscale.AUTO if method in (None, "") else method
-    resolved = upscale.resolve(settings, method, scale, int(width), int(height), upscale.max_edge(settings), st=st, kind=kind)
+    resolved = upscale.resolve(settings, method, scale, int(width), int(height), upscale.max_edge(settings), st=st, kind=kind,
+                               strength=strength)
     if resolved is None:                 # 倍率 1(拡大しない)・倍率なし。ここでは拡大だけをするので、倍率の誤り
         raise ValueError(MSG_SCALE)
     try:
@@ -83,9 +84,13 @@ def normalize(kind: str, params: dict, ledger=None) -> dict:
     if media_kind not in KINDS or (rec is not None and rec["kind"] != media_kind):
         raise ValueError(MSG_ONLY_MEDIA)
     # 方式・倍率の形は編集の書き出しと同じ検証(寸法は plan が resolve で出した拡大後の値を、そのまま受ける)
-    up = upscale.check_params({"method": params.get("method"), "scale": params.get("scale")}, {"width": 0, "height": 0})
+    up = upscale.check_params({"method": params.get("method"), "scale": params.get("scale"), "strength": params.get("strength")}, {"width": 0, "height": 0})
     out = {"output_id": oid, "kind": media_kind, "method": up["method"], "scale": up["scale"],
            "width": _size(params.get("width")), "height": _size(params.get("height")), "fps": None}
+    if media_kind not in upscale.METHODS[up["method"]].get("kinds", upscale.KINDS):
+        raise ValueError(f"{upscale.short_label(up['method'])} は動画だけに使えます。画像はほかの方式を選んでください")
+    if "strength" in up:
+        out["strength"] = up["strength"]
     if media_kind == "video":
         try:
             fps = float(params.get("fps") or FPS_DEFAULT)
@@ -119,9 +124,11 @@ def work_dir(outputs_dir, job_id: str) -> Path:
     return Path(outputs_dir) / upscale.WORK_DIRNAME / job_id
 
 
-def _runner(job: Job, kind: str, method: str, src: Path, dst: Path, scale: int, fps, work: Path, size: tuple = None, free_mib=None):
+def _runner(job: Job, kind: str, method: str, src: Path, dst: Path, scale: int, fps, work: Path, size: tuple = None, free_mib=None,
+            strength=None):
     """方式の実行(止まる処理)を、引数を束ねた関数にする。道具の場所は設定(studio.config.settings)から。
-    size は拡大後の (幅, 高さ)、free_mib は gpu_session が測った空き VRAM(どちらも SeedVR2 だけが使う)。"""
+    size は拡大後の (幅, 高さ)、free_mib は gpu_session が測った空き VRAM(SeedVR2 と RelayVSR が使う)、
+    strength は描き足す細部の強さ(RelayVSR だけが使う。動画だけの方式なので、画像では plan が断っている)。"""
     if kind == "image":
         def run_image() -> Path:
             # GIF・BMP や向きの付いた JPEG は、向きを直した PNG にしてから(SeedVR2 はグレーや 16 ビットの画像も 8 ビットの RGB にしてから)
@@ -143,6 +150,10 @@ def _runner(job: Job, kind: str, method: str, src: Path, dst: Path, scale: int, 
     if method == "seedvr2":
         return functools.partial(upscale.run_seedvr2, job, upscale.seedvr2_python(), upscale.seedvr2_repo(), upscale.seedvr2_models(), src, dst,
                                  scale, fps, work, ffmpeg, _procs, size[0], size[1], free_mib=free_mib, audio=audio)
+    if method == "relayvsr":
+        home = upscale.relayvsr_home()
+        return functools.partial(upscale.run_relayvsr, job, upscale.relayvsr.python_of(home), home, src, dst, scale, fps, work, ffmpeg, _procs,
+                                 upscale.relayvsr_strength() if strength is None else strength, free_mib=free_mib, audio=audio)
     return functools.partial(upscale.run_rtxvsr, job, upscale.rtxvsr_python(), src, dst, scale, fps, work, ffmpeg, _procs, upscale.rtxvsr_quality(),
                              audio=audio)
 
@@ -170,13 +181,14 @@ async def run(job: Job, ctx: Ctx) -> None:
         async with upscale.gpu_session(job, ctx, method) as session:
             dst = upscale.upscaled_path(Path(ctx.outputs_dir) / kind / f"{src.stem}.{ext}", scale, _taken)     # 名前は走り出す時に決める(待つ間に増えるので)
             _taken.add(dst)
-            await _in_thread(job, _runner(job, kind, method, src, dst, scale, p.get("fps"), work, (p["width"], p["height"]), session.free_mib))
+            await _in_thread(job, _runner(job, kind, method, src, dst, scale, p.get("fps"), work, (p["width"], p["height"]), session.free_mib,
+                                          p.get("strength")))
         if job.cancel_requested:
             raise JobCancelled()
         job.progress, job.message = 0.99, MSG_REGISTER
         # 動画は実際の寸法で載せる(SeedVR2 は寸法を丸めることがある)。画像は台帳がファイルから読む
         width, height = (await asyncio.to_thread(upscale.output_size, dst, p["width"], p["height"])) if kind == "video" else (p["width"], p["height"])
-        params = {"upscale": {"method": method, "scale": scale, "source_output_id": rec["id"]}, "source_filename": rec.get("filename")}
+        params = {"upscale": {**upscale.shown_params(p), "source_output_id": rec["id"]}, "source_filename": rec.get("filename")}
         rec2 = await asyncio.to_thread(ctx.ledger.add_output, kind, dst, job.tab, job.id, _filename(rec, src, scale, ext), params,
                                        width=width, height=height, duration_s=rec.get("duration_s") if kind == "video" else None,
                                        fps=p.get("fps") if kind == "video" else None)
@@ -193,8 +205,8 @@ async def run(job: Job, ctx: Ctx) -> None:
 
 
 def record(params: dict) -> dict:
-    """台帳(jobs 表)に残す params: 元の生成物・方式・倍率だけ。"""
-    return {"output_id": params.get("output_id"), "method": params.get("method"), "scale": params.get("scale")}
+    """台帳(jobs 表)に残す params: 元の生成物・方式・倍率(と、あれば細部の強さ)だけ。"""
+    return {"output_id": params.get("output_id"), **upscale.shown_params(params)}
 
 
 HANDLERS = {

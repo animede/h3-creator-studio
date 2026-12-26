@@ -176,7 +176,7 @@ function renderViewer() {
   const sec = item.params && item.params.result && item.params.result.generation_seconds;
   if (sec) info.push(t("生成 {time}", { time: fmtSec(sec) }));
   const up = p.upscale;          // 拡大して作ったもの: 寸法などの後ろに「×2 Real-ESRGAN(アニメ向け)」の印(編集タブの書き出しと同じ)
-  const tag = up ? el("span", "tag ext edtag", `×${up.scale} ${UPSCALE.label(up.method)}`) : null;
+  const tag = up ? el("span", "tag ext edtag", UPSCALE.tagText(up)) : null;
   if (tag && p.source_filename) tag.title = t("拡大の元: {name}", { name: p.source_filename });
   if (up && !UPSCALE.tools && !UPSCALE.error) UPSCALE.load();      // 方式の名前は、道具の様子を読んでから(読めたら描き直す)
   $("vinfo").replaceChildren(info.join("  "), ...(tag ? [tag] : []));
@@ -205,12 +205,12 @@ const canUpscale = (item) => !!item && UP_KINDS.includes(item.kind);
 // いまの選び(方式・倍率)。倍率は 2〜4(覚えた倍率が 2 未満なら 2)。その方式に無い倍率は、近いもの(同じ近さなら小さいほう)にする
 function upscaleChoice(item) {
   const U = UPSCALE, sel = $("vup-method");
-  U.fillMethods(sel);
-  sel.value = U.method(U.pref.method) ? U.pref.method : "auto";
+  U.fillMethods(sel, item.kind);
+  sel.value = U.pickMethod(item.kind);
   const want = Math.min(4, Math.max(2, Math.round(Number(U.pref.scale) || 2)));
   const scales = U.plan(sel.value, want, item.width, item.height, item.kind).scales;
   const scale = !scales.length || scales.includes(want) ? want : scales.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
-  return { method: sel.value, scale, scales, plan: U.plan(sel.value, scale, item.width, item.height, item.kind) };
+  return { method: sel.value, scale, scales, strength: U.strengthOf(sel.value), plan: U.plan(sel.value, scale, item.width, item.height, item.kind) };
 }
 
 // 「拡大」のボタンと欄(動画・画像のときだけ)。欄の中身は、見ている生成物の寸法と、道具の様子から
@@ -227,16 +227,16 @@ function renderUpscalePanel(item) {
   const parts = [];
   if (U.error) parts.push(U.error);
   else if (!tools) parts.push(t("拡大の方式を調べています…"));
-  else if (!plan.method && c.method === "auto") parts.push((U.method("seedvr2") || {}).usable ? t("「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください")      // SeedVR2 だけ入っている
-    : t("拡大の方式が入っていません。下の「入れる」で入れてください"));
+  else if (!plan.method && c.method === "auto") parts.push(U.noAutoText(item.kind));
   else if (plan.method) {
     const how = c.method === "auto" ? U.label(plan.method) : "";       // おすすめ(自動)のときは、使う方式の名前も
     parts.push(plan.size && plan.scale > 1 ? `${item.width}×${item.height} → ${plan.size[0]}×${plan.size[1]}` + (how ? `  ${how}` : "") : how);
     if (plan.tooBig) parts.push(t("拡大後の長辺が {max}px を超えます", { max: tools.max_edge }));
     if (!plan.usable) parts.push(plan.hint || t("この方式はまだ使えません"));
     if (plan.method === "rtxvsr" && !(U.method("rtxvsr") || {}).installed) parts.push(t("NVIDIA の利用条件に同意して入れる方式です"));      // 入れる前の案内
-    if (plan.method === "seedvr2") parts.push(t("細部を描き足す高画質の方式です。時間がかかり(GPU によっては数十分〜数時間)、拡大の間は GPU を使うほかの生成が待ちになります"));
+    if (U.slowText(plan.method)) parts.push(U.slowText(plan.method));
   }
+  U.renderStrength($("vup-strength-box"), $("vup-strength"), plan);
   $("vup-note").textContent = parts.filter(Boolean).join(" ");
   U.renderTools($("vup-tools"));        // 入っていない方式ごとに「入れる」。導入中はその進み、失敗の理由も
   vup.blocked = !plan.method || plan.scale < 2 || plan.tooBig || !plan.usable;
@@ -271,7 +271,7 @@ async function startUpscale() {
   renderUpscaleProgress();
   try {
     const r = await fetch(`/api/gallery/${encodeURIComponent(item.id)}/upscale`, { method: "POST", headers: langHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ method: c.method, scale: c.scale, tab }) });
+      body: JSON.stringify({ method: c.method, scale: c.scale, strength: c.strength ?? undefined, tab }) });
     const js = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(typeof js.detail === "string" ? js.detail : r.status === 422 ? t("入力を確認してください") : t("通信に失敗しました({status})", { status: r.status }));
     vup.job = { ...vup.job, id: js.id };
@@ -331,6 +331,7 @@ $("vup-stop").onclick = async () => {
   try { await fetch(`/api/jobs/${j.id}/cancel`, { method: "POST", headers: langHeaders() }); } catch (e) { /* 次の周で状態が分かる */ }
 };
 $("vup-scale").onchange = () => { UPSCALE.pref.scale = Number($("vup-scale").value) || 2; UPSCALE.remember(); renderUpscalePanel(currentItem()); };
+$("vup-strength").onchange = () => { UPSCALE.pref.strength = Number($("vup-strength").value); UPSCALE.remember(); renderUpscalePanel(currentItem()); };
 $("vup-method").onchange = () => { UPSCALE.pref.method = $("vup-method").value || "auto"; UPSCALE.remember(); renderUpscalePanel(currentItem()); };
 UPSCALE.onChange(() => { if (!studio.own[studio.tab]) renderViewer(); });      // 道具の様子が変わった(読めた・導入が進んだ): 欄と、拡大の印の方式の名前を描き直す
 

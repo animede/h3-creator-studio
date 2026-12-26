@@ -3,7 +3,7 @@
 """AI 拡大(2 倍・3 倍・4 倍。v1.3.0)。方式の一覧・使えるかの判定・倍率の検証・拡大の実行をここにまとめる。
 使う口は 2 つ: 編集タブの書き出し(handlers/edit.py)と、ギャラリーの動画・画像を 1 つ直接拡大するジョブ(handlers/upscale.py の upscale.output)。
 
-方式は 3 つ。どれも任意の道具で、編集タブの「入れる」(scripts/setup.py --only upscale-<方式>)で <tools_dir>(既定 components/upscale)に入れる。
+方式は 4 つ。どれも任意の道具で、編集タブの「入れる」(scripts/setup.py --only upscale-<方式>)で <tools_dir>(既定 components/upscale)に入れる。
   realesrgan : Real-ESRGAN ncnn-vulkan(Vulkan の動く GPU なら何でも。アニメ向けの realesr-animevideov3 だけ使う)。
                書き出した MP4 → ffmpeg でコマを PNG に → 実行ファイルがフォルダごと拡大 → ffmpeg で元の音声を付けて MP4
   rtxvsr     : NVIDIA RTX Video Super Resolution(PyPI の nvidia-vfx。NVIDIA の利用条件に同意が要るので同梱しない。画面で同意して入れる)。
@@ -14,6 +14,10 @@
                VRAM 6GB 以上。scripts/upscale_seedvr2.py を道具の venv の Python で(cwd は repo)動かす。速さと VRAM は走る直前の空き VRAM と
                出力の画素数で段階を選ぶ(seedvr2_args)。きれいだが遅い(512² → 1024² の 124 コマで 48GB なら約 1 分、24GB なら約 2 分半)ので、
                auto では選ばない。CLI の動画には音声が無いので、ffmpeg で元の動画から付ける
+  relayvsr   : RelayVSR(動画だけ・2 倍だけ。拡散モデルが 15 コマごとの基準のコマを描き、小さなモデルが間のコマを作る。Apache-2.0。推論のコードは
+               scripts/relayvsr/ に同梱)。<tools_dir>/relayvsr に .venv と 8bit にした重み(終わりで約 12GB)。NVIDIA の RTX 30 以降と VRAM 8GB 以上。
+               scripts/upscale_relayvsr.py を道具の venv の Python で動かし、音声は ffmpeg で元の動画から付ける。描き足す細部の強さ(strength、0〜1)を
+               選べる。版・置き場所・メモリの見積もりは studio/relayvsr.py。時間がかかるので auto では選ばない
 "auto" は、使える方式のうち rtxvsr → realesrgan の順で先のもの。
 
 実行(run_*)は止まる処理なので、ハンドラが asyncio.to_thread で呼ぶ。走っている子プロセスは procs[ジョブの ID] に入れ、ハンドラの中止の口
@@ -36,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import config, gpu, media, mv_audio
+from . import config, gpu, media, mv_audio, relayvsr
 from .jobs import JobCancelled, JobFailed
 
 log = logging.getLogger("studio.upscale")
@@ -45,7 +49,8 @@ AUTO = "auto"
 MAX_EDGE_DEFAULT = 3840
 RTXVSR_QUALITY_DEFAULT = "ULTRA"
 NVIDIA_LICENSE_URL = "https://pypi.org/project/nvidia-vfx/"
-# id → 画面の名前(ja / en)、倍率、同意の要る利用条件、道具の名前、setup の --only の対象、setup に足す引数
+KINDS = ("video", "image")
+# id → 画面の名前(ja / en)、倍率、同意の要る利用条件、道具の名前、setup の --only の対象、setup に足す引数、(あれば)使える種類(既定は動画と画像)
 METHODS = OrderedDict([
     ("realesrgan", {"ja": "Real-ESRGAN(アニメ向け)", "en": "Real-ESRGAN (anime)", "scales": (2, 3, 4), "license_url": None,
                     "tool": "realesrgan", "target": "upscale-realesrgan", "install_args": ()}),
@@ -53,8 +58,11 @@ METHODS = OrderedDict([
                 "tool": "rtxvsr", "target": "upscale-rtxvsr", "install_args": ("--accept-nvidia-license",)}),
     ("seedvr2", {"ja": "SeedVR2(高画質・時間がかかります)", "en": "SeedVR2 (high quality, slow)", "scales": (2, 3, 4), "license_url": None,
                  "tool": "seedvr2", "target": "upscale-seedvr2", "install_args": ()}),
+    ("relayvsr", {"ja": "RelayVSR(動画専用・高画質・2 倍)", "en": "RelayVSR (video only, high quality, 2×)", "scales": (relayvsr.SCALE,), "license_url": None,
+                  "tool": "relayvsr", "target": "upscale-relayvsr", "install_args": (), "kinds": ("video",)}),
 ])
-AUTO_ORDER = ("rtxvsr", "realesrgan")            # auto で先に選ぶ順(RTX VSR のほうが速く、きれい)。SeedVR2 は遅すぎるので、黙って選ばない
+AUTO_ORDER = ("rtxvsr", "realesrgan")            # auto で先に選ぶ順(RTX VSR のほうが速く、きれい)。SeedVR2 と RelayVSR は遅いので、黙って選ばない
+VACATE_METHODS = ("seedvr2", "relayvsr")          # VRAM を大きく使うので、始める前に GPU のエンジンと同梱 LLM を降ろす方式(gpu_session)
 REALESRGAN_RELEASE = {
     "linux": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip",
     "win32": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip",
@@ -111,6 +119,10 @@ SEEDVR2_UNKNOWN_FREE_MIB = 8 * 1024              # 空き VRAM が測れなけ�
 # これ未満の段は、PyTorch の確保を伸び縮みする区画にする(断片化で OOM にしない)。24GB の GPU で batch 29 は、20GB に絞ると既定の確保では
 # デコードで OOM、伸び縮みする区画なら通った(2026-11-29)。40GB 以上の段は CLI の既定(cudaMallocAsync)のまま(速さはそれで測った)
 SEEDVR2_EXPANDABLE_BELOW_GIB = 40
+RELAYVSR_SCRIPT = config.REPO_ROOT / "scripts" / "upscale_relayvsr.py"
+RELAYVSR_STALL_S = 1800                          # 初回は計算の部品の組み立てと重みの読み込みで、最初の進みの行まで時間がかかる
+RELAYVSR_LOADED, RELAYVSR_DONE = 0.03, 0.95      # 進みの範囲: 拡大の始まり・終わり(残りは音声を付ける段)
+RELAYVSR_OS_VRAM_GIB, RELAYVSR_OS_RAM_GIB = 0.8, 3.0      # ほかのアプリを閉じても空かない量の目安(総量から引いて、どうしても動かない大きさを先に断る)
 SEEDVR2_INPUTS = (".mp4", ".m4v", ".mov")        # OpenCV でコマ数をそのまま読める入れ物。ほか(webm など)は先に MP4 にしてから渡す
 POLL_S = 0.5                                     # 子プロセスの進みを見る間隔
 STALL_S = 600                                    # 進みがこれだけ止まったら、止まったと見て中止する(Vulkan のドライバが固まる、など)
@@ -120,6 +132,8 @@ MSG_WAIT_GPU = "GPU の生成が終わるのを待っています"
 MSG_WAIT_UPSCALE = "ほかの拡大が終わるのを待っています"
 MSG_VACATE = "GPU を空けています(ほかのエンジンを GPU から降ろします)"
 MSG_SEEDVR2_OOM = "拡大に失敗しました(SeedVR2): GPU のメモリが足りませんでした。大きさを下げるか、GPU を使うほかのアプリを閉じてください"
+MSG_RELAYVSR_OOM = "拡大に失敗しました(RelayVSR): GPU のメモリが足りませんでした。小さい動画で試すか、GPU を使うほかのアプリを閉じてください"
+MSG_RELAYVSR_RAM = "拡大に失敗しました(RelayVSR): PC のメモリ(RAM)が足りませんでした。小さい動画で試すか、ほかのアプリを閉じてください"
 WORK_DIRNAME = "upscale"                         # ギャラリーの拡大の作業フォルダ outputs/upscale/<ジョブの ID>(再起動のたびに丸ごと消す)
 IMAGE_INPUTS = (".png", ".jpg", ".jpeg", ".webp")   # Real-ESRGAN の実行ファイルがそのまま読める画像。ほかは PNG にしてから渡す
 AUDIO_COPY, AUDIO_AAC = "copy", "aac"            # 元の音声をそのまま写すか、AAC にし直すか(MP4 に入らない音声: webm の Vorbis など)
@@ -159,6 +173,19 @@ def max_edge(settings=None) -> int:
 
 def rtxvsr_quality(settings=None) -> str:
     return str(_cfg(_settings(settings)).get("rtxvsr_quality") or RTXVSR_QUALITY_DEFAULT).strip().upper() or RTXVSR_QUALITY_DEFAULT
+
+
+def relayvsr_strength(settings=None) -> float:
+    """[upscale] relayvsr_strength: 描き足す細部の強さの既定(0〜1)。読めない・範囲の外なら STRENGTH_DEFAULT。"""
+    try:
+        v = float(_cfg(_settings(settings)).get("relayvsr_strength", relayvsr.STRENGTH_DEFAULT))
+    except (TypeError, ValueError):
+        return relayvsr.STRENGTH_DEFAULT
+    return v if 0 <= v <= 1 else relayvsr.STRENGTH_DEFAULT
+
+
+def relayvsr_home(settings=None) -> Path:
+    return tools_dir(settings) / "relayvsr"
 
 
 def realesrgan_dir(settings=None) -> Path:
@@ -262,6 +289,44 @@ def seedvr2_gpu_ok(fields: Optional[list]) -> tuple:
     return True, None
 
 
+def relayvsr_gpu_ok(fields: Optional[list]) -> tuple:
+    """nvidia-smi の [name, driver_version, compute_cap, memory.total] から、RelayVSR が動く GPU か → (使えるか, 使えない理由(日本語)か None)。
+    NVIDIA の Ampere 以降(compute capability 8.0 以上)と VRAM 8GB 以上(8GB のノートで動くことを確かめた)。"""
+    if not fields or len(fields) < 4:
+        return False, "NVIDIA の GPU の情報を読めません(nvidia-smi が無いか古い)。RelayVSR は NVIDIA の GPU だけで使えます"
+    name, cap, total = str(fields[0]).strip(), str(fields[2]).strip(), str(fields[3]).strip()
+    try:
+        cap_value = float(cap)
+    except ValueError:
+        return False, f"GPU の世代(compute capability)を読めません: {cap}"
+    if cap_value < relayvsr.MIN_COMPUTE_CAP:
+        return False, f"{name} は RelayVSR に対応していません(RTX 30 以降の NVIDIA の GPU が要ります)"
+    try:
+        total_mib = int(float(total))
+    except ValueError:
+        return False, f"GPU のメモリの量を読めません: {total}"
+    if total_mib < relayvsr.MIN_VRAM_MIB:
+        return False, f"{name} の VRAM({total_mib / 1024:.1f}GB)では RelayVSR を動かせません(8GB 以上が要ります)"
+    return True, None
+
+
+def relayvsr_memory_problem(width: int, height: int, free_vram: float, avail_ram: float, home=None) -> Optional[str]:
+    """入力 width×height の動画を拡大するのに、VRAM(空き、バイト)か RAM(空き、バイト)が足りなければ、その理由(日本語)。足りれば None。"""
+    p = relayvsr.plan(relayvsr.tokens_of(width, height), free_vram, avail_ram, relayvsr.block_bytes(home))
+    if not p["vram_fits"]:
+        return (f"RelayVSR で {width}×{height} の動画を拡大するには、GPU のメモリの空きが約 {p['vram_need_gib']}GB 要ります(使えるのは約 {max(0.0, free_vram) / relayvsr.GIB:.1f}GB)。"
+                "小さい動画で試すか、ほかの方式を選んでください")
+    if not p["ram_fits"]:
+        return (f"RelayVSR で {width}×{height} の動画を拡大するには、PC のメモリ(RAM)の空きが約 {p['ram_need_gib']}GB 要ります(使えるのは約 {max(0.0, avail_ram) / relayvsr.GIB:.1f}GB)。"
+                "ほかのアプリを閉じるか、小さい動画で試すか、ほかの方式を選んでください")
+    return None
+
+
+def _total_ram() -> int:
+    import psutil      # 管理役の依存(gpu.py と同じ)
+    return int(psutil.virtual_memory().total)
+
+
 def _gpu_fields() -> Optional[list]:
     return gpu.smi_fields(SMI_FIELDS)
 
@@ -295,6 +360,18 @@ def status(settings=None, smi: Callable[[], Optional[list]] = None, plat: str = 
                 hint = (f"{label}の導入が途中で止まっています。拡大の欄の「入れる」でもう一度入れてください(続きから入れます)"
                         if seedvr2_dir(s).is_dir() else f"{label}が入っていません。拡大の欄の「入れる」で入れてください(約 7GB のダウンロードです)")
                 installable = True
+        elif m["tool"] == "relayvsr":
+            if fields == ():
+                fields = smi()
+            ok, reason = relayvsr_gpu_ok(fields)
+            home = relayvsr_home(s)
+            installed = not relayvsr.missing(home, plat)
+            if not ok:
+                hint = reason
+            elif not installed:
+                hint = (f"{label}の導入が途中で止まっています。拡大の欄の「入れる」でもう一度入れてください(続きから入れます)"
+                        if home.is_dir() else f"{label}が入っていません。拡大の欄の「入れる」で入れてください(約 13GB のダウンロードです)")
+                installable = True
         else:
             if fields == ():
                 fields = smi()
@@ -306,9 +383,19 @@ def status(settings=None, smi: Callable[[], Optional[list]] = None, plat: str = 
                 hint = f"{label}が入っていません。拡大の欄の「入れる」で入れてください(NVIDIA の利用条件への同意が要ります)"
                 installable = True
         out.append({"id": mid, "label": label, "label_en": m["en"], "scales": list(m["scales"]), "installed": installed,
-                    "usable": installed and hint is None, "installable": installable, "hint": hint, "license_url": m["license_url"]})
+                    "usable": installed and hint is None, "installable": installable, "hint": hint, "license_url": m["license_url"],
+                    "kinds": list(m.get("kinds", KINDS)), "strength": relayvsr_strength(s) if mid == "relayvsr" else None})
     usable = {x["id"] for x in out if x["usable"]}
-    return {"methods": out, "default": AUTO, "auto_method": next((mid for mid in AUTO_ORDER if mid in usable), None)}
+    return {"methods": out, "default": AUTO, "auto_method": next((mid for mid in AUTO_ORDER if mid in usable), None),
+            "vram_mib": _total_vram_mib(fields)}
+
+
+def _total_vram_mib(fields) -> Optional[int]:
+    """SMI_FIELDS の答えから、GPU のメモリの総量(MiB)。読めなければ None。"""
+    try:
+        return int(float(str(fields[3]).strip()))
+    except (TypeError, ValueError, IndexError):
+        return None
 
 
 def even_size(width: int, height: int) -> tuple:
@@ -316,9 +403,23 @@ def even_size(width: int, height: int) -> tuple:
     return int(width) - int(width) % 2, int(height) - int(height) % 2
 
 
-def resolve(settings, method, scale, width: int, height: int, max_edge_px: int = None, st: dict = None, kind: str = "video") -> Optional[dict]:
+def parse_strength(value, settings=None) -> float:
+    """描き足す細部の強さ(0〜1)。無ければ設定の既定。数でない・範囲の外なら ValueError。"""
+    if value in (None, ""):
+        return relayvsr_strength(settings)
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = -1.0
+    if not 0 <= v <= 1:              # nan もここで落ちる
+        raise ValueError("細部の強さは 0〜1 の数で指定してください")
+    return round(v, 2)
+
+
+def resolve(settings, method, scale, width: int, height: int, max_edge_px: int = None, st: dict = None, kind: str = "video", strength=None) -> Optional[dict]:
     """拡大の指定を検証し、{"method": 実際の方式, "scale", "width", "height"(拡大後)} にする。倍率 1 か方式なしなら None(拡大しない)。
-    不正・使えないなら ValueError(日本語)。st は status() の結果(渡さなければ調べる)。kind が video なら拡大後の寸法を偶数に切り下げる。"""
+    不正・使えないなら ValueError(日本語)。st は status() の結果(渡さなければ調べる)。kind が video なら拡大後の寸法を偶数に切り下げる。
+    strength は描き足す細部の強さ(relayvsr だけが使い、戻りにも足す。無ければ設定の既定)。"""
     if method in (None, "") or scale in (None, "", 1, "1"):
         return None
     try:
@@ -336,10 +437,14 @@ def resolve(settings, method, scale, width: int, height: int, max_edge_px: int =
         method = st.get("auto_method")
         if not method and by_id.get("seedvr2", {}).get("usable"):
             raise ValueError("「自動」は時間のかかる SeedVR2 を選びません。方式で SeedVR2 を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください")
+        if not method and kind != "image" and by_id.get("relayvsr", {}).get("usable"):          # 画像では選べないので勧めない
+            raise ValueError("「自動」は時間のかかる RelayVSR を選びません。方式で RelayVSR を選ぶか、Real-ESRGAN か RTX Video Super Resolution を入れてください")
         if not method:
             raise ValueError("拡大の方式が入っていません。拡大の欄の「入れる」で Real-ESRGAN か RTX Video Super Resolution を入れてください")
     elif not by_id[method]["usable"]:
         raise ValueError(by_id[method]["hint"] or f"{METHODS[method]['ja']}は使えません")
+    if kind not in METHODS[method].get("kinds", KINDS):
+        raise ValueError(f"{short_label(method)} は動画だけに使えます。画像はほかの方式を選んでください")
     if scale not in METHODS[method]["scales"]:
         raise ValueError(f"{METHODS[method]['ja']}の倍率は {' / '.join(map(str, METHODS[method]['scales']))} のいずれかです")
     w, h = int(width) * scale, int(height) * scale
@@ -348,7 +453,21 @@ def resolve(settings, method, scale, width: int, height: int, max_edge_px: int =
     limit = int(max_edge_px) if max_edge_px else max_edge(settings)
     if max(w, h) > limit:
         raise ValueError(f"拡大後の長辺が {limit}px を超えます({w}×{h})。大きさを下げてください")
-    return {"method": method, "scale": scale, "width": w, "height": h}
+    out = {"method": method, "scale": scale, "width": w, "height": h}
+    if method == "relayvsr":
+        out["strength"] = parse_strength(strength, settings)
+        if st.get("vram_mib"):           # この PC では、ほかのアプリを全部閉じても足りない大きさ(空きの量は、走る直前にもう一度確かめる)
+            problem = relayvsr_memory_problem(int(width), int(height), st["vram_mib"] * 1024 ** 2 - RELAYVSR_OS_VRAM_GIB * relayvsr.GIB,
+                                              _total_ram() - RELAYVSR_OS_RAM_GIB * relayvsr.GIB, relayvsr_home(settings))
+            if problem:
+                raise ValueError(problem)
+    return out
+
+
+def shown_params(up: dict) -> dict:
+    """生成物・台帳に残す拡大の指定: 方式・倍率と、あれば細部の強さ。"""
+    out = {"method": up.get("method"), "scale": int(up["scale"]) if up.get("scale") is not None else None}
+    return out if up.get("strength") is None else {**out, "strength": up["strength"]}
 
 
 def check_params(up, state: dict) -> dict:
@@ -364,7 +483,10 @@ def check_params(up, state: dict) -> dict:
         raise ValueError("拡大の倍率は 2 / 3 / 4 のいずれかです") from None
     if scale not in METHODS[method]["scales"]:
         raise ValueError(f"{METHODS[method]['ja']}の倍率は {' / '.join(map(str, METHODS[method]['scales']))} のいずれかです")
-    return {"method": method, "scale": scale, "width": int(state["width"]) * scale, "height": int(state["height"]) * scale}
+    out = {"method": method, "scale": scale, "width": int(state["width"]) * scale, "height": int(state["height"]) * scale}
+    if method == "relayvsr":
+        out["strength"] = parse_strength(up.get("strength"))
+    return out
 
 
 def gpu_busy(ctx) -> bool:
@@ -397,7 +519,7 @@ def short_label(method: str) -> str:
 
 @dataclass
 class GpuSession:
-    """gpu_session の中で、拡大の実行に渡すもの。free_mib は SeedVR2 のときだけ、GPU を空けた直後に測った空き VRAM(MiB。測れなければ None)。"""
+    """gpu_session の中で、拡大の実行に渡すもの。free_mib は SeedVR2 と RelayVSR のときだけ、GPU を空けた直後に測った空き VRAM(MiB。測れなければ None)。"""
     method: str
     free_mib: Optional[int] = None
 
@@ -408,7 +530,7 @@ _session_lock = asyncio.Lock()        # 拡大は、どの口(編集の書き出
 @contextlib.asynccontextmanager
 async def gpu_session(job, ctx, method: str):
     """拡大の実行を囲む: ほかの拡大が終わるのを待ち(1 つずつ)、GPU を押さえ(scheduler の hold_gpu。GPU のエンジンに新しい生成を載せない)、
-    走っている GPU の生成が終わるのを待つ(wait_gpu_idle)。SeedVR2 は VRAM を 5〜33GB 使うので、さらに管理役の LLM と、仕事中でないエンジンを
+    走っている GPU の生成が終わるのを待つ(wait_gpu_idle)。SeedVR2 と RelayVSR(VACATE_METHODS)は VRAM を大きく使うので、さらに管理役の LLM と、仕事中でないエンジンを
     GPU から降ろし(vacate_gpu)、空き VRAM を測る(段階の選択に使う)。どの待ちの間も中止でき(JobCancelled)、抜けるときは、成功・失敗・中止の
     どれでも押さえを外す(外すと scheduler が JobRunner に割り当てを見直させる)。ctx.sched に押さえの口が無ければ(テストの偽物)、押さえずに進む。"""
     waiting = False
@@ -430,7 +552,7 @@ async def gpu_session(job, ctx, method: str):
             held = True
         await wait_gpu_idle(job, ctx)
         session = GpuSession(method)
-        if method == "seedvr2":
+        if method in VACATE_METHODS:
             job.message = MSG_VACATE
             llm = getattr(ctx, "llm", None)
             if llm is not None:
@@ -439,11 +561,11 @@ async def gpu_session(job, ctx, method: str):
             if callable(vacate):
                 released = await vacate()
                 if released:
-                    log.info("SeedVR2 の前に GPU から降ろしました: %s", ", ".join(released))
+                    log.info("%s の前に GPU から降ろしました: %s", short_label(method), ", ".join(released))
             if job.cancel_requested:
                 raise JobCancelled()
             session.free_mib = await asyncio.to_thread(gpu.smi_mib, "free")
-            log.info("SeedVR2: 空き VRAM %s MiB", session.free_mib)
+            log.info("%s: 空き VRAM %s MiB", short_label(method), session.free_mib)
         yield session
     finally:
         if held:
@@ -532,6 +654,14 @@ def seedvr2_argv(python, models, src, out_dir, kind: str, args: list, vae_mem: f
     """scripts/upscale_seedvr2.py(VAE の分割上限を差し替えてから CLI を動かす)の引数。出力は out_dir/<入力の名前>.mp4(画像は .png)。"""
     return [str(python), str(SEEDVR2_SCRIPT), "--vae-mem", f"{float(vae_mem):g}", "--", str(src), "--output", str(out_dir),
             "--output_format", "mp4" if kind == "video" else "png", "--model_dir", str(models), *args]
+
+
+def relayvsr_argv(python, home, src, dst, strength: float) -> list:
+    return [str(python), str(RELAYVSR_SCRIPT), "run", "--home", str(home), "--strength", f"{float(strength):g}",
+            "--input", str(src), "--output", str(dst)]
+
+
+_RELAYVSR_ERROR_RE = re.compile(r"^error: (vram|ram): ", re.MULTILINE)
 
 
 def image_part(dst) -> Path:
@@ -920,6 +1050,55 @@ def run_seedvr2(job, python, repo, models, src, dst, scale: int, fps, work_dir, 
         produced = _seedvr2_run(job, python, repo, models, inp, out_dir, "video", scale, free_mib, width_out, height_out, procs, ffmpeg)
         job.progress, job.message = SEEDVR2_DONE, "拡大した動画に音声を付けています"
         code, tail = _run(job, mux_args(ffmpeg, produced, src, tmp, audio), procs)
+        _check(code, tail, tmp, "音声の結合、ffmpeg")
+        os.replace(tmp, dst)
+        return dst
+    finally:
+        tmp.unlink(missing_ok=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+# ---- RelayVSR ----
+
+def run_relayvsr(job, python, home, src, dst, scale: int, fps, work_dir, ffmpeg, procs: dict, strength: float, free_mib: Optional[int] = None,
+                 audio: str = AUDIO_COPY) -> Path:
+    """RelayVSR(scripts/upscale_relayvsr.py を道具の venv の Python で)で動画 src を 2 倍にして dst に書く。free_mib(gpu_session が測った空き VRAM)と
+    今の空き RAM で足りない大きさなら、始める前に JobFailed。音声は ffmpeg で src から付ける(audio は mux_args)。作業は work_dir(終わったら、失敗しても消す)。"""
+    import psutil      # 管理役の依存(gpu.py と同じ)
+    src, dst, work_dir, scale = Path(src), Path(dst), Path(work_dir), int(scale)
+    label = short_label("relayvsr")
+    video_only = work_dir / "video_only.mp4"
+    tmp = _prepare(work_dir, dst)
+    try:
+        job.progress, job.message = 0.0, f"拡大の準備をしています({label} ×{scale})"
+        info = media.probe(src)
+        if free_mib is not None and info.get("width") and info.get("height"):
+            problem = relayvsr_memory_problem(info["width"], info["height"], free_mib * 1024 ** 2, psutil.virtual_memory().available, home)
+            if problem:
+                raise JobFailed(problem)
+        inp = src
+        if src.suffix.lower() not in SEEDVR2_INPUTS:            # webm などは、コマ率を一定にした MP4 にしてから(長さと音声がずれないように)
+            inp = work_dir / "input.mp4"
+            code, tail = _run(job, seedvr2_input_args(ffmpeg, src, inp, fps), procs)
+            _check(code, tail, inp, "入力の変換、ffmpeg")
+
+        def on_line(line: str) -> None:
+            if line.startswith(("plan ", "info ")):
+                log.info("RelayVSR: %s", line)
+            p = parse_progress(line)
+            if p is not None and p[1] > 0:
+                frac = min(1.0, p[0] / p[1])
+                job.progress = round(RELAYVSR_LOADED + (RELAYVSR_DONE - RELAYVSR_LOADED) * frac, 4)
+                job.message = _msg_upscaling(label, scale, frac)
+        relayvsr.make_dirs(home)
+        env = {**_env(), **relayvsr.child_env(home)}
+        code, tail = _run(job, relayvsr_argv(python, home, inp, video_only, strength), procs, on_line=on_line, env=env, stall_s=RELAYVSR_STALL_S)
+        short = _RELAYVSR_ERROR_RE.search(tail or "") if code else None
+        if short:
+            raise JobFailed(MSG_RELAYVSR_OOM if short.group(1) == "vram" else MSG_RELAYVSR_RAM, tail)
+        _check(code, tail, video_only, label)
+        job.progress, job.message = RELAYVSR_DONE, "拡大した動画に音声を付けています"
+        code, tail = _run(job, mux_args(ffmpeg, video_only, src, tmp, audio), procs)
         _check(code, tail, tmp, "音声の結合、ffmpeg")
         os.replace(tmp, dst)
         return dst

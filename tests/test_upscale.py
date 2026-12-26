@@ -22,14 +22,17 @@ from tests.test_mvinstall import FakeProc
 JP_RE = r"[぀-ヿ一-鿿]"
 
 
-def fake_status(realesrgan=True, rtxvsr=False, hint_rtx="GPU の条件", hint_re="未導入", seedvr2=False, hint_sv="SeedVR2 の条件") -> dict:
-    """status() の結果の偽物(テストが resolve に渡す)。auto は SeedVR2 を選ばない(本物と同じ)。"""
+def fake_status(realesrgan=True, rtxvsr=False, hint_rtx="GPU の条件", hint_re="未導入", seedvr2=False, hint_sv="SeedVR2 の条件",
+                relayvsr=False, hint_rl="RelayVSR の条件", vram_mib=None) -> dict:
+    """status() の結果の偽物(テストが resolve に渡す)。auto は SeedVR2 と RelayVSR を選ばない(本物と同じ)。"""
     def m(mid, usable, hint):
         d = upscale.METHODS[mid]
         return {"id": mid, "label": d["ja"], "label_en": d["en"], "scales": list(d["scales"]), "installed": usable, "usable": usable,
-                "installable": not usable, "hint": None if usable else hint, "license_url": d["license_url"]}
+                "installable": not usable, "hint": None if usable else hint, "license_url": d["license_url"],
+                "kinds": list(d.get("kinds", upscale.KINDS)), "strength": 0.6 if mid == "relayvsr" else None}
     usable = [x for x in upscale.AUTO_ORDER if {"realesrgan": realesrgan, "rtxvsr": rtxvsr}[x]]
-    return {"methods": [m("realesrgan", realesrgan, hint_re), m("rtxvsr", rtxvsr, hint_rtx), m("seedvr2", seedvr2, hint_sv)], "default": "auto",
+    return {"methods": [m("realesrgan", realesrgan, hint_re), m("rtxvsr", rtxvsr, hint_rtx), m("seedvr2", seedvr2, hint_sv),
+                        m("relayvsr", relayvsr, hint_rl)], "default": "auto", "vram_mib": vram_mib,
             "auto_method": usable[0] if usable else None}
 
 
@@ -180,9 +183,9 @@ class StatusTest(unittest.TestCase):
     def test_nothing_installed(self):
         st = upscale.status(self.settings, smi=self.good, plat="linux")
         self.assertEqual((st["default"], st["auto_method"]), ("auto", None))
-        self.assertEqual([m["id"] for m in st["methods"]], ["realesrgan", "rtxvsr", "seedvr2"])
-        re_, rtx, sv = st["methods"]
-        self.assertEqual(set(re_), {"id", "label", "label_en", "scales", "installed", "usable", "installable", "hint", "license_url"})
+        self.assertEqual([m["id"] for m in st["methods"]], ["realesrgan", "rtxvsr", "seedvr2", "relayvsr"])
+        re_, rtx, sv, rl = st["methods"]
+        self.assertEqual(set(re_), {"id", "label", "label_en", "scales", "installed", "usable", "installable", "hint", "license_url", "kinds", "strength"})
         self.assertEqual((re_["label"], re_["label_en"], re_["scales"], re_["installed"], re_["usable"], re_["installable"], re_["license_url"]),
                          ("Real-ESRGAN(アニメ向け)", "Real-ESRGAN (anime)", [2, 3, 4], False, False, True, None))
         self.assertEqual(re_["hint"], "Real-ESRGAN(アニメ向け)が入っていません。拡大の欄の「入れる」で入れてください")
@@ -192,6 +195,11 @@ class StatusTest(unittest.TestCase):
         self.assertEqual((sv["label"], sv["label_en"], sv["scales"], sv["installed"], sv["usable"], sv["installable"], sv["license_url"]),
                          ("SeedVR2(高画質・時間がかかります)", "SeedVR2 (high quality, slow)", [2, 3, 4], False, False, True, None))
         self.assertEqual(sv["hint"], "SeedVR2(高画質・時間がかかります)が入っていません。拡大の欄の「入れる」で入れてください(約 7GB のダウンロードです)")
+        self.assertEqual((rl["label"], rl["label_en"], rl["scales"], rl["kinds"], rl["strength"], rl["installed"], rl["usable"], rl["installable"], rl["license_url"]),
+                         ("RelayVSR(動画専用・高画質・2 倍)", "RelayVSR (video only, high quality, 2×)", [2], ["video"], 0.6, False, False, True, None))
+        self.assertEqual(rl["hint"], "RelayVSR(動画専用・高画質・2 倍)が入っていません。拡大の欄の「入れる」で入れてください(約 13GB のダウンロードです)")
+        self.assertEqual([(m["kinds"], m["strength"]) for m in (re_, rtx, sv)], [(["video", "image"], None)] * 3)
+        self.assertEqual(st["vram_mib"], 12282)
 
     def test_installed_and_gpu_conditions(self):
         self.install("realesrgan")
@@ -523,11 +531,11 @@ class ToolsApiTest(unittest.TestCase):
 
     def test_get_shape(self):
         js = self.client.get("/api/upscale/tools").json()
-        self.assertEqual(set(js), {"methods", "default", "auto_method", "installing", "progress_text", "error", "max_edge"})
+        self.assertEqual(set(js), {"methods", "default", "auto_method", "vram_mib", "installing", "progress_text", "error", "max_edge"})
         self.assertEqual((js["default"], js["auto_method"], js["installing"], js["progress_text"], js["error"]), ("auto", None, None, None, None))
         self.assertEqual(js["max_edge"], upscale.max_edge(main.settings))
-        self.assertEqual([m["id"] for m in js["methods"]], ["realesrgan", "rtxvsr", "seedvr2"])
-        self.assertEqual(set(js["methods"][0]), {"id", "label", "label_en", "scales", "installed", "usable", "installable", "hint", "license_url"})
+        self.assertEqual([m["id"] for m in js["methods"]], ["realesrgan", "rtxvsr", "seedvr2", "relayvsr"])
+        self.assertEqual(set(js["methods"][0]), {"id", "label", "label_en", "scales", "installed", "usable", "installable", "hint", "license_url", "kinds", "strength"})
         en = self.client.get("/api/upscale/tools", headers={"Accept-Language": "en"}).json()
         self.assertEqual(en["methods"][0]["label"], "Real-ESRGAN (anime)")                       # label は訳す項目
         self.assertEqual(en["methods"][2]["label"], "SeedVR2 (high quality, slow)")
