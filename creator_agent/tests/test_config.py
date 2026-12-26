@@ -140,6 +140,72 @@ async def test_streamed_reply_is_reassembled_with_tool_calls(tmp_path):
     assert ("reasoning", "考え中") in seen and ("content", "しました。") in seen
 
 
+def _sse(*chunks):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks).encode()
+
+
+OVERFLOW = {"error": {"code": 500, "message": "Context size has been exceeded.", "type": "server_error"}}
+
+
+async def test_an_error_inside_the_stream_is_retried_not_shown_as_an_empty_reply(tmp_path):
+    """llama-server は、問い合わせが重なって文脈を超えると、HTTP 200 のまま途中で {"error": …} を流す(2026-12-26: 読み飛ばして「応答が空」になっていた)。"""
+    import httpx
+    llm = _llm(tmp_path)
+    llm.BUSY_WAIT_S = 0
+    replies = [_sse({"choices": [{"delta": {"content": "途中ま"}}]}, OVERFLOW), _sse({"choices": [{"delta": {"content": "できました。"}, "finish_reason": "stop"}]})]
+    seen, streamed = [], []
+
+    def handler(request):
+        streamed.append(json.loads(request.content)["stream"])
+        return httpx.Response(200, content=replies.pop(0), headers={"content-type": "text/event-stream"})
+    llm._transport = httpx.MockTransport(handler)
+    answer = await llm.complete([], [], on_delta=lambda k, t: seen.append((k, t)))
+    assert answer["content"] == "できました。"                                       # 途中までの下書きは混ざらない
+    assert seen == [("start", ""), ("content", "途中ま"), ("reset", ""), ("busy", ""), ("start", ""), ("content", "できました。")]
+    assert streamed == [True, True] and llm._stream_ok
+
+
+async def test_the_studio_requests_ahead_are_reported_before_the_reply(tmp_path):
+    """同梱 LLM は 1 件ずつ答える。Studio 自身(曲の企画など)が先に使っていれば、返事が始まる前にその数を知らせる。"""
+    import httpx
+    llm = _llm(tmp_path)
+    llm._transport = httpx.MockTransport(lambda r: httpx.Response(200, content=_sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})))
+    for kind, want in (("bundled", [("ahead", 2), ("start", ""), ("content", "ok")]), ("api", [("start", ""), ("content", "ok")])):
+        seen = []
+        llm.config.provider = "studio"
+        llm._studio.update(kind=kind, in_use=2, base_url="http://llm.test/v1", model="m")
+
+        async def resolved():
+            pass
+        llm.resolve_studio = resolved
+        await llm.complete([], [], on_delta=lambda k, t: seen.append((k, t)))
+        assert seen == want, kind
+
+
+async def test_an_overflow_before_the_first_word_is_retried_and_keeps_streaming(tmp_path):
+    """1 文字も出ないうちに文脈を超えると HTTP 500 で届く。stream の拒否と取り違えて「接続先・キーを確認」と案内しない。"""
+    import httpx
+    llm = _llm(tmp_path)
+    llm.BUSY_WAIT_S = 0
+    replies = [httpx.Response(500, json=OVERFLOW), httpx.Response(200, content=_sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}))]
+    streamed = []
+    llm._transport = httpx.MockTransport(lambda r: (streamed.append(json.loads(r.content)["stream"]), replies.pop(0))[1])
+    assert (await llm.complete([], [], on_delta=lambda k, t: None))["content"] == "ok"
+    assert streamed == [True, True] and llm._stream_ok
+
+
+@pytest.mark.parametrize("error,words", [(OVERFLOW, "問い合わせが重なって"), ({"error": {"message": "secret detail"}}, "途中でエラー"), ({"error": "secret detail"}, "途中でエラー")])
+async def test_a_lasting_stream_error_tells_the_reason(tmp_path, error, words):
+    import httpx
+    llm = _llm(tmp_path)
+    llm.BUSY_WAIT_S = 0
+    calls = []
+    llm._transport = httpx.MockTransport(lambda r: (calls.append(1), httpx.Response(200, content=_sse(error), headers={"content-type": "text/event-stream"}))[1])
+    with pytest.raises(RuntimeError, match=words) as failed:
+        await llm.complete([], [], on_delta=lambda k, t: None)
+    assert len(calls) == llm.RETRIES and "secret" not in str(failed.value)           # 接続先の文は、そのまま出さない
+
+
 async def test_stream_falls_back_when_the_server_refuses_it(tmp_path):
     """stream を受け付けない接続先(HTTP エラー)なら、stream なしで送り直し、以後は stream を使わない。"""
     import httpx
@@ -178,3 +244,17 @@ async def test_resolve_studio_retries_when_the_model_is_empty(tmp_path, monkeypa
     monkeypatch.setattr(llm_mod.asyncio, "sleep", lambda s: real_sleep(0))
     await llm.resolve_studio()
     assert calls == ["/api/agent/llm/ensure", "/api/agent/llm/ensure"] and llm.model == "gemma"      # 新しい口(選んでいる LLM を管理役が決める)
+
+
+async def test_chats_that_start_together_share_one_vision_check(tmp_path):
+    import asyncio
+    llm = _llm(tmp_path)
+    probes = []
+
+    async def request(method, path, payload=None):
+        probes.append(path)
+        await asyncio.sleep(0.01)
+        return {"data": [{"id": llm.model}]} if path == "models" else {"choices": [{"message": {"content": "緑"}}]}
+    llm.request = request
+    done = await asyncio.gather(*[llm.ensure_capabilities() for _ in range(4)])
+    assert probes == ["models", "chat/completions"] and all(c["vision"] is True for c in done)

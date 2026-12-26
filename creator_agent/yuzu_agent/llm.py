@@ -6,6 +6,7 @@ import asyncio
 import base64
 import struct
 import os
+import random
 import time
 import zlib
 from pathlib import Path
@@ -17,10 +18,18 @@ class StreamUnsupported(Exception):
     """接続先が stream の要求を受け付けなかった(HTTP のエラー)。stream なしで同じ要求を送り直す。"""
 
 
+class StreamFailed(Exception):
+    """返事の途中で、接続先が {"error": …} を流して終わった(HTTP は 200 のまま。読み飛ばすと「応答が空」に見える)。
+    1 文字も出ないうちに文脈を超えたときは、同じ内容が HTTP 500 で届く。"""
+    def __init__(self, error):
+        error = error if isinstance(error, dict) else {}
+        self.context_full = "context size" in str(error.get("message") or "").lower()      # llama-server: 重なった問い合わせの合計が文脈を超えた
+
+
 # 管理役から得る口。kind = "bundled"(同梱 LLM)/ "api"(登録した API)/ ""(古い管理役。従来の /api/llm/ensure は同梱 LLM)。
 # tools / thinking / vision_trust は管理役が選んでいる LLM から決めた値("" = 管理役が教えない = config の値を使う)
 EMPTY_STUDIO = {"base_url": "", "model": "", "context_tokens": 0, "label": "", "key": "", "kind": "", "tools": "", "thinking": "",
-                "vision_trust": "", "api_key_env": "", "api_key_file": ""}
+                "vision_trust": "", "api_key_env": "", "api_key_file": "", "in_use": 0}
 LEGACY_RETRY_S = 60      # 古い管理役と分かったあと、新しい口を聞き直すまで
 
 
@@ -31,6 +40,7 @@ class LLM:
         self._checked_at = 0
         self.ensuring_since = None      # /api/llm/ensure を待ち始めた時刻(RAM の少ない PC では Studio が生成の終了まで LLM を待たせる。画面に出す)
         self._probe_lock = asyncio.Lock()
+        self._ensure_lock = asyncio.Lock()
         self._studio = dict(EMPTY_STUDIO)      # provider = "studio" のとき、studio から得た口(毎回の要求の前に更新)
         self._legacy_until = 0                 # 古い管理役(/api/agent/llm/ensure が無い)と分かったら、この時刻(monotonic)まで従来の /api/llm/ensure だけを呼ぶ
         self._transport = None                                                  # テストで httpx.MockTransport を差す
@@ -158,7 +168,7 @@ class LLM:
                "key": str(js.get("key") or ""), "kind": str(js.get("kind") or ""),
                "tools": str(js.get("tools") or ""), "thinking": str(js.get("thinking") or ""),
                "vision_trust": str(js.get("vision_trust") or ""), "api_key_env": str(js.get("api_key_env") or ""),
-               "api_key_file": str(js.get("api_key_file") or "")}
+               "api_key_file": str(js.get("api_key_file") or ""), "in_use": max(0, int(js.get("in_use") or 0))}
         before = (self._studio.get("base_url"), self._studio.get("model"))
         self._studio = new
         if not new["base_url"] or not new["model"]:
@@ -219,10 +229,14 @@ class LLM:
 
     async def ensure_capabilities(self):
         if time.monotonic() - self._checked_at > 3600:    # 画像入力の再確認は 1 時間ごと(5 分ごとだと llama-server のキャッシュを押し出していた)
-            await self.check_connection()
+            async with self._ensure_lock:              # 同時に始まった会話は、1 つの確認を待って使い回す(それぞれが確認すると、LLM の順番待ちが延びる)
+                if time.monotonic() - self._checked_at > 3600:
+                    await self.check_connection()
         return self.capabilities
 
     RETRIES = 3          # 接続が切れたときの再試行(studio は GPU の空き具合で llama-server を CPU 版 / GPU 版に入れ替えるので、その瞬間の要求が切れる。2026-12-03)
+
+    BUSY_WAIT_S = 5      # 返事の途中のエラーのあと、送り直すまでの目安(2 回目はこの倍)。ほかの返事が終わるのを待つ
 
     async def request(self, method, path, payload=None):
         for attempt in range(self.RETRIES):
@@ -252,13 +266,17 @@ class LLM:
 
     async def stream_chat(self, payload, on_delta):
         """chat/completions を stream で呼び、届いた分を on_delta(kind, text) で知らせながら、stream なしと同じ形の応答に組み直す。
-        kind: "content"(返事の本文)/ "reasoning"(思考)/ "reset"(接続し直したので、それまでの下書きを捨てる)。
-        接続の失敗は、まだ何も届いていなければ request と同じく再試行する。HTTP の失敗は StreamUnsupported(呼び手が stream なしに戻す)。"""
+        kind: "content"(返事の本文)/ "reasoning"(思考)/ "reset"(接続し直したので、それまでの下書きを捨てる)/
+        "ahead"(送る時点で、Studio 自身が先に LLM を使っている数)/ "start"(最初の 1 つが届いた = 順番が来た)/ "busy"(混み合って断られたので、待って送り直す)。
+        接続の失敗は、まだ何も届いていなければ request と同じく再試行する。HTTP の失敗は StreamUnsupported(呼び手が stream なしに戻す)。
+        途中で届いたエラーは、下書きを捨てて待ってから送り直す(ツールはまだ何も実行していない)。続けば、理由の分かる RuntimeError にする。"""
         body = {**payload, "stream": True}
         for attempt in range(self.RETRIES):
             await self.resolve_studio()
             key = self.api_key()
             content, reasoning, calls, finish, usage, received = "", "", {}, None, {}, False
+            if self.kind == "bundled" and self._studio["in_use"]:
+                on_delta("ahead", self._studio["in_use"])
             try:
                 async with httpx.AsyncClient(base_url=self.base_url + "/", trust_env=False, transport=self._transport,
                                              timeout=self.config.timeout, follow_redirects=False) as client:
@@ -266,6 +284,13 @@ class LLM:
                                              headers={"Authorization": f"Bearer {key}"} if key else {}) as r:
                         if r.status_code >= 300:
                             await r.aread()
+                            if r.status_code >= 500:
+                                try:
+                                    failed = StreamFailed(r.json()["error"])
+                                except (ValueError, KeyError, TypeError):
+                                    failed = None
+                                if failed and failed.context_full:      # stream を断られたのではない(stream なしで送り直すと、もっと重なる)
+                                    raise failed
                             raise StreamUnsupported(r.status_code)
                         async for line in r.aiter_lines():
                             line = line.strip()
@@ -278,7 +303,10 @@ class LLM:
                                 chunk = json.loads(data)
                             except ValueError:
                                 raise RuntimeError("LLMがJSON以外の応答を返しました。") from None
-                            received = True
+                            if chunk.get("error"):
+                                raise StreamFailed(chunk["error"])
+                            if not received:
+                                received = True; on_delta("start", "")
                             if isinstance(chunk.get("usage"), dict):
                                 usage = chunk["usage"]
                             for choice in chunk.get("choices") or []:
@@ -299,6 +327,14 @@ class LLM:
                                 if choice.get("finish_reason"):
                                     finish = choice["finish_reason"]
                 break
+            except StreamFailed as exc:
+                if attempt + 1 >= self.RETRIES:
+                    raise RuntimeError("LLMへの問い合わせが重なって、扱える量を超えました。ほかの返事や生成が終わってから、もう一度送信してください。" if exc.context_full
+                                       else "LLMが返事の途中でエラーを返しました。もう一度送信してください。") from None
+                on_delta("reset", "")
+                if exc.context_full:
+                    on_delta("busy", "")
+                await asyncio.sleep(self.BUSY_WAIT_S * (attempt + 1) * random.uniform(0.5, 1.5))      # 一緒に失敗した問い合わせと、また重ならないように
             except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
                 if received or attempt + 1 >= self.RETRIES:
                     raise RuntimeError(f"LLMに接続できません ({type(exc).__name__})。") from None

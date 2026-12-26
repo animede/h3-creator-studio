@@ -123,6 +123,8 @@ const EN = {
   'LLMのツール形式が不正です。操作を実行せず停止しました。': 'The LLM\'s tool-call format was invalid. Stopped without running anything.',
   'LLMの発言形式が不正です。': 'The LLM\'s reply format was invalid.', 'テキスト以外のLLM発言には対応していません。': 'Non-text LLM replies are not supported.',
   'LLMの応答が空でした。もう一度送信してください。': 'The LLM returned an empty reply. Please send again.',
+  'LLMへの問い合わせが重なって、扱える量を超えました。ほかの返事や生成が終わってから、もう一度送信してください。': 'Too many requests reached the LLM at once. Please send again after the other replies or generations finish.',
+  'LLMが返事の途中でエラーを返しました。もう一度送信してください。': 'The LLM returned an error in the middle of the reply. Please send again.',
   '画像認識が利用できないため、見たことに基づくシーン判定は保存できません。': 'Image input is unavailable, so visual scene verdicts cannot be saved.',
   '未実行の残りの操作も中止しました。次の指示を入力できます。': 'The remaining operations were cancelled too. You can type the next request.',
   'ツールがエラーを返しました。再実行せず停止しました。状態を確認してください。': 'A tool returned an error. Stopped without retrying; please check the status.',

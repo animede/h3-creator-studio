@@ -390,16 +390,31 @@ class Agent:
 
     def drafter(self, chat):
         """LLM の stream の受け口。本文は画面に流し、思考は文字数だけ数える(中身は出さない)。1 回の要求ごとに作り直す。"""
-        draft = self.drafts[chat] = {"text": "", "reasoning": 0, "started": time.time()}
+        fresh = {"text": "", "reasoning": 0, "got": False, "ahead": 0, "busy": False}
+        draft = self.drafts[chat] = {**fresh, "started": time.time()}
 
         def on_delta(kind, text):
             if kind == "reset":
-                draft.update(text="", reasoning=0)
+                draft.update(fresh, started=time.time())      # 送り直すと、順番も並び直し
+            elif kind == "start":
+                draft.update(got=True, busy=False)
+            elif kind == "ahead":
+                draft["ahead"] = text
+            elif kind == "busy":
+                draft["busy"] = True
             elif kind == "content":
                 draft["text"] = (draft["text"] + text)[-20000:]
             elif kind == "reasoning":
                 draft["reasoning"] += len(text)
         return on_delta
+
+    def queue_ahead(self, chat):
+        """この会話の返事より先に LLM を使っている依頼の数(画面の「混み合っています」)。0 = 待っていない。同梱 LLM は 1 件ずつ答えるので、
+        まだ何も届いていなければ、答えの途中の会話と先に送った会話を待っている。API は並行に答えることがあるので数えない。"""
+        mine = self.drafts.get(chat)
+        if not mine or mine["got"] or getattr(self.llm, "kind", "") != "bundled":
+            return 0
+        return mine["ahead"] + sum(1 for c, d in self.drafts.items() if c != chat and (d["got"] or d["started"] < mine["started"]))
 
     def running_project(self, chat, name):
         """create_music_video / create_short_video のとき、同じ会話で同じ種類の制作がまだ進行中ならその ID(二重発注の歯止め。
@@ -521,7 +536,11 @@ class Agent:
     async def run(self, chat):
         try:
             await self.resolve_media_links(chat)
-            capabilities = await self.llm.ensure_capabilities() if hasattr(self.llm, 'ensure_capabilities') else {"vision": False}
+            self.drafter(chat)                # 画像入力の確認も LLM の順番に並ぶ。待っている間も「混み合っています」を出せるように、先に並んだことにする
+            try:
+                capabilities = await self.llm.ensure_capabilities() if hasattr(self.llm, 'ensure_capabilities') else {"vision": False}
+            finally:
+                self.drafts.pop(chat, None)
             vision = bool(capabilities.get('vision'))
             invalid_streak = 0
             forced = False       # 「本文に書くだけ」の言い直しは、応答ごとに 1 回(ツールを実際に呼んだら次の応答でまた言い直せる)

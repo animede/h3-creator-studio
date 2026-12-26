@@ -308,7 +308,8 @@ async def resolve(cfg: Settings, llm) -> dict:
     cur = current(cfg)
     common = {"tools": tools_mode(cfg), "thinking": thinking_mode(cfg), "vision_trust": vision_trust(cfg)}
     if cur == BUNDLED:
-        return {"kind": "bundled", **await ensure_bundled(llm, cfg), "api_key_env": "", "api_key_file": "", **common}
+        return {"kind": "bundled", **await ensure_bundled(llm, cfg), "api_key_env": "", "api_key_file": "", **common,
+                "in_use": llm.in_use}      # 先に使っている数(同梱は 1 件ずつ答えるので、エージェントが「混み合っています」と出すのに使う)
     e = registered(cfg)[cur]
     return {"kind": "api", "base_url": e["base_url"], "model": e["model"], "label": e["label"], "context_tokens": e["context_tokens"],
             "key": "", "api_key_env": e["api_key_env"], "api_key_file": e["api_key_file"], **common}

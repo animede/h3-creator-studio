@@ -228,10 +228,12 @@ def create_app(config=None, mcp=None, llm=None):
 
     @app.get("/api/chats/{chat}/draft")
     async def draft(chat: str):
-        """返事の下書き(stream で届いた分)。画面が処理中だけ短い間隔で読む。思考は文字数だけ。"""
+        """返事の下書き(stream で届いた分)。画面が処理中だけ短い間隔で読む。思考は文字数だけ。
+        queue = 先に LLM を使っている依頼の数、busy = 混み合って断られたので待って送り直すところ。"""
         require_chat(chat)
         d = agent.drafts.get(chat)
-        return {"text": d["text"], "reasoning": d["reasoning"]} if d else {"text": "", "reasoning": 0}
+        return {"text": d["text"] if d else "", "reasoning": d["reasoning"] if d else 0,
+                "queue": agent.queue_ahead(chat), "busy": bool(d and d["busy"])}
 
     @app.post("/api/chats/{chat}/rename")
     async def rename(chat: str, body: RenameInput):

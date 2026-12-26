@@ -724,3 +724,36 @@ def test_materials_pointed_at_are_not_generated(config):
         memo = store.production(chat); memo["requests"] = [text]; store.save_production(chat, memo)
         assert agent.remaining_generations(chat, set(), available) == expected, text
     store.db.close()
+
+
+async def test_a_waiting_chat_knows_how_many_are_ahead(config):
+    """画面の「LLM が混み合っています」: まだ何も届いていない会話だけが、先にいる依頼を数える。長く考えているだけなら出さない。"""
+    agent, store, mcp, llm, first = setup(config)
+    llm.kind = "bundled"
+    second, third = store.new_chat(), store.new_chat()
+    a, b = agent.drafter(first), agent.drafter(second)
+    agent.drafts[second]["started"] = agent.drafts[first]["started"] + 1
+    assert (agent.queue_ahead(first), agent.queue_ahead(second), agent.queue_ahead(third)) == (0, 1, 0)      # third は LLM に何も頼んでいない
+    a("start", ""); a("reasoning", "長く考えている")
+    assert (agent.queue_ahead(first), agent.queue_ahead(second)) == (0, 1)
+    b("ahead", 1)                                                                  # Studio の曲の企画なども先にいる
+    assert agent.queue_ahead(second) == 2
+    agent.drafts.pop(first); b("start", "")                                        # 順番が来た
+    assert agent.queue_ahead(second) == 0
+    llm.kind = "api"
+    agent.drafter(third)
+    assert agent.queue_ahead(third) == 0                                           # API は並行に答えることがある
+
+
+async def test_the_draft_api_tells_that_the_llm_is_busy(config):
+    mcp, llm = MockMCP(), MockLLM()
+    app = create_app(config, mcp, llm)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://127.0.0.1:8710", headers={"X-Yuzu-Request": "1"}) as c:
+            chat = (await c.post("/api/chats")).json()["id"]
+            assert (await c.get(f"/api/chats/{chat}/draft")).json() == {"text": "", "reasoning": 0, "queue": 0, "busy": False}
+            on_delta = app.state.agent.drafter(chat)
+            on_delta("reset", ""); on_delta("busy", "")
+            assert (await c.get(f"/api/chats/{chat}/draft")).json()["busy"] is True
+            on_delta("start", ""); on_delta("content", "はい")
+            assert (await c.get(f"/api/chats/{chat}/draft")).json() == {"text": "はい", "reasoning": 0, "queue": 0, "busy": False}

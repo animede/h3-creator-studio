@@ -487,6 +487,7 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
     if resident_mib is not None:
         free_mib = resident_mib
     cmd = [str(exe), "-m", str(gguf), "--host", "127.0.0.1", "--port", str(port), "-c", str(model.get("ctx") or N_CTX),
+           "-np", "1",                             # 1 件ずつ答える。枠が 4 つ(既定)だと文脈を分け合い、重なった問い合わせの合計が超えると全部失敗する(2026-12-26)
            "-t", str(max(4, (os.cpu_count() or 8) // 2)), "--reasoning", "on" if model.get("reasoning") else "off",
            "--reasoning-format", "auto"]            # 思考は reasoning_content に分け、content には答えだけ(要求ごとに enable_thinking で思考を足されても崩れない)
     if mmproj:
@@ -500,7 +501,7 @@ def build_command(exe: Path, gguf: Path, port: int, gpu: bool, mode, cpu_only: b
         if extra is None:                            # どの級にも収まらない: CPU 専用と同じ(VRAM を使わない)
             cmd += ["-ngl", "0", "--fit", "off"]
         else:
-            cmd += ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off"] + extra
+            cmd += ["-fa", "on", "-ngl", "99", "--fit", "off"] + extra
     elif gpu and resident_mib is not None:
         cmd += ["-ngl", "99", "--fit", "off"]
     elif gpu:
@@ -906,6 +907,11 @@ class Llm:
             self._releasing = False
 
     # ---- 使う ----
+
+    @property
+    def in_use(self) -> int:
+        """管理役自身(プロンプト強化・作詞・曲の企画など)が、いま LLM を使っている数。制作エージェントの要求は入らない。"""
+        return self._users
 
     @contextlib.asynccontextmanager
     async def session(self):

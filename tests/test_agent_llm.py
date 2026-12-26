@@ -31,6 +31,7 @@ class FakeLlm:
         self.p = {"in_use": in_use, "state": state, "external": external, "can_stop": can_stop}
         self.stopped = 0
         self.ensured = 0
+        self.in_use = in_use
 
     def panel(self):
         return dict(self.p)
@@ -272,14 +273,15 @@ class ResolveTest(Base):
                               "llm": {"model": "e4b"}})
 
     def test_bundled_asks_the_server_and_never_returns_a_key(self):
-        cfg, llm = self.settings({"llm": {"model": "26b-a4b"}}), FakeLlm()
+        cfg, llm = self.settings({"llm": {"model": "26b-a4b"}}), FakeLlm(in_use=2)
         with mock.patch.object(agent_llm.httpx, "AsyncClient") as ac:
             ac.return_value.__aenter__.return_value.get = mock.AsyncMock(return_value=mock.Mock(
                 status_code=200, json=lambda: {"data": [{"id": "gemma"}]}))
             out = run(agent_llm.resolve(cfg, llm))
         self.assertEqual(llm.ensured, 1)
         self.assertEqual(out, {"kind": "bundled", "base_url": "http://127.0.0.1:8701/v1", "model": "gemma", "context_tokens": llmmod.N_CTX,
-                               "key": "26b-a4b", "label": "Gemma 4 26B A4B", "api_key_env": "", "api_key_file": "", "tools": "full", "thinking": "on", "vision_trust": "high"})
+                               "key": "26b-a4b", "label": "Gemma 4 26B A4B", "api_key_env": "", "api_key_file": "", "tools": "full", "thinking": "on", "vision_trust": "high",
+                               "in_use": 2})      # 先に使っている数(エージェントの「混み合っています」)
 
     def test_api_does_not_touch_llama_server(self):
         llm = FakeLlm()

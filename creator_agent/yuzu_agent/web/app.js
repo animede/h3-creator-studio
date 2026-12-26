@@ -190,7 +190,30 @@ async function renderChats() {
   return chats;
 }
 // 状態の経過秒(思考 ON の小さい LLM は返事まで 5〜30 秒、生成中は CPU で動くのでさらに遅い。無反応に見えないように)
-const activity = {chat: null, status: 'idle', since: Date.now(), waiting: false, reasoning: 0};
+const activity = {chat: null, status: 'idle', since: Date.now(), waiting: false, reasoning: 0, queue: 0, busy: false};
+const QUEUE_NOTE_S = 5;      // 順番待ちの案内を出すまで(すぐ順番が来るときに、ちらつかせない)
+// 待たせている理由(返事が出る場所 = 会話の最後に出す。右上の札に続けると、題名が押しつぶされて画面が横にはみ出す)
+function waitReason(secs) {
+  if (activity.status !== 'thinking' || activity.chat !== state.chat) return '';      // 会話を替えた直後は、まだ前の会話の状態
+  if (activity.ensuring >= 10 && activity.waiting) return L('Studio の生成が終わるまで、LLM を待っています。', 'Waiting for the studio to finish generating before the LLM runs.');
+  if (activity.busy) return L('LLM が混み合っています。少し待って、自動で送り直します。', 'The LLM is busy. Retrying automatically in a moment.');
+  if (secs >= QUEUE_NOTE_S && activity.queue) return L(`LLM が混み合っています。先に ${activity.queue} 件の依頼があるので、順番が来たら答えます。`,
+    `The LLM is busy: ${activity.queue} ${activity.queue === 1 ? 'request is' : 'requests are'} ahead. The reply starts when your turn comes.`);
+  if (secs >= 45 && activity.waiting) return L('生成中は LLM が CPU で動くので、返事が遅くなります。', 'The LLM runs on the CPU while generating, so replies are slower.');
+  return '';
+}
+function renderWaitReason(text) {
+  let note = $('#wait-note');
+  if (!text) { note?.remove(); return; }
+  const timeline = $('#timeline'), finished = $('#finished');
+  const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 180;
+  const added = !note;
+  if (added) { note = el('div', 'wait-note'); note.id = 'wait-note'; note.append(el('span', 'spinner'), el('span')); }
+  const before = finished ? ($('#take-comparisons') || finished) : null;
+  if (added || note.nextElementSibling !== before) timeline.insertBefore(note, before);      // あとから増えた発言や下書きの下へ
+  if (note.lastChild.textContent !== text) note.lastChild.textContent = text;
+  if (added && nearBottom) timeline.scrollTop = timeline.scrollHeight;
+}
 function renderState() {
   const label = t(labels[activity.status] || activity.status);
   const secs = Math.floor((Date.now() - activity.since) / 1000);
@@ -198,8 +221,6 @@ function renderState() {
   if (activity.status === 'thinking' || activity.status === 'running') {
     text += L(` ${secs}秒`, ` ${secs}s`);
     if (activity.status === 'thinking' && activity.reasoning) text += L(` · 思考 ${activity.reasoning}字`, ` · thought ${activity.reasoning} chars`);
-    if (activity.status === 'thinking' && activity.ensuring >= 10 && activity.waiting) text += L(' · Studio の生成が終わるまで LLM を待っています', ' · waiting for the studio to finish generating before the LLM runs');
-    else if (activity.status === 'thinking' && secs >= 45 && activity.waiting) text += L(' · 生成中は LLM が CPU で動くので遅くなります', ' · the LLM runs on the CPU while generating, so it is slower');
   }
   // Studio 側で生成が走っている間(会話は待機中でも監視が動いている)は、小さな回る印で知らせる(2026-12-04)
   const generating = activity.status === 'idle' && activity.waiting;
@@ -207,13 +228,14 @@ function renderState() {
   $('#state').textContent = text;
   $('#state').classList.toggle('busy', generating || activity.status === 'thinking' || activity.status === 'running');
   if (generating) $('#state').prepend(el('span', 'spinner'));
+  renderWaitReason(waitReason(secs));
 }
 setInterval(renderState, 1000);
 
 // 返事の下書き(stream で届いた分)を、処理中だけ短い間隔で読んで流す。本文が来たら「YUZU(入力中)」として表示し、確定した返事が届いたら消す
-function removeDraft() { $('#draft')?.remove(); activity.reasoning = 0; }
+function removeDraft() { $('#draft')?.remove(); activity.reasoning = 0; activity.queue = 0; activity.busy = false; }
 function renderDraft(d) {
-  activity.reasoning = d.reasoning || 0;
+  activity.reasoning = d.reasoning || 0; activity.queue = d.queue || 0; activity.busy = !!d.busy;
   if (!d.text) { $('#draft')?.remove(); return; }
   let article = $('#draft');
   if (!article) {

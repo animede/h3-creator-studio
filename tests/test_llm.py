@@ -84,6 +84,14 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(layers[layers.index("-ngl"):], ["-ngl", "20", "--fit", "off"])
         self.assertNotIn("--fit", llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, False, "auto"))
 
+    def test_every_model_answers_one_request_at_a_time(self):
+        """枠が複数だと 1 つの文脈を分け合い、重なった問い合わせの合計が超えたとき全部が失敗する(エージェントの「LLMの応答が空でした」)。"""
+        for key, model in llm_mod.MODELS.items():
+            for gpu, mode, cpu_only, resident in ((True, "auto", False, None), (True, 20, False, None), (True, "auto", True, None), (False, "auto", False, None),
+                                                  (True, "auto", False, 12000)):
+                cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, gpu, mode, cpu_only, model=model, free_mib=9000, resident_mib=resident)
+                self.assertEqual((cmd.count("-np"), cmd[cmd.index("-np") + 1]), (1, "1"), (key, gpu, mode, cpu_only, resident))
+
     def test_context_size_setting(self):
         cfg = types.SimpleNamespace(llm={**config.LLM_DEFAULTS})
         self.assertEqual(llm_mod.model_of(cfg)["ctx"], llm_mod.N_CTX)
@@ -167,7 +175,7 @@ class SettingsTest(unittest.TestCase):
         m = llm_mod.MODELS["26b-a4b"]
         cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", mmproj=Path("/p.gguf"), model=m,
                                     free_mib=30000, resident_mib=7000)
-        self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "2600",
+        self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "2600",
                                                    "-ub", "2048", "-b", "2048", "--no-mmproj-offload"])      # 空き VRAM ではなく、渡してよい量で級を決める
         dense = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=llm_mod.MODELS["e4b"], resident_mib=5600)
         self.assertEqual(dense[dense.index("-ngl"):], ["-ngl", "99", "--fit", "off"])           # 密なモデルは全部 GPU(--fit は使わない)
@@ -177,10 +185,10 @@ class SettingsTest(unittest.TestCase):
         m = llm_mod.MODELS["26b-a4b"]
         cmd = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=9000)
         self.assertEqual(cmd[cmd.index("--reasoning"):cmd.index("--reasoning") + 4], ["--reasoning", "on", "--reasoning-format", "auto"])
-        self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "3900"])
+        self.assertEqual(cmd[cmd.index("-fa"):], ["-fa", "on", "-ngl", "99", "--fit", "off", "-cmoe", "--moe-cache-mib", "3900"])
         self.assertNotIn("--fit-target", cmd)
         full = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=90000)
-        self.assertEqual(full[full.index("-fa"):], ["-fa", "on", "-np", "1", "-ngl", "99", "--fit", "off"])
+        self.assertEqual(full[full.index("-fa"):], ["-fa", "on", "-ngl", "99", "--fit", "off"])
         tiny = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", model=m, free_mib=1000)
         self.assertEqual(tiny[tiny.index("-ngl"):], ["-ngl", "0", "--fit", "off"])                  # 収まらない: CPU 専用と同じ
         cpu = llm_mod.build_command(Path("/x/llama-server"), Path("/m.gguf"), 8701, True, "auto", cpu_only=True, model=m, free_mib=9000)

@@ -15,3 +15,4 @@
 
 /* 生成物のカードは、会話の欄(#timeline)の高さに収める(見出し・ボタン・余白の分 175px を引く)。cqh が使えない古いブラウザは 45vh のまま */
 #timeline{container-type:size}
+.wait-note{display:flex;align-items:center;gap:4px;margin:14px 0;font-size:14px;line-height:1.6;opacity:.8}.wait-note .spinner{flex:none}
