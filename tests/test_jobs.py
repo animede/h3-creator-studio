@@ -108,9 +108,11 @@ class JobsTest(JobsBase):
         job = runner.submit("image", "h3image.t2i", {})
         await self.wait_for(job, "running")
         self.assertTrue(runner.is_generating())
+        self.assertEqual(runner.generating_components(), {runner.handlers["h3image.t2i"].component})
         gate.set()
         await self.wait_for(job, "completed")
         self.assertFalse(runner.is_generating())
+        self.assertEqual(runner.generating_components(), set())
 
     async def test_switch_error_fails_job(self):
         log = []

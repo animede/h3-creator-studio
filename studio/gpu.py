@@ -24,6 +24,11 @@ SHARED_GROW_MIB = 1024
 # (ピン留めしたホスト RAM。8GB の実機で約 1.5 GB)を確保し、Windows はこれも「共有 GPU メモリ」に数える。専用 VRAM に
 # 余裕があるときの共有 GPU メモリの増加はこのバッファで、あふれではない(8GB の実機で専用 5〜7.1 GB・あふれ無し。2026-12-16)
 SPILL_DEDICATED_RATIO = 0.9
+# 動画のエンジン(MiniMax-H3)の作業用バッファの大きさ。Windows の実機 4 台・101 回の記録で、増えた量は最大 1871 MiB。6GB のカードでは、
+# エンジンだけで専用 VRAM の 88% を使うので、ブラウザなどの分が 100〜200MB 加わるだけで上の割合を超え、あふれていないのに毎回の場面の
+# 始めに警告が出ていた(2026-12-26、RTX 3050)。H3 の生成中は、この分を差し引いてから SHARED_GROW_MIB と比べる
+H3_STAGING_MIB = 1900
+SHARED_LOW_WINDOW_S = 1800.0      # バッファを差し引くときは、10 秒前ではなく、この間の最小と比べる(バッファとあふれが別々に増えても合計で分かる)
 WARN_SPILL = ("VRAM があふれて共有 GPU メモリに退避しています(極端に遅くなります)。"
               "画角を小さくするか、他の GPU 利用アプリを閉じてください")
 WARN_NO_SMI = "nvidia-smi が見つかりません"
@@ -189,6 +194,11 @@ def localized_counter_path(english: str, local: str, set_name: str = "GPU Proces
     return f"\\{s}(*)\\{c}" if s and c else None
 
 
+def staging_mib(components) -> int:
+    """生成しているエンジンが、あふれていなくても共有 GPU メモリに置く作業用バッファの大きさ(MiB)。分かっているのは H3 だけ。"""
+    return H3_STAGING_MIB if "h3" in components else 0
+
+
 def _dedicated_full(gpu: Optional[dict]) -> bool:
     """専用 VRAM がほぼ埋まっているか。nvidia-smi の値が無いときは判断できないので True(従来どおり共有 GPU メモリの増加だけで警告)。"""
     if not gpu or not gpu.get("total_mib"):
@@ -243,9 +253,11 @@ def read_shared_mib() -> Optional[int]:
 
 
 class GpuMonitor:
-    def __init__(self, rss_provider: Callable[[], dict] = None, generating: Callable[[], bool] = None):
+    def __init__(self, rss_provider: Callable[[], dict] = None, generating: Callable[[], bool] = None,
+                 staging: Callable[[], int] = None):
         self.rss_provider = rss_provider or (lambda: {})
         self.generating = generating or (lambda: False)
+        self.staging = staging or (lambda: 0)          # いま生成しているエンジンの作業用バッファ(MiB。staging_mib)
         self._smi = find_nvidia_smi()
         self._snap: dict = {"gpu": None, "ram": None, "procs": {}, "shared_gpu_mib": None, "shared_gpu_total_mib": None,
                             "warning": None if self._smi else WARN_NO_SMI, "ts": 0}
@@ -303,10 +315,12 @@ class GpuMonitor:
         if self._shared is None:
             return None
         self._shared_hist.append((now, self._shared))
-        while self._shared_hist and now - self._shared_hist[0][0] > SHARED_WINDOW_S:
+        while self._shared_hist and now - self._shared_hist[0][0] > SHARED_LOW_WINDOW_S:
             self._shared_hist.popleft()
-        base = min(v for _, v in self._shared_hist)
-        if self.generating() and self._shared - base > SHARED_GROW_MIB and _dedicated_full(gpu):
+        staging = self.staging()
+        window = SHARED_LOW_WINDOW_S if staging else SHARED_WINDOW_S
+        base = min(v for t, v in self._shared_hist if now - t <= window)
+        if self.generating() and self._shared - base > staging + SHARED_GROW_MIB and _dedicated_full(gpu):
             self._warn_until = now + 30
         return WARN_SPILL if now < self._warn_until else None
 

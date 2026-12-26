@@ -77,6 +77,35 @@ class GpuTest(unittest.TestCase):
     def test_spill_without_gpu_reading_keeps_old_rule(self):
         self.assertEqual(self._spill(None), gpu.WARN_SPILL)
 
+    def _watch(self, series, used, total, staging):
+        """10 秒おきに読んだ共有 GPU メモリ series を 2 秒おきの監視に流し、警告の条件を満たした読み取りの番号を返す。"""
+        m, clock, hits = gpu.GpuMonitor(generating=lambda: True, staging=lambda: staging), [0.0], []
+        with mock.patch.object(gpu.sys, "platform", "win32"), mock.patch.object(gpu, "read_shared_mib", side_effect=series), \
+                mock.patch.object(gpu.time, "time", side_effect=lambda: clock[0]):
+            for i in range(len(series)):
+                for dt in range(0, int(gpu.SHARED_CACHE_S), int(gpu.POLL_S)):
+                    clock[0] = 1000.0 + i * gpu.SHARED_CACHE_S + dt
+                    m._warn_until = 0.0                          # 30 秒の出し続けを除いて、その回の判定だけを見る
+                    if m._update_shared({"used_mib": used, "total_mib": total}, clock[0]) and i not in hits:
+                        hits.append(i)
+        return hits
+
+    def test_h3_staging_buffer_on_a_full_6gb_card_is_not_spill(self):
+        # RTX 3050 6GB の実機: 専用 5430 MiB + ブラウザなど 200 MiB(92%)、作業用バッファで共有 GPU メモリが 102 -> 1758 MiB(2026-12-26)
+        series = [102, 104, 1758, 1758, 1742, 197]
+        self.assertEqual(self._watch(series, 5630, 6144, gpu.H3_STAGING_MIB), [])
+        self.assertEqual(self._watch(series, 5630, 6144, 0), [2])          # 差し引かなければ、従来どおり誤って出る
+
+    def test_h3_real_spill_still_warns(self):
+        full = (5900, 6144, gpu.H3_STAGING_MIB)
+        self.assertEqual(self._watch([102, 4200], *full), [1])                        # いちどに増えた
+        self.assertEqual(self._watch([102, 1758, 2500, 3300, 4100], *full), [3, 4])   # バッファのあとで、少しずつ増えた
+        self.assertEqual(self._watch([102, 4200], 5000, 6144, gpu.H3_STAGING_MIB), [])   # 専用 VRAM に余裕があれば出さない
+
+    def test_staging_only_for_h3(self):
+        self.assertEqual([gpu.staging_mib(c) for c in (set(), {"ace"}, {"h3"}, {"ace", "h3"})],
+                         [0, 0, gpu.H3_STAGING_MIB, gpu.H3_STAGING_MIB])
+
     def test_shared_gives_up_after_failures(self):
         m, t0 = gpu.GpuMonitor(), time.time()
         with mock.patch.object(gpu.sys, "platform", "win32"), mock.patch.object(gpu, "read_shared_mib", return_value=None) as rd:

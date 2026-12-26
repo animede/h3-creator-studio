@@ -29,7 +29,7 @@
 3. 画面は素の HTML + JavaScript + CSS(ビルド不要、Node 不要)。
 4. 生成はすべて非同期ジョブ(投げて、ポーリング)。H3 動画の同期 API は管理役が裏で呼び、`/api/progress` で進捗を取る形に包む。
 5. 生成物は `outputs/` に集め、台帳(SQLite 1 ファイル `outputs/studio.db`)に 種類・タブ・パラメータ・日時 を記録。ギャラリーは台帳を見る。
-6. メモリ監視: nvidia-smi(2 秒おき)と各子プロセスの RSS(psutil)。Windows では共有 GPU メモリの増加(=VRAM あふれ)を見張って警告。
+6. メモリ監視: nvidia-smi(2 秒おき)と各子プロセスの RSS(psutil)。Windows では共有 GPU メモリの増加(=VRAM あふれ)を見張って警告(専用 VRAM が 90% 以上のときだけ。H3 の生成中は、エンジンの作業用バッファ 1.9GB を差し引く)。
 7. 載せ替えは 1 本の状態機械: 「今 GPU にいるエンジンを unload(ACE は停止)→ 空きを確認 → 次を起動 or reload → 準備完了を待つ」。
 8. `setup.bat` / `setup.sh`: uv 導入 → エンジンの取り込み(既存は飛ばす)→ 各エンジンの setup 呼び出し → AivisSpeech 配布版(約 220MB の 7z)の取得。
 

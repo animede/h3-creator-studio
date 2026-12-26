@@ -617,7 +617,7 @@ class LifespanTest(unittest.IsolatedAsyncioTestCase):
         part.write_bytes(b"half")
 
         class FakeMonitor:
-            def __init__(self, rss_provider=None, generating=None):
+            def __init__(self, rss_provider=None, generating=None, staging=None):
                 pass
 
             def start(self):

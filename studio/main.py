@@ -110,7 +110,8 @@ async def lifespan(app: FastAPI):
     # RAM の少ない PC([gpu] free_cpu_engines と同じ規則)では、GPU の仕事中のジョブ以外の LLM 呼び出しを、CPU 専用で起こさず待たせる
     llm.low_ram = should_free_cpu(settings.free_cpu_engines, total_ram_bytes())
     gpu.configure_devices(settings.gpu_devices)     # 管理する GPU(2 枚以上ある PC。監視とエンジンの CUDA_VISIBLE_DEVICES の両方)
-    app.state.monitor = monitor = GpuMonitor(rss_provider=sched.rss_map, generating=runner.is_generating)
+    app.state.monitor = monitor = GpuMonitor(
+        rss_provider=sched.rss_map, generating=runner.is_generating, staging=lambda: gpu.staging_mib(runner.generating_components()))
     sched.monitor = monitor
     monitor.start()
     sched.configure_gpu(settings.gpu_mode)       # exclusive / share を、総 VRAM(監視の最初の値)で決める

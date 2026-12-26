@@ -221,7 +221,11 @@ class JobRunner:
 
     def is_generating(self) -> bool:
         """GPU で生成している最中か(共有 GPU メモリの警告の判定に使う)。GPU を使うジョブのどれかが走っていれば True。"""
-        return any(j.status == "running" and self._is_gpu(j) for j in list(self.jobs.values()))
+        return bool(self.generating_components())
+
+    def generating_components(self) -> set:
+        """いま GPU で生成しているエンジンの名前(同時モードでは 2 つ以上になる)。"""
+        return {self.handlers[j.kind].component for j in list(self.jobs.values()) if j.status == "running" and self._is_gpu(j)}
 
     def gpu_busy(self) -> bool:
         """GPU を使うジョブが、LLM を止めてから終わるまでの間にあるか(この間、LLM は CUDA を隠して CPU だけで動く)。"""

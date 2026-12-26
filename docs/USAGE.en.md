@@ -90,7 +90,7 @@ You can also read this guide in a movable window by pressing **Help** (使い方
 
 - **Usage meters** (使用量表示): three bars at the top right.
   - **VRAM**: GPU memory usage (read every 2 seconds). The bar changes color above 90%.
-  - **Shared GPU memory** (共有 GPU メモリ): shown on Windows only. If this rises, VRAM has overflowed and is spilling into CPU memory (things become extremely slow).
+  - **Shared GPU memory** (共有 GPU メモリ): shown on Windows only. While a video is being generated it normally rises to about 2GB, which is the engine's working buffer. If it goes well beyond that, VRAM has overflowed and is spilling into CPU memory (things become extremely slow).
   - **CPU memory**: usage of the whole PC, including the engines. As it approaches 32GB, video preparation and the LLM slow down.
 - **Job status**: the line under the usage meters. It starts with the GPU mode (**GPU: one engine at a time** (GPU: エンジン 1 つずつ) or **GPU: shared (several engines loaded at once)** (GPU: 共有(複数のエンジンを同時に載せる))). Then, for each engine, the running job and its progress, and the number of queued jobs (e.g. `H3: scene 45% / queued 1`). In shared mode, it also lists the loaded engines and their VRAM allocations (e.g. `H3 allocation 24.0 GiB (busy)`).
 - **Warnings**: a banner appears when VRAM overflows or the supervisor can't be reached ("VRAM overflowed and is spilling into shared GPU memory…" (VRAM があふれて共有 GPU メモリに退避しています…), "Cannot connect to the supervisor" (管理役に接続できません), and so on).
@@ -116,7 +116,8 @@ On a full edition with under 28GiB of total VRAM, such as a 16GB or 24GB card, y
 | **As before (int8)** (default) | about 88GB | 57.5 s | the picture so far |
 | **Light and fast (4-bit)** | about 45GB | 29.4 s | fine details differ from int8; lip sync, likeness and amount of motion are about the same |
 
-- Measured on the development PC with the GPU capped to act like a 16GB card, reference mode at 768×448 and 5 s, with the same prompts and seeds. Times are the average of 3 scenes; the picture comparison covers 8 pairs. **The two have not yet been compared on a real 16GB card or on Windows.**
+- Measured on the development PC with the GPU capped to act like a 16GB card, reference mode at 768×448 and 5 s, with the same prompts and seeds. Times are the average of 3 scenes; the picture comparison covers 8 pairs. **The two have not yet been compared on a real 12GB or 16GB card.**
+- **On a real 6GB card** (RTX 3050 on Windows, Low VRAM at 288×512, 2026-12-26, one run each): a 5.4-second scene went from 3:05 with int8 to 2:00 with 4-bit, and the whole music video from 19:51 to 12:30. The pictures were not compared.
 - The times above are from before the engine update that decodes in int8 (2026-12-25). On PCs with up to roughly 20GB of VRAM, a scene now takes a few seconds less with either model, and disk use grows by about 2.3GB.
 - **New install**: setup asks one question, whether to use only the Light and fast (4-bit) video model. Pressing Enter keeps int8. To pick 4-bit without being asked, run `.\setup.bat --h3-4bit` (`./setup.sh --h3-4bit` on Linux).
 - **Already using int8**: stop the studio and add 4-bit with `.\setup.bat --only h3 --h3-4bit` (`./setup.sh --only h3 --h3-4bit` on Linux), about 31GB. int8 is kept, and adding 4-bit does not switch to it.
@@ -1054,12 +1055,13 @@ When VRAM overflows, Windows starts using CPU memory in place of GPU memory. It 
 
 1. Make the aspect, resolution, or size smaller.
 2. Close other apps that use the GPU (video playback in the browser, games, other generation tools).
-3. Check that **Shared GPU memory** in the usage meters goes down.
+3. Check that **Shared GPU memory** in the usage meters goes down (while a video is being generated, about 2GB of it is the engine's working buffer and stays; that is not overflow).
 
 ### Working on small GPUs (6–12GB)
 
 - **Make one kind at a time**: keep working in the same tab and no swapping happens. Make all your images, then the videos, and so on.
 - **Set music videos and short videos to "Low VRAM" or "Fast" quality.** 6GB or less: Low VRAM (512 on the long side).
+- **Use the "Light and fast (4-bit)" video model**: on a real 6GB card, a whole music video took about 40% less time ([how to choose](#choosing-the-video-model-full-edition-under-28gib-of-vram)).
 - **In the Video tab, use 512×512 / 768×512 / 512×768.** Built-in preset **Light trial (for 6GB)** (軽量お試し(6GB 向け)).
 - **In the Image tab, use 1024×1024 or smaller**, with 2–3 steps for drafts.
 - **Music**: with under 10GB of VRAM (8GB cards, etc.), memory-saving settings are applied automatically (the 2B model profile, the language model on CPU, int8, etc.). Keep STEP at 8 (Turbo).

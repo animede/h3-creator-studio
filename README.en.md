@@ -598,6 +598,13 @@ Time estimates (the bundled sample "Singing on a starry night": 30-second song, 
 | RTX 3050 6GB (Windows) | Low VRAM (512x288) | 4:14 / 3:36 / 3:06 / 3:59 / 3:39 | 18:34 |
 | RTX 4060 Laptop 8GB (Windows, 16GB RAM, SATA-class SSD) | Fast (768x448) | 5.5–6.5 min each | about 31 min |
 
+**The RTX 3050 6GB (Windows) was measured again on 2026-12-26 with the newer version** (Low VRAM, portrait 288x512, one run each with int8 and 4-bit):
+
+| Video model | 5.4-second scene | Whole music video |
+|---|---|---|
+| As before (int8) | 3:05 (3:36 on 2026-11-26, table above) | 19:51 |
+| Light and fast (4-bit) | **2:00** | **12:30** |
+
 The first scene includes loading the model, so it takes longer. Longer songs take proportionally longer. On cards under 14GB and on Windows the studio lowers the reference-image size (`H3_REF_IMAGE_SHORT_EDGE`) by itself (the RTX 4060 Laptop stayed at 7–7.7GB VRAM with shared GPU memory steady at 0.8GB).
 
 ### Short Video tab
@@ -711,7 +718,7 @@ There is never enough GPU memory. Load all four engines at once and it overflows
 ### Reading the usage meters
 
 - **VRAM**: GPU memory usage (reads nvidia-smi every 2 seconds).
-- **Shared GPU memory**: Windows only. If this grows, VRAM is overflowing.
+- **Shared GPU memory**: Windows only. Rising to about 2GB while a video is being generated is normal (the engine's working buffer). Well beyond that, VRAM is overflowing.
 - **CPU memory**: total PC usage, including the engine processes. Near 32GB, quantization and the LLM slow down.
 
 ## Updating (the Studio and the engines)
