@@ -328,12 +328,12 @@ def scene_output_paths(work: Path, scene: dict, job_id: str) -> tuple[Path, Path
 
 
 async def record_scene(job: Job, ctx: Ctx, label: str, pid: str, scene: dict, res: dict, clip: Path, thumb: Path, started: float, frames: int,
-                       tag: str) -> None:
+                       tag: str, mode: str = "ref2va") -> None:
     """できたシーンを台帳に書く(サムネイル・実測・seed)。"""
     index = scene["index"]
     has_thumb = await asyncio.to_thread(media.video_thumb, clip, thumb, THUMB_WIDTH)
     elapsed = res.get("total_elapsed_s")
-    job.result = {"scene": index, "generation_seconds": elapsed, "peak_vram_gb": res.get("peak_vram_gb"),
+    job.result = {"scene": index, "mode": mode, "generation_seconds": elapsed, "peak_vram_gb": res.get("peak_vram_gb"),
                   "steps_used": res.get("num_inference_steps"), "seed": res.get("seed")}
     seed = res.get("seed") if res.get("seed") is not None else scene.get("seed")
     log.info("%s %s: %s ができました(H3 %s 秒、%d コマ、%.1f 秒)", label, pid, tag, elapsed, frames, time.monotonic() - started)

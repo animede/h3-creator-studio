@@ -993,6 +993,16 @@ const I18N_EN = {
   "これまでのモデルです。": "The model used until now.",
   "4bit の小さいモデルで動かします。1 場面の生成が短くなり、使う VRAM も減ります。画の細部は int8 と変わります。画像と音楽のエンジンは変わりません":
     "Runs the small 4-bit model. Each scene takes less time and uses less VRAM. Fine details of the picture differ from int8. The image and music engines stay the same",
+  "予想時間: 約 {range}({basis})": "Expected time: about {range} ({basis})",
+  "予想時間: まだ分かりません。1 本作ると、次から予想できます": "Expected time: not known yet. Make one clip and the next ones can be estimated",
+  "。いまは読み込みから始まるので、さらに 1 分ほど": ". The engine has to load first, so add about a minute",
+  "この PC の記録から": "from this PC's own record",
+  "同じ GPU の実測から": "measured on the same GPU",
+  "近い GPU の実測から": "from measurements on similar GPUs",
+  "{a}〜{b}": "{a} to {b}",
+  "{s} 秒": "{s} s",
+  "{m} 分 {s} 秒": "{m} min {s} s",
+  "{m} 分": "{m} min",
   "動画のモデル: {config}(エンジンの欄の MiniMax-H3 の行で変えます)": "Video model: {config} (change it in the MiniMax-H3 row of the Engines panel)",
   "studio.local.toml の [components.h3.env] に {keys} が書かれているので、その値が勝ちます(いまは {config} で動きます)":
     "studio.local.toml sets {keys} in [components.h3.env], so that value wins (currently running as {config})",

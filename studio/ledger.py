@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS presets (
     created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS presets_tab ON presets(tab, created_at);
+CREATE TABLE IF NOT EXISTS timings (
+    job_id TEXT PRIMARY KEY, created_at REAL NOT NULL, gpu TEXT NOT NULL, config TEXT, mode TEXT NOT NULL, finish TEXT,
+    width INTEGER NOT NULL, height INTEGER NOT NULL, seconds REAL NOT NULL, elapsed_s REAL NOT NULL, cold INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS timings_gpu ON timings(gpu, config, created_at DESC);
 CREATE TABLE IF NOT EXISTS genres (
     id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, vibe TEXT NOT NULL, settings_json TEXT NOT NULL, emotions_json TEXT NOT NULL,
     viz TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL
@@ -248,6 +253,21 @@ class Ledger:
         with self._lock:
             rows = self._db.execute(sql, ((tab, limit) if tab else (limit,))).fetchall()
         return [self._job_dict(r) for r in rows]
+
+    # ---- 動画の生成にかかった時間(予想時間に使う。studio/estimate.py)。生成物を消しても残る ----
+
+    def add_timing(self, job_id: str, gpu: str, conf: Optional[str], row: dict) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO timings (job_id, created_at, gpu, config, mode, finish, width, height, seconds, elapsed_s, cold)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (job_id, time.time(), gpu, conf, row["mode"], row["finish"], row["width"], row["height"], row["seconds"], row["elapsed_s"], int(row["cold"])))
+
+    def list_timings(self, gpu: str, conf: Optional[str], limit: int = 60) -> list:
+        """同じ GPU・同じ構成の記録(新しい順)。"""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM timings WHERE gpu = ? AND config IS ? ORDER BY created_at DESC, rowid DESC LIMIT ?", (gpu, conf, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     # ---- MV の制作(リップシンク MV・ショート動画のプロジェクト。kind = mv / short) ----
 

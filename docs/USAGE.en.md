@@ -318,6 +318,11 @@ Without a reference, `Visual style: <instruction>.` is appended to the prompt; w
 
 - **Resolution**: **768×768** / **1344×768** / **768×1344** / **512×512** / **768×512** / **512×768**. The native short side is 768. On 6GB cards, 512² to 768×512 is realistic.
 - **Length**: 5–15 seconds (slider). The actual length shifts slightly because of the frame count (17n+5 frames at 24 fps); 15 seconds becomes the largest count under the limit (345 frames = 14.4 s). Not shown for still images.
+- **Expected time** (予想時間): shown above the Generate button, for example "Expected time: about 2 min 20 s to 3 min 30 s (measured on the same GPU)". It updates as soon as you change the resolution, length or mode.
+  - The part in brackets says where the number comes from: **from this PC's own record** (clips and music/short video scenes made on this PC; the most accurate), **measured on the same GPU**, or **from measurements on similar GPUs** (a wider range).
+  - For GPUs without measurements (RTX 20 series, GB10 and so on) and setups without measurements it says "not known yet". After you make one clip, the next ones are estimated from that record.
+  - Waiting in the queue is not included. If the engine is stopped, loading adds time (the line then says to add about a minute). Not shown for still images.
+  - If the size would run out of memory on this GPU, the line tells you which size or length fits instead of a time.
 - **Seed**: same as the Image tab. Untick **Random** to fix it.
 
 ### FL2VA (first / last frames)

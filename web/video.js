@@ -50,7 +50,23 @@
     render();
   }
   studio.on.tab.push((tab) => { if (tab === "video") loadRefHint(); });
-  H3SET.onChange(() => render());      // 構成が変わったら、仕上がりの欄を出し入れする
+  H3SET.onChange(() => { render(); eta(true); });      // 構成が変わったら、仕上がりの欄を出し入れする(エンジンの起動・停止でも呼ばれる)
+
+  // ---- 予想時間(web/eta.js) ----
+  const eta = wireEta(vd("eta"), () => {
+    if (studio.tab !== "video" || mode === "still") return null;      // 静止画は実測が無いので出さない
+    const [width, height] = vd("res").value.split("x").map(Number);
+    const p = { mode, width, height, seconds: +vd("secs").value };
+    if (mode === "ref2va") {
+      const audio = refs.find((r) => r.kind === "audio");
+      if (audio && vd("secs").disabled) p.seconds = audio.duration_s || 0;      // 音声の長さに合わせる
+      Object.assign(p, { images: count("image"), videos: count("video"), finish: vd("finish-fld").hidden ? null : vd("finish").value });
+    }
+    return p.seconds > 0 ? p : null;
+  });
+  studio.on.tab.push(() => eta());
+  studio.on.items.push(() => eta(true));                   // 1 本できたら、その記録を使って出し直す
+  for (const id of ["res", "finish"]) vd(id).addEventListener("change", () => eta());
   wireH3Line(vd("h3line"));
 
   function render() {
@@ -74,6 +90,7 @@
     renderRefs();
     renderFrame("first");
     renderFrame("last");
+    eta();
   }
 
   // ---- 先頭・最後のフレーム(画像 1 枚ずつ) ----

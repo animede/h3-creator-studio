@@ -506,6 +506,8 @@ EN = {
         "A music video or short video is in progress, so the settings cannot be changed (the setup would change mid-project). Wait for it to finish or pause it, then try again",
     "{}×{} なら {} 秒まで": "up to {2} seconds at {0}×{1}",
     "{}×{} は {} 秒でも大きすぎます": "{0}×{1} is too large even for {2} seconds",
+    "{}×{} なら {} 秒まで、{} 秒なら {}×{} 程度まで": "up to {2} seconds at {0}×{1}, or about {4}×{5} for {3} seconds",
+    "{}×{} は {} 秒でも大きすぎます、{} 秒なら {}×{} 程度まで": "{0}×{1} is too large even for {2} seconds; about {4}×{5} works for {3} seconds",
     "、{} 秒なら {}×{} 程度まで": ", or about {1}×{2} for {0} seconds",
     "。エンジンを止めました(次の生成で起こし直します)": ". The engine was stopped (it restarts with the next generation)",
     "つなぐ動画の ID を 2 つ以上、順に指定してください": "Give two or more video ids, in order",

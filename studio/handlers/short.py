@@ -314,7 +314,7 @@ async def run_scene(job: Job, ctx: Ctx) -> None:
     if files:
         data.update(h3.reference_edge_field(ctx, p.get("finish")))        # 仕上がり(標準 / 高速)。標準の構成のときだけ送る
     res, frames = await mvh.generate_clip(job, ctx, endpoint, data, files, tag=tag, scene=scene, p=p, raw=raw, clip=clip, keep_audio=timeline == "free")
-    await mvh.record_scene(job, ctx, LABEL, pid, scene, res, clip, thumb, started, frames, tag)
+    await mvh.record_scene(job, ctx, LABEL, pid, scene, res, clip, thumb, started, frames, tag, mode="ref2va" if files else "t2va")
 
 
 def scene_needs(job: Job, ctx: Ctx) -> str:

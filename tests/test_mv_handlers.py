@@ -778,7 +778,7 @@ class SceneTest(HandlerBase):
         s = self.proj()["scenes"][2]
         self.assertEqual((s["status"], s["clip"], s["thumb"], s["elapsed_s"], s["peak_vram_gb"], s["seed"], s["error"]),
                          ("done", "scene_003.mp4", None, 42.5, 11.0, 99, None))
-        self.assertEqual(job.result, {"scene": 3, "generation_seconds": 42.5, "peak_vram_gb": 11.0, "steps_used": 4, "seed": 99})
+        self.assertEqual(job.result, {"scene": 3, "mode": "ref2va", "generation_seconds": 42.5, "peak_vram_gb": 11.0, "steps_used": 4, "seed": 99})
         self.assertEqual([x["status"] for x in self.proj()["scenes"]], ["pending", "pending", "done"])        # 他のシーンには触れない
 
     async def test_thumbnail_is_made_when_possible(self):

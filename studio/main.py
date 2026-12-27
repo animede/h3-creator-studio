@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_llm, angles, edition, editclip, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -45,6 +45,7 @@ from .samples import SampleError
 from .scheduler import Scheduler
 from .short import ShortDirector, propose_narration
 from .handlers import ace as ace_handler
+from .handlers import h3 as h3_handler
 from .handlers import acecpp as acecpp_handler
 from .handlers import acemusic as acemusic_handler
 from .handlers import upscale as upscale_handler
@@ -57,7 +58,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 class _QuietPolling(logging.Filter):
     """画面が 1〜2 秒おきに取りに来る状態・進捗のアクセスログは出さない(端末が埋まって肝心の行が見えなくなる)。"""
     _QUIET = ("/api/status", "/i18n.js", "/api/jobs/", "/api/jobs?", "/api/operations/", "/api/gallery", "/api/llm/status",
-              "/api/components/", "/api/mv", "/api/short", "/api/edit", "/api/upscale", "/api/presets", "/api/samples", "/outputs/", "/samples/", "/app.js", "/style.css", "/gallery.js", "/upscale.js", "/jobs.js",
+              "/api/components/", "/api/mv", "/api/short", "/api/edit", "/api/upscale", "/api/presets", "/api/samples", "/outputs/", "/samples/", "/app.js", "/style.css", "/gallery.js", "/upscale.js", "/jobs.js", "/eta.js",
               "/presets.js", "/samples.js", "/image.js", "/video.js", "/music.js", "/mv.js", "/short.js", "/edit.js", "/dnd.js", "/viz.js", "/help.js", "/api/help", "/docs/img/", "/favicon.ico")
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -97,6 +98,7 @@ async def lifespan(app: FastAPI):
                                                  free_cpu_engines=settings.free_cpu_engines), HANDLERS)
     app.state.mv = director = Director(runner, ledger, OUTPUTS_DIR)
     director.restore()       # 再起動で途切れた MV の制作は、一時停止にして残す
+    runner.on_finished(_record_timing)       # 動画の生成にかかった時間を残す(予想時間に使う)
     app.state.short = short_director = ShortDirector(runner, ledger, OUTPUTS_DIR)
     director.completed_hooks.append(lambda pid: _auto_facecheck(director, pid))             # 完成したら顔照合して札を出す(道具があれば)
     short_director.completed_hooks.append(lambda pid: _auto_facecheck(short_director, pid))
@@ -188,6 +190,54 @@ def _total_mib() -> Optional[int]:
         return sched.total_mib
     gpu_info = app.state.monitor.snapshot().get("gpu") if getattr(app.state, "monitor", None) is not None else None
     return (gpu_info or {}).get("total_mib") or h3config.total_mib(sched)
+
+
+def _gpu_name() -> Optional[str]:
+    monitor = getattr(app.state, "monitor", None)
+    return ((monitor.snapshot().get("gpu") if monitor is not None else None) or {}).get("name")
+
+
+# ---- 動画の予想時間(studio/estimate.py) ----
+
+def _estimate_keys() -> tuple:
+    """(総 VRAM, GPU の型番, 速さの違う構成の名前)。"""
+    total = _total_mib()
+    return total, estimate.gpu_key(_gpu_name(), total), estimate.config_key(settings, total, getattr(app.state.sched, "mode", None))
+
+
+def _record_timing(job) -> None:
+    row = estimate.timing_of(job, app.state.ledger)
+    if row is None:
+        return
+    _, gpu_key, conf = _estimate_keys()
+    if gpu_key:
+        app.state.ledger.add_timing(job.id, gpu_key, conf, row)
+
+
+class EstimateIn(BaseModel):
+    mode: str                        # t2va / fl2va / ref2va(静止画は basis = none)
+    width: int = Field(ge=64, le=4096)
+    height: int = Field(ge=64, le=4096)
+    seconds: float = Field(gt=0, le=3600)      # 音声の長さに合わせるときは、その音声の長さ
+    finish: Optional[str] = None     # standard / fast(標準の構成の参照モードだけ)
+    images: int = 0                  # 参照の数(多いと幅を広げる)
+    videos: int = 0
+
+
+@app.post("/api/estimate")
+def api_estimate(body: EstimateIn):
+    """動画 1 本の予想時間 {seconds, low, high, basis, samples, loaded}。basis は own / own_scaled(この PC の記録から)/ gpu(この GPU の実測から)/
+    similar(近い GPU から)/ none(分からない)。待ち時間と、エンジンの起動・読み込みは含まない(loaded が false なら、その分だけ長くなる)。
+    この GPU ではメモリ不足になる大きさ(生成ボタンを押すと断るもの)なら、時間の代わりに warning に理由を入れる。"""
+    total, gpu_key, conf = _estimate_keys()
+    comp = app.state.sched.comps.get("h3")
+    if body.mode in estimate.MODES:
+        try:
+            h3_handler.check_vram_budget(f"h3.{body.mode}", body.model_dump(), total, settings, getattr(app.state.sched, "mode", None))
+        except ValueError as e:
+            return {**estimate.NONE, "warning": str(e), "loaded": bool(comp and comp.state == "ready")}
+    out = estimate.estimate(gpu_name=_gpu_name(), total_mib=total, conf=conf, rows=app.state.ledger.list_timings(gpu_key, conf), **body.model_dump())
+    return {**out, "loaded": bool(comp and comp.state == "ready")}
 
 
 FINAL_PROJECT_STATES = ("completed", "failed", "cancelled", "paused")

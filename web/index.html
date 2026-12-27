@@ -153,7 +153,7 @@
         </div>
       </details>
       <div class="msg" id="vd-msg" hidden></div>
-      <div class="actions"><button id="vd-go" class="primary" data-i18n>生成</button><button id="vd-stop" disabled data-i18n>中止</button><button id="vd-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
+      <div class="actions"><span class="note eta" id="vd-eta" role="status" hidden></span><button id="vd-go" class="primary" data-i18n>生成</button><button id="vd-stop" disabled data-i18n>中止</button><button id="vd-clear" type="button" title="入力欄をすべて最初の値に戻します(作ったものはギャラリーにそのまま残ります)" data-i18n-title data-i18n>入力をクリア</button></div>
     </div>
     <div class="tabpanel" id="tab-music" role="tabpanel" hidden>
       <div class="presetbar" id="mu-presets"><div class="samplebox" id="mu-samples" hidden></div></div>
@@ -659,6 +659,7 @@
 <script src="gallery.js"></script>
 <script src="dnd.js"></script>
 <script src="jobs.js"></script>
+<script src="eta.js"></script>
 <script src="presets.js"></script>
 <script src="samples.js"></script>
 <script src="image.js"></script>
