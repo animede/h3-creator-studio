@@ -18,12 +18,11 @@ import webbrowser
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
 
-import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, styles, upscale
+from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, serve, styles, upscale
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -75,6 +74,7 @@ UPLOAD_KINDS = {"image": "image", "video": "video", "audio": "audio"}   # MIME �
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    asyncio.get_running_loop().set_exception_handler(serve.quiet_connection_reset)
     app.state.sched = sched = Scheduler()
     # 外付け SSD に置いた重み(studio/storage.py)。管理役の起動時に、つながっているかを確かめて知らせる(取り直しは自動ではしない)
     app.state.storage = getattr(sched, "storage", None) or storage_mod.Storage(settings)
@@ -135,6 +135,7 @@ async def lifespan(app: FastAPI):
     await llm.stop()
     monitor.stop()
     ledger.close()
+    serve.guard.finishing()
 
 
 async def _start_resident_llm(llm, sched, monitor) -> None:
@@ -1847,4 +1848,4 @@ if __name__ == "__main__":
         sys.exit(0)
     if args.open:
         threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    serve.run(app, args.host, args.port)
