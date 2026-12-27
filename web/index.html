@@ -106,7 +106,8 @@
       <div class="msg refhint" id="vd-refcache" hidden></div>
       <label class="fld"><span class="fl"><span data-i18n>プロンプト</span> <span id="vd-mode-tag" class="modetag"></span></span>
         <textarea id="vd-prompt" rows="5" maxlength="8000" placeholder="作りたい動画の場面・動き・セリフ・音を、日本語や英語で書きます" data-i18n-placeholder></textarea></label>
-      <div class="enh"><button id="vd-enh" type="button" title="MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)" data-i18n-title data-i18n>プロンプト強化</button>
+      <div class="enh"><button id="vd-plan" type="button" title="一言の希望から、場面・向き・長さ・大きさと予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title data-i18n>制作案を作る</button>
+        <button id="vd-enh" type="button" title="MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)" data-i18n-title data-i18n>プロンプト強化</button>
         <a href="#" id="vd-enh-undo" hidden data-i18n>元に戻す</a><span class="note" id="vd-enh-note"></span>
         <span class="note stylenote" id="vd-style-note" hidden></span></div>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
@@ -643,6 +644,29 @@
   </div>
 </div>
 
+<dialog id="plan-win" aria-labelledby="plan-head">
+  <div class="plan-head"><b id="plan-head" data-i18n>動画の制作案</b><button id="plan-close" class="mini x" type="button" aria-label="閉じる" data-i18n-aria>×</button></div>
+  <label class="fld"><span class="fl" data-i18n>どんな動画を作りたいですか?</span>
+    <textarea id="plan-wish" rows="2" maxlength="1000" placeholder="例: 雨の街を歩く人を、縦長10秒で" data-i18n-placeholder></textarea></label>
+  <div class="plan-ask"><button id="plan-go" class="primary" type="button" data-i18n>案を作る</button></div>
+  <div id="plan-card" hidden>
+    <label class="fld"><b id="plan-name"></b>
+      <textarea id="plan-scene" rows="5" maxlength="8000" aria-label="動画の場面" data-i18n-aria></textarea></label>
+    <div class="seg" id="plan-shape" role="group" aria-label="向き" data-i18n-aria>
+      <button type="button" data-shape="portrait" data-i18n>縦長</button><button type="button" data-shape="landscape" data-i18n>横長</button><button type="button" data-shape="square" data-i18n>正方形</button></div>
+    <div class="fld two">
+      <label><span class="fl"><span data-i18n>長さ</span> <b id="plan-secs-val"></b></span><input id="plan-secs" type="range" min="5" max="15" step="1" value="5"></label>
+      <label><span class="fl" data-i18n>画風</span><select id="plan-style"></select></label></div>
+    <span class="note" id="plan-note"></span>
+    <div class="fld"><span class="fl" data-i18n>大きさと予想時間</span>
+      <div id="plan-sizes" role="radiogroup" aria-label="大きさと予想時間" data-i18n-aria></div>
+      <span class="note" id="plan-size-note"></span></div>
+    <div class="actions"><button id="plan-again" type="button" data-i18n>別の案</button><button id="plan-use" class="primary" type="button" data-i18n>この案を欄に入れる</button></div>
+  </div>
+  <div class="note" id="plan-wait" role="status" hidden></div>
+  <div class="msg" id="plan-msg" role="alert" hidden></div>
+</dialog>
+
 <dialog id="proj-del">
   <form method="dialog">
     <div class="dtext" id="proj-del-text"></div>
@@ -660,6 +684,7 @@
 <script src="dnd.js"></script>
 <script src="jobs.js"></script>
 <script src="eta.js"></script>
+<script src="plan.js"></script>
 <script src="presets.js"></script>
 <script src="samples.js"></script>
 <script src="image.js"></script>

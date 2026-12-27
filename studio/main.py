@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, serve, styles, upscale
+from . import plan as plan_mod
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -57,7 +58,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 class _QuietPolling(logging.Filter):
     """画面が 1〜2 秒おきに取りに来る状態・進捗のアクセスログは出さない(端末が埋まって肝心の行が見えなくなる)。"""
     _QUIET = ("/api/status", "/i18n.js", "/api/jobs/", "/api/jobs?", "/api/operations/", "/api/gallery", "/api/llm/status",
-              "/api/components/", "/api/mv", "/api/short", "/api/edit", "/api/upscale", "/api/presets", "/api/samples", "/outputs/", "/samples/", "/app.js", "/style.css", "/gallery.js", "/upscale.js", "/jobs.js", "/eta.js",
+              "/api/components/", "/api/mv", "/api/short", "/api/edit", "/api/upscale", "/api/presets", "/api/samples", "/outputs/", "/samples/", "/app.js", "/style.css", "/gallery.js", "/upscale.js", "/jobs.js", "/eta.js", "/plan.js",
               "/presets.js", "/samples.js", "/image.js", "/video.js", "/music.js", "/mv.js", "/short.js", "/edit.js", "/dnd.js", "/viz.js", "/help.js", "/api/help", "/docs/img/", "/favicon.ico")
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -239,6 +240,62 @@ def api_estimate(body: EstimateIn):
             return {**estimate.NONE, "warning": str(e), "loaded": bool(comp and comp.state == "ready")}
     out = estimate.estimate(gpu_name=_gpu_name(), total_mib=total, conf=conf, rows=app.state.ledger.list_timings(gpu_key, conf), **body.model_dump())
     return {**out, "loaded": bool(comp and comp.state == "ready")}
+
+
+# ---- 制作案(studio/plan.py。画面は web/plan.js) ----
+
+class PlanIn(BaseModel):
+    wish: str                        # 一言の希望
+    refs: bool = False               # 参照の画像・フレームなどがあるか(人物の見た目を書かせない)
+    take: int = Field(0, ge=0, le=1000)      # 「別の案」を押した回数(0 は最初の案)
+
+
+@app.post("/api/plan")
+async def api_plan(body: PlanIn):
+    """一言の希望から、動画 1 本の案 {title, scene, shape, seconds, style, note} を管理役の LLM で作る(生成はしない)。
+    希望に書かれていない shape・seconds・style は null(画面の値のままにする)。大きさと時間は /api/plan/sizes。"""
+    try:
+        return await plan_mod.make_plan(app.state.llm.chat, body.wish, body.refs, body.take)
+    except plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+    except LlmError as e:
+        raise HTTPException(503, str(e))
+
+
+class PlanPromptIn(BaseModel):
+    scene: str = Field(max_length=8000)
+    shape: Literal["portrait", "landscape", "square"] = "square"
+    refs: bool = False
+
+
+@app.post("/api/plan/prompt")
+async def api_plan_prompt(body: PlanPromptIn):
+    """案の場面の文を、動画の生成に渡す英語の文 {prompt} にする(日本語のまま渡すと、H3 がその文を字幕のように描くことが多い)。"""
+    try:
+        return {"prompt": await plan_mod.to_prompt(app.state.llm.chat, body.scene, body.shape, body.refs)}
+    except plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+    except LlmError as e:
+        raise HTTPException(503, str(e))
+
+
+class PlanSizesIn(BaseModel):
+    shape: Literal["portrait", "landscape", "square"]
+    seconds: float = Field(gt=0, le=60)
+    mode: Literal["t2va", "fl2va", "ref2va"] = "t2va"
+    finish: Optional[str] = None
+    images: int = 0
+    videos: int = 0
+
+
+@app.post("/api/plan/sizes")
+def api_plan_sizes(body: PlanSizesIn):
+    """この GPU で作れる大きさの候補と、それぞれの予想時間 {sizes: [{key, width, height, estimate}], note}。LLM は使わない。"""
+    budget = h3_handler.size_budget(_total_mib(), settings, getattr(app.state.sched, "mode", None))
+    extra = body.model_dump(exclude={"shape"})
+    rows = [{**s, "estimate": api_estimate(EstimateIn(width=s["width"], height=s["height"], **extra))} for s in plan_mod.sizes(body.shape, body.seconds, budget)]
+    note = f"この GPU では、{body.seconds:g} 秒だとこの大きさまでです。短くすると、もっと大きく作れます" if plan_mod.shrunk(body.shape, body.seconds, budget) else ""
+    return {"sizes": rows, "note": note}
 
 
 FINAL_PROJECT_STATES = ("completed", "failed", "cancelled", "paused")

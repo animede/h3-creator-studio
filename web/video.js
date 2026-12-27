@@ -79,6 +79,7 @@
     vd("refs-label").textContent = mode === "still" ? t("参照(任意。あれば参照から静止画、なければテキストから)") : t("参照(画像・動画・音声、順番に意味があります)");
     vd("mode-tag").textContent = mode === "still" ? (refs.length ? t("Ref2I: 参照から静止画") : t("T2I: テキストから静止画")) : TAG[mode];
     vd("secs-fld").hidden = mode === "still";
+    vd("plan").disabled = mode === "still";              // 動画 1 本の案なので、静止画では使わない
     syncEnhance();
     vd("enh").title = mode === "still" ? t("静止画のプロンプトは、画像タブの「プロンプト強化」で書き直せます") : t("MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)");
     const matchable = mode === "ref2va" && count("audio") === 1;      // 音声が 1 つだけなら、その長さに合わせられる
@@ -328,6 +329,38 @@
     epoch: () => clears,                  // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
     off: () => mode === "still" });       // 動画向けの強化なので、静止画では使わない(画像タブの強化を使う)
 
+  // ---- 制作案(web/plan.js) ----
+
+  // 一覧に無い大きさ(制作案がこの GPU に合わせて計算したもの)は、選択肢を 1 つ足して選ぶ(前に足したものは外す)
+  function pickRes(value) {
+    if (![...vd("res").options].some((o) => o.value === value)) {
+      vd("res").querySelector("option[data-fit]")?.remove();
+      const o = el("option", "", value.replace("x", "×"));
+      o.value = value;
+      o.dataset.fit = "1";
+      vd("res").append(o);
+    }
+    return presetSet(vd("res"), value);
+  }
+
+  const planWin = wirePlan({ btn: vd("plan"), styles: vd("style"),
+    context: () => {
+      const [w, h] = vd("res").value.split("x").map(Number), ref = mode === "ref2va";
+      const audio = ref && vd("secs").disabled ? refs.find((r) => r.kind === "audio") : null;
+      return { prompt: vd("prompt").value.trim(), mode, shape: w === h ? "square" : w > h ? "landscape" : "portrait", locked: !!audio,
+        seconds: (audio && audio.duration_s) || +vd("secs").value, style: vd("style").value, images: ref ? count("image") : 0, videos: ref ? count("video") : 0,
+        refs: ref ? count("image") + count("video") > 0 : mode === "fl2va" && !!(frames.first || frames.last), finish: vd("finish-fld").hidden ? null : vd("finish").value };
+    },
+    apply: (p) => {
+      const before = vd("prompt").value;
+      presetSet(vd("prompt"), p.prompt);
+      pickRes(`${p.width}x${p.height}`);
+      if (p.seconds) presetSet(vd("secs"), p.seconds);
+      presetSet(vd("style"), p.style);
+      showMsg("");
+      syncEnhance.replaced(before, t("制作案を英語の文にして入れました。もっと詳しくするなら「プロンプト強化」、よければ「生成」を押してください"));
+    } });
+
   // ---- 入力をクリア: プロンプト・フレーム・参照・読み上げの文を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 作ったもの(ギャラリー・生成中のジョブ)は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
   const CLEAR_SKIP = { "tts-speaker": "画像・音楽タブ等と共通の好み(localStorage の tts-style)" };   // i18n-skip
@@ -353,6 +386,7 @@
     vd("tts-audio").removeAttribute("src");
     vd("enh-undo").hidden = true;                            // 強化の「元に戻す」と注記も消す(通信中なら、答えは wireEnhance が捨てる)
     vd("enh-note").textContent = "";
+    planWin.reset();                                         // 制作案のポップアップの中身も最初に戻す
     setMode("t2va");                                         // 作り方を最初に戻す(showMsg("") と render も走る)
     showMsg(t("入力をクリアしました"));
   }
@@ -371,7 +405,8 @@
     const skipped = [];
     if ([...document.querySelectorAll("#vd-modes button")].some((b) => b.dataset.mode === v.mode)) setMode(v.mode);
     if (typeof v.prompt === "string" && v.prompt.trim()) presetSet(vd("prompt"), v.prompt);
-    if ("resolution" in v && !presetSet(vd("res"), v.resolution)) skipped.push(t("解像度"));
+    const fits = /^\d{3,4}x\d{3,4}$/.test(v.resolution || "");      // 制作案の大きさ(一覧に無い)で保存したプリセットも戻せるように
+    if ("resolution" in v && !(fits && pickRes(v.resolution))) skipped.push(t("解像度"));
     if (Number.isFinite(v.seconds)) presetSet(vd("secs"), v.seconds);
     if ("match_audio" in v) presetSet(vd("match"), v.match_audio);
     if ("vocal_lock" in v) presetSet(vd("vocal"), v.vocal_lock);

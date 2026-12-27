@@ -288,6 +288,19 @@ Makes videos with audio using MiniMax-H3. Choose the mode with the four buttons 
 | **Ref2VA** from references | Makes a video using images, videos, and audio as references | At least one reference |
 | **T2I / Ref2I** still image | One still image instead of a video. Ref2I if there are references, otherwise T2I | A prompt |
 
+### Video plan (from a short wish)
+
+**Plan a video** opens a pop-up. Write a short wish such as "someone walking through a rainy city, vertical, 10 seconds" and press **Make a plan** to get a plan for one video (uses the bundled LLM).
+
+- What you get: a title, the scene text, the shape (portrait / landscape / square), the length, the visual style, and **the sizes this GPU can make with the expected time of each** (**Fast** / **Standard** / **Fine**). You can change any of them there.
+- Shape, length and style are read only from what your wish says. Anything you didn't write keeps the current setting of the tab. Occasionally it gets one wrong, such as reading "an oil painting exhibition" as the oil painting style, so check before using the plan.
+- The size is calculated so that this GPU does not run out of memory (Standard is up to 576×1024 / 1024×576 / 768×768). Longer clips get smaller. A 10-second portrait clip on an 8GB GPU is 416×704.
+- **Another plan** gives a different scene with another camera and light. The shape, length and style you changed are kept.
+- **Use this plan** fills in the prompt, resolution, length and visual style. The scene is written in **English** first, which the video engine follows better (Japanese text often shows up on the picture like subtitles; spoken lines stay in their own language). It does not start generating. **Undo** brings the previous text back. For more detail, press **Enhance prompt** next.
+- Portrait videos of wide scenery such as a beach sometimes come out turned 90 degrees on their side (a habit of the video engine; it happens with **Enhance prompt** too). The plan writes the prompt in an order and wording that makes this much less likely. If you add to the text yourself, avoid saying where things sit in the picture ("at the bottom", "in the upper part") and sideways movement ("runs along the beach"). If it still happens, generate again (the seed changes) or try **Another plan**.
+- You can close the pop-up while it is thinking. Open it again to see the result. While something is generating, the LLM runs on the CPU and takes longer.
+- One clip is up to 15 seconds. For longer videos, use the Short Video or Music Video tab. Not available for still images.
+
 ### Prompt
 
 - Write the scene, motion, dialogue, and sound in Japanese or English. Japanese works fine as is.
@@ -1306,6 +1319,7 @@ The supervisor exposes a JSON API at `http://127.0.0.1:8700`, which the UI also 
 | `GET /api/jobs/{id}` ・ `POST /api/jobs/{id}/cancel` | Job state / cancel |
 | `GET /api/gallery` ・ `POST /api/gallery/delete` | List / delete outputs (`{"ids": [...]}`) |
 | `POST /api/uploads` | Import files (form field `files`) |
+| `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | Video plan from a short wish (`{"wish"}`); the scene as an English prompt for generation (`{"scene", "shape"}`); sizes this GPU can make with the expected time (`{"shape", "seconds"}`) |
 | `POST /api/enhance` | Prompt enhancement (`{"tab", "text"}`) |
 | `GET /api/tts/speakers` ・ `POST /api/tts` | List voices / text-to-speech (`{"text", "style_id", "speed"}`) |
 | `POST /api/music/theme` ・ `lyrics` ・ `caption` | Make a theme, lyrics, or caption |

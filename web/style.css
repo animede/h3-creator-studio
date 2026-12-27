@@ -415,6 +415,24 @@ dialog { max-width: 420px; padding: 14px 18px; background: var(--panel); color: 
 dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog .dtext { margin-bottom: 12px; white-space: pre-line; }
 dialog .actions { justify-content: flex-end; }
+/* 制作案のポップアップ(web/plan.js) */
+#plan-win { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); overflow: auto; }
+.plan-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 16px; }
+.plan-ask { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+#plan-wait { margin: 10px 0 0; }
+#plan-msg { margin: 10px 0 0; }
+#plan-win textarea { min-height: 0; }
+#plan-card { padding-top: 12px; border-top: 1px solid var(--line); }
+#plan-card[hidden] { display: none; }
+#plan-name { display: block; margin-bottom: 6px; }
+#plan-note, #plan-size-note { display: block; margin: 0 0 12px; white-space: pre-line; }
+#plan-note:empty, #plan-size-note:empty { display: none; }
+#plan-sizes { min-height: 34px; margin-bottom: 6px; }
+.plan-size { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border: 1px solid var(--line); cursor: pointer; font-variant-numeric: tabular-nums; }
+.plan-size + .plan-size { border-top: 0; }
+.plan-size:has(input:checked) { background: #16283f; }
+.plan-size b { min-width: 4em; font-weight: 600; }
+.plan-size .plan-time { margin-left: auto; text-align: right; }
 
 /* ショート動画タブ: 参照画像の行(サムネイル・役割・外す)と、長さの警告 */
 .shimgs { flex-direction: column; gap: 6px; }

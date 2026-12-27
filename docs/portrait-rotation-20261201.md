@@ -43,3 +43,6 @@
 - 同 `FRAME_SHOT_PREFIX_NON_SINGING["portrait"]` →「… in the middle of the picture, the scene rising behind and around the subject.」
 - studio/shortscript.py `FRAME_SHOT_PREFIX_NO_PERSON["portrait"]` → 空(前置きなし)
 - studio/mvscript.py `FRAME_LLM_GUIDANCE["portrait"]` に、景色を縦の構図で書く規則(手前 → 立ち上がるもの → 上部の空、通りや桟橋の奥行き、wide view / panorama / skyline は書かない)
+
+**追記(2026-12-27)**: 動画タブの制作案でも同じことが起きた。海辺の縦長で「The sand fills the bottom of the picture. … The sky fills the upper part …」のように**位置の文を並べると横倒しが増え**、
+抜くと直った(位置関係の語が原因、という上の結論と同じ)。「だれが何をする、camera holds static、動き、medium shot at eye level、背景、音」の順の 1 文にすると、同じ seed で倒れなかった。本数は [SPEC.md](SPEC.md) の「動画の制作案」。

@@ -153,5 +153,12 @@ function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg, epo
       sync();
     }
   };
+  // ほかの機能(制作案)が欄の文を差し替えたとき、同じ「元に戻す」で前の文に戻せるようにする。前が空なら、戻すものは無い
+  sync.replaced = (before, text) => {
+    orig = before;
+    undo.hidden = !before.trim();
+    undo.title = t("元の文: {text}", { text: before });
+    note.textContent = text;
+  };
   return sync;
 }

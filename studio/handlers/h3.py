@@ -42,6 +42,12 @@ def video_budget(total_mib) -> Optional[float]:
     return next((budget for limit, budget in VRAM_BUDGET if total_mib < limit), None)
 
 
+def size_budget(total_mib, cfg=None, mode=None) -> Optional[float]:
+    """いまの構成での「画素 × 秒」の上限(標準の構成の 32GB 級は、その級の上限)。None は制限なし。"""
+    cap = h3config.size_cap(cfg, total_mib, mode)
+    return cap if cap is not None else video_budget(total_mib)
+
+
 DEFAULT_CANVAS = (1344, 768)       # 寸法を省いた参照モードでエンジンが使う 16:9 の画角の最大(短い辺 768)。32GB 級の上限の見積もりに使う
 
 
@@ -49,7 +55,7 @@ def check_vram_budget(kind: str, params: dict, total_mib, cfg=None, mode=None) -
     """動画 1 本が、この GPU で生成の途中に CUDA out of memory になる大きさなら ValueError(日本語)。静止画と寸法未指定(参照に従う)は見ない。
     標準の構成で総 VRAM が 28GiB 以上 40GiB 未満(32GB 級)のときは、上限が 1550 万(1344×768・15 秒まで)。超えたら「設定で最高画質に切り替えれば作れます」を添える。"""
     cap = h3config.size_cap(cfg, total_mib, mode)
-    budget = cap if cap is not None else video_budget(total_mib)
+    budget = size_budget(total_mib, cfg, mode)
     mode = kind.split(".", 1)[1] if "." in kind else kind
     if budget is None or mode in STILL_MODES:
         return

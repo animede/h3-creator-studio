@@ -1,0 +1,395 @@
+# Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
+"""制作案(studio/plan.py・POST /api/plan・/api/plan/sizes・画面のポップアップ web/plan.js)。"""
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+import types
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from studio import main
+from studio import plan as P
+from studio.config import REPO_ROOT
+from studio.handlers import h3
+from studio.ledger import Ledger
+from studio.llm import LlmError
+from tests.test_estimate import Base, make_cfg
+
+NODE = shutil.which("node")
+
+
+def answer(**kw):
+    return json.dumps({"shape_words": "", "shape": "unspecified", "seconds_words": "", "seconds": 0, "style_words": "", "style": "none",
+                       "title": "題", "scene": "場面の文。", **kw}, ensure_ascii=False)
+
+
+class FakeChat:
+    def __init__(self, *replies):
+        self.replies, self.calls = list(replies), []
+
+    async def __call__(self, system, user, max_tokens=2000, temperature=0.8, sampling=None):
+        self.calls.append(types.SimpleNamespace(system=system, user=user, temperature=temperature, sampling=sampling))
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+def plan(wish, reply=None, **kw):
+    chat = FakeChat(answer() if reply is None else reply)
+    return asyncio.run(P.make_plan(chat, wish, **kw)), chat.calls[0]
+
+
+class SizeTest(unittest.TestCase):
+    def test_every_size_is_accepted_by_the_generator(self):
+        """どの GPU・向き・長さでも標準が 1 つあり、生成のときの上限と大きさの決まりに入る。"""
+        for total in (6144, 8188, 12288, 16380, 24564, 98304, None):
+            budget = h3.size_budget(total, types.SimpleNamespace(), None) if total is None else h3.video_budget(total)
+            for shape, (a, b) in P.SHAPES.items():
+                for seconds in range(P.MIN_SECONDS, P.MAX_SECONDS + 1):
+                    with self.subTest(total=total, shape=shape, seconds=seconds):
+                        rows = P.sizes(shape, seconds, budget)
+                        self.assertEqual([r["key"] for r in rows].count("standard"), 1)
+                        areas = [r["width"] * r["height"] for r in rows]
+                        self.assertEqual(areas, sorted(set(areas)))                 # はやい < 標準 < きれい
+                        for r in rows:
+                            w, h_ = r["width"], r["height"]
+                            self.assertEqual(h3._parse_resolution(f"{w}x{h_}"), (w, h_))       # 丸められない
+                            self.assertLessEqual(abs(w / h_ - a / b) / (a / b), 0.055)
+                            if budget:
+                                self.assertLessEqual(w * h_ * seconds, budget)
+
+    def test_known_cards(self):
+        size = lambda shape, s, budget, key="standard": next(((r["width"], r["height"]) for r in P.sizes(shape, s, budget) if r["key"] == key), None)
+        self.assertEqual(size("portrait", 10, 3.0e6), (416, 704))                     # 8GB の 10 秒: 一覧の大きさは、どれも入らない
+        self.assertEqual(size("portrait", 5, 3.0e6), (576, 1024))
+        self.assertIsNone(size("portrait", 5, 3.0e6, "high"))                         # 標準と同じになる候補は出さない
+        self.assertEqual(size("landscape", 5, None, "high"), (1344, 768))
+        self.assertEqual(size("square", 5, None), (768, 768))
+        self.assertTrue(P.shrunk("portrait", 10, 3.0e6))
+        self.assertFalse(P.shrunk("portrait", 5, 3.0e6))
+        self.assertFalse(P.shrunk("portrait", 15, None))
+
+    def test_seconds_match_the_generator(self):
+        self.assertEqual((P.MIN_SECONDS, P.MAX_SECONDS), (h3.MIN_SECONDS, h3.MAX_SECONDS))
+
+
+class PlanTest(unittest.TestCase):
+    def test_reads_what_was_asked(self):
+        js, call = plan("雨の街を、縦長 10秒で、アニメ風に", answer(shape_words="縦長", shape="portrait", seconds_words="10秒", seconds=10, style_words="アニメ風", style="anime"))
+        self.assertEqual((js["shape"], js["seconds"], js["style"], js["title"], js["scene"], js["note"]), ("portrait", 10, "anime", "題", "場面の文。", ""))
+        self.assertEqual(call.sampling["response_format"]["type"], "json_schema")
+        self.assertNotIn("{", call.system.split("例: 希望")[0])                       # 埋め忘れが無い
+
+    def test_values_without_the_users_words_are_dropped(self):
+        for words in ("", "縦長", "スマホ用"):
+            js, _ = plan("猫があくびする", answer(shape_words=words, shape="portrait", seconds_words=words, seconds=10, style_words=words, style="real"))
+            self.assertEqual((js["shape"], js["seconds"], js["style"]), (None, None, None), words)
+
+    def test_things_in_the_picture_are_not_a_style(self):
+        for wish, words in (("油絵を描く画家", "油絵"), ("映画館で泣く人", "映画"), ("スケッチブックを開く", "スケッチ"), ("アニメを見る子供", "アニメ")):
+            self.assertIsNone(plan(wish, answer(style_words=words, style="oil"))[0]["style"], wish)
+        for wish, words in (("油絵風のひまわり", "油絵"), ("水彩画みたいな花", "水彩"), ("アニメーションで走る犬", "アニメ"), ("映画みたいに横長で", "映画"), ("リアルに、鹿", "リアル"),
+                            ("アニメキャラが踊る", "アニメ"), ("watercolor style cat", "watercolor")):
+            self.assertEqual(plan(wish, answer(style_words=words, style="oil"))[0]["style"], "oil", wish)
+
+    def test_length_outside_the_range_is_told(self):
+        js, _ = plan("30秒の料理動画", answer(seconds_words="30秒", seconds=30))
+        self.assertEqual(js["seconds"], 15)
+        self.assertIn("15 秒まで", js["note"])
+        js, _ = plan("3秒で花が咲く", answer(seconds_words="3秒", seconds=3))
+        self.assertEqual(js["seconds"], 5)
+        self.assertIn("5 秒から", js["note"])
+
+    def test_language_references_and_another_plan(self):
+        self.assertIn("英語", plan("a cat playing piano")[1].system)
+        self.assertIn("日本語で 2〜3 文", plan("猫のピアノ")[1].system)
+        self.assertNotIn("参照の人物", plan("踊る")[1].system)
+        self.assertIn("参照の人物", plan("踊る", refs=True)[1].system)
+        first, second, third = (plan("踊る", take=i)[1] for i in (0, 1, 2))
+        self.assertNotIn("今回の scene", first.system)
+        self.assertNotEqual(second.system, third.system)                               # 押すたびに、変える向きが違う
+        self.assertGreater(second.temperature, first.temperature)
+        self.assertEqual(plan("踊る", take=len(P.TAKES) + 1)[1].system, second.system)
+
+    def test_broken_answers(self):
+        self.assertEqual(plan("猫", "こちらが案です。\n" + answer() + "\nどうぞ")[0]["title"], "題")      # 外部の LLM が文を付けても読む
+        for bad in ("", "すみません", "{", "[1]", answer(scene=" ")):
+            with self.assertRaises(P.PlanError):
+                plan("猫", bad)
+        self.assertIsNone(plan("猫が10秒", answer(seconds_words="10秒", seconds="長め"))[0]["seconds"])
+        for wish in ("", "  ", "あ" * (P.WISH_MAX + 1)):
+            with self.assertRaises(P.PlanError):
+                plan(wish)
+
+
+class PromptTest(unittest.TestCase):
+    def prompt(self, scene, reply="A dog runs.", **kw):
+        chat = FakeChat(reply)
+        return asyncio.run(P.to_prompt(chat, scene, **kw)), chat.calls
+
+    def test_japanese_becomes_english_and_english_stays(self):
+        out, calls = self.prompt("犬が「ただいま」と言う。")
+        self.assertEqual((out, calls[0].user), ("A dog runs.", "犬が「ただいま」と言う。"))
+        self.assertIn("original language", calls[0].system)
+        self.assertEqual(self.prompt("A cat plays the piano.")[0], "A cat plays the piano.")
+        self.assertEqual(self.prompt("A cat plays the piano.")[1], [])                  # 英語なら LLM を呼ばない
+        self.assertIn("referenced person", self.prompt("参照の人物が踊る", refs=True)[1][0].system)
+
+    PARTS = {"subject": "a brown dog runs toward the camera on a beach.", "camera": "Camera holds static", "motion": "smooth steady motion", "shot": "Medium shot at eye level",
+             "background": "A tall cliff behind the subject under a sunset sky", "speech": "", "sound": "Sound of waves."}
+
+    def portrait(self, **kw):
+        return self.prompt("犬が海辺を走る", json.dumps({**self.PARTS, **kw}, ensure_ascii=False), shape="portrait")
+
+    def test_portrait_is_one_line_in_a_fixed_order(self):
+        """縦長は、だれが何をする → カメラ → 動き → 大きさ → 背景 → 音 の順に短くつなぐ(横倒しになりにくい書き方)。"""
+        out, calls = self.portrait()
+        self.assertEqual(out, "A brown dog runs toward the camera on a beach, camera holds static, smooth steady motion, medium shot at eye level, "
+                              "a tall cliff behind the subject under a sunset sky, sound of waves.")
+        self.assertEqual(calls[0].sampling["response_format"]["json_schema"]["schema"]["required"], list(P.PORTRAIT_PARTS))
+        self.assertIn('the child says "ただいま", sound', self.portrait(speech='The child says "ただいま"')[0])
+        self.assertNotIn("speaks", self.portrait(speech="Nobody speaks")[0])             # セリフの無い答えは入れない
+        self.assertIn(", camera pans to follow,", self.portrait(camera="pans to follow")[0])
+        for subject, want in (("A dog runs powerfully along the seashore", "A dog runs powerfully toward the camera on the seashore,"),
+                              ("A man walks across a bridge", "A man walks toward the camera on a bridge,"),
+                              ("Two people walking on a beach", "Two people walking toward the camera on a beach,"),
+                              ("A train moves through the rice paddy", "A train moves toward the camera through the rice paddy,"),
+                              ("Tall grass moves in the wind", "Tall grass moves in the wind,"),
+                              ("A dog runs along the beach away from the camera", "A dog runs along the beach away from the camera,"),
+                              ("Cherry trees stand along the river", "Cherry trees stand along the river,")):
+            self.assertTrue(self.portrait(subject=subject)[0].startswith(want), subject)     # 横向きの動きは、カメラのほうへ来る動きに
+        for shot, want in (("Full shot from a low angle", "medium shot from a low angle"), ("extreme wide shot at eye level", "medium shot at eye level"),
+                           ("full-body shot at eye level", "medium shot at eye level"), ("close-up at eye level", "close-up at eye level"), ("Full shot of the train at eye level", "medium shot of the train at eye level"), ("", "medium shot at eye level")):
+            self.assertIn(f", {want}, a tall cliff", self.portrait(shot=shot)[0])        # 引いた絵にはしない
+        self.assertIn(", camera holds static,", self.portrait(camera="")[0])             # カメラは必ず書く
+        for sound in ("No sound", "none", "There is nothing"):
+            self.assertTrue(self.portrait(sound=sound)[0].endswith("under a sunset sky."), sound)
+        for reply in ("だめ", "{}", json.dumps({**self.PARTS, "subject": " "})):
+            with self.assertRaises(P.PlanError):
+                self.prompt("犬", reply, shape="portrait")
+        self.assertEqual(len(self.prompt("A dog runs.", json.dumps(self.PARTS), shape="portrait")[1]), 1)       # 縦長は、英語でも書き直す
+
+    def test_something_tall_stands_behind(self):
+        """背景が海や空だけの答えは、場所に合う高いものに替える(平らな景色だけの縦長は、横倒しになりやすい)。"""
+        for background, tall in (("calm lake behind the subject under a blue sky", "tall trees"), ("ocean and sky under orange light", "a tall cliff"),
+                                 ("vast desert under a bright sun", "tall rocks"), ("green rice paddies behind the subject", "tall trees"), ("tall rice stalks behind the subject under a bright sky", "tall trees")):
+            self.assertEqual(P._tall(background), f"{tall} behind the subject" + (" under" + background.split(" under")[1] if " under" in background else ""))
+        for background in ("a tall cliff and palm trees behind her under a blue sky", "old houses behind the subject", "tall sand dunes behind the subject under a sunset sky",
+                           "wooden shelves in a warm kitchen", "tall ocean waves behind the subject under a bright sun", "large rocks behind the subject", "under warm light", ""):
+            self.assertEqual(P._tall(background), background)
+
+    def test_spoken_lines_keep_their_words(self):
+        def say(scene, speech):
+            return self.prompt(scene, json.dumps({**self.PARTS, "speech": speech}, ensure_ascii=False), shape="portrait")[0]
+        self.assertIn('the child says "ただいま",', say("子どもが「ただいま」と言う", 'The child says "Tadaima"'))
+        self.assertIn('she says "おはよう" and he says "やあ",', say("「おはよう」「やあ」と言い合う二人", 'She says "Good morning" and he says "Hi"'))
+        self.assertIn('he says "Hi",', say("「おはよう」「やあ」と言い合う二人", 'He says "Hi"'))        # 数が合わなければ触らない
+
+    def test_a_beach_does_not_become_a_desert(self):
+        for dunes in ("tall sand dunes", "tall dunes and palm trees", "Tall dunes"):
+            self.assertEqual(P._tall(dunes + " behind the subject under a blue sky", "Two people walk on a beach"), "a tall cliff and palm trees behind the subject under a blue sky")
+        self.assertEqual(P._tall("tall sand dunes behind the subject", "A motorcycle rides through the desert"), "tall sand dunes behind the subject")
+
+    def test_nothing_to_put_in(self):
+        for scene, reply in (("", "x"), ("  ", "x"), ("犬", ""), ("犬", "  ")):
+            with self.assertRaises(P.PlanError):
+                self.prompt(scene, reply)
+
+
+class ApiTest(Base):
+    def setUp(self):
+        super().setUp()
+        ledger = Ledger(self.root / "out")
+        self.addCleanup(ledger.close)
+        self.chat = FakeChat()
+        state = {"ledger": ledger, "llm": types.SimpleNamespace(chat=self.chat),
+                 "sched": types.SimpleNamespace(total_mib=8188, mode="exclusive", comps={"h3": types.SimpleNamespace(state="ready", external=False)}),
+                 "monitor": types.SimpleNamespace(snapshot=lambda: {"gpu": {"name": "NVIDIA GeForce RTX 4060 Laptop GPU", "total_mib": 8188}})}
+        for k, v in state.items():
+            old = getattr(main.app.state, k, None)
+            setattr(main.app.state, k, v)
+            self.addCleanup(setattr, main.app.state, k, old)
+        p = mock.patch.object(main, "settings", make_cfg(self.root))
+        p.start()
+        self.addCleanup(p.stop)
+        self.client = TestClient(main.app)
+
+    def test_plan(self):
+        self.chat.replies[:] = [answer(seconds_words="30秒", seconds=30), LlmError("LLM を起動できません"), "だめ"]
+        r = self.client.post("/api/plan", json={"wish": "30秒の海"}, headers={"Accept-Language": "en"})
+        self.assertEqual((r.status_code, r.json()["seconds"], r.json()["title"]), (200, 15, "題"))
+        self.assertNotRegex(r.json()["note"], r"[぀-ヿ一-鿿]")
+        self.assertEqual(self.client.post("/api/plan", json={"wish": "海"}).status_code, 503)
+        self.assertEqual(self.client.post("/api/plan", json={"wish": "海"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/plan", json={"wish": ""}).status_code, 400)
+
+    def test_prompt(self):
+        self.chat.replies[:] = ["A dog runs.", LlmError("LLM を起動できません"), ""]
+        ask = lambda **kw: self.client.post("/api/plan/prompt", json={"scene": "犬が走る", **kw}, headers={"Accept-Language": "en"})
+        self.assertEqual(ask(shape="landscape").json(), {"prompt": "A dog runs."})
+        self.assertEqual(ask().status_code, 503)
+        r = ask()
+        self.assertEqual(r.status_code, 400)
+        self.assertNotRegex(r.json()["detail"], r"[぀-ヿ一-鿿]")
+        self.assertEqual(ask(shape="round").status_code, 422)
+
+    def test_sizes_carry_the_expected_time(self):
+        js = self.client.post("/api/plan/sizes", json={"shape": "portrait", "seconds": 10}, headers={"Accept-Language": "en"}).json()
+        self.assertEqual([(s["key"], s["width"], s["height"]) for s in js["sizes"]], [("standard", 416, 704)])
+        self.assertNotRegex(js["note"], r"[぀-ヿ一-鿿]")
+        self.assertIn("10 seconds", js["note"])
+        for shape in P.SHAPES:
+            js = self.client.post("/api/plan/sizes", json={"shape": shape, "seconds": 5}).json()
+            self.assertEqual(js["note"], "")
+            for s in js["sizes"]:
+                same = self.client.post("/api/estimate", json={"mode": "t2va", "width": s["width"], "height": s["height"], "seconds": 5}).json()
+                self.assertEqual(s["estimate"], same)                                  # タブに出る予想時間と同じ
+                self.assertNotIn("warning", same)
+        for bad in ({"shape": "round"}, {"seconds": 0}, {"mode": "t2i"}):
+            self.assertEqual(self.client.post("/api/plan/sizes", json={"shape": "square", "seconds": 5, **bad}).status_code, 422, bad)
+
+
+SCREEN = r"""
+const fs = require("fs"), vm = require("vm"), assert = require("assert"), path = require("path");
+const dir = process.argv[process.argv.length - 1], read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+class Node {
+  constructor(tag = "div") { Object.assign(this, { tag, hidden: false, disabled: false, textContent: "", value: "", dataset: {}, options: [], children: [], cls: new Set(), on: {}, open: false });
+    this.classList = { toggle: (c, on) => { on ? this.cls.add(c) : this.cls.delete(c); }, contains: (c) => this.cls.has(c) }; }
+  append(...n) { this.children.push(...n); if (this.tag === "select") this.options.push(...n); }
+  replaceChildren(...n) { this.children = n; }
+  querySelectorAll() { return this.children; }
+  setAttribute() {} focus() { this.focused = true; }
+  addEventListener(k, f) { this.on[k] = f; }
+  showModal() { this.open = true; } close() { this.open = false; }
+}
+const nodes = {};
+for (const id of ["win", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "style", "note", "sizes", "size-note", "again", "use"]) nodes[id] = new Node(id === "style" ? "select" : "div");
+nodes.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
+nodes.secs.value = "5";
+const posts = [], waiting = [];
+const ctx = { console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, lastStatus: null, $: (id) => nodes[id.replace("plan-", "")],
+  t: (s, v = {}) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]), langHeaders: (h) => h, el: (tag, c, text) => Object.assign(new Node(tag), { textContent: text }),
+  apiJson: (url, method, body) => { posts.push({ url, body }); return new Promise((ok, ng) => waiting.push({ url, ok, ng })); } };
+vm.createContext(ctx);
+vm.runInContext(read("eta.js") + read("plan.js") + "\n;globalThis.wire = wirePlan;", ctx);
+const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+const est = { basis: "gpu", low: 152, high: 215, loaded: true };
+const reply = async (js) => { waiting.pop().ok(js); await wait(); };
+const size = (key, width, height) => ({ key, width, height, estimate: est });
+const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, style: null, note: "" };
+(async () => {
+  let cur = { prompt: "", mode: "t2va", shape: "square", seconds: 5, locked: false, style: "none", refs: false, images: 0, videos: 0, finish: null };
+  const applied = [], btn = new Node("button"), styles = { options: [{ value: "none", textContent: "なし" }, { value: "anime", textContent: "アニメ" }] };
+  const win = ctx.wire({ btn, styles, context: () => cur, apply: (p) => applied.push(JSON.parse(JSON.stringify(p))) });
+
+  // 開くだけでは LLM を呼ばない。タブに書いた短い文は、希望の欄に写る
+  cur.prompt = "雨の街、縦長10秒";
+  btn.onclick();
+  assert(nodes.win.open && nodes.card.hidden && nodes.wish.value === "雨の街、縦長10秒" && posts.length === 0 && nodes.style.options.length === 2);
+
+  // 案を頼む。答えが届くまで押せない
+  let done = nodes.go.onclick();
+  assert(nodes.go.disabled && !nodes.wait.hidden);
+  nodes.go.onclick();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/plan", body: { wish: "雨の街、縦長10秒", refs: false, take: 0 } }]);
+  await reply(P1); await done;
+  assert(!nodes.card.hidden && nodes.scene.value === "場面" && !nodes.go.disabled && nodes.wait.hidden);
+  assert(nodes.use.disabled, "大きさが決まるまで、欄に入れられない");
+  assert.deepStrictEqual([posts.at(-1).url, posts.at(-1).body.shape, posts.at(-1).body.seconds], ["/api/plan/sizes", "portrait", 10]);
+  await reply({ sizes: [size("fast", 320, 576), size("standard", 416, 704)], note: "短くすると大きく" });
+  assert(!nodes.use.disabled && nodes.sizes.children.length === 2 && nodes["size-note"].textContent.includes("短くすると大きく") && nodes["size-note"].textContent.includes("同じ GPU の実測から"));
+  assert.strictEqual(nodes.sizes.children[1].children[3].textContent, "約 2 分 30 秒〜3 分 40 秒");
+  assert(nodes.sizes.children[1].children[0].checked);
+  assert.strictEqual(nodes.note.textContent, "");
+
+  // 向きを変えると、大きさを読み直す。遅れて届いた前の答えは使わない
+  nodes.shape.children[1].onclick(); await wait();
+  const old = waiting.pop();
+  nodes.shape.children[2].onclick(); await wait();
+  assert.strictEqual(posts.at(-1).body.shape, "square");
+  await reply({ sizes: [size("fast", 384, 384), size("standard", 544, 544)], note: "" });
+  old.ok({ sizes: [size("standard", 704, 416)], note: "" }); await wait();
+  assert.strictEqual(nodes.sizes.children[1].children[2].textContent, "544×544");
+
+  // 別の案: 場面だけ替わり、直した向き・大きさの選び方は残る
+  nodes.sizes.children[0].children[0].onchange();
+  done = nodes.again.onclick();
+  assert.strictEqual(posts.at(-1).body.take, 1);
+  await reply({ ...P1, scene: "別の場面" }); await done;
+  assert.deepStrictEqual([posts.at(-1).body.shape, nodes.scene.value], ["square", "別の場面"]);
+  await reply({ sizes: [size("fast", 384, 384), size("standard", 544, 544)], note: "" });
+
+  // 欄に入れて閉じる。同じ文のまま開き直すと、前の案が見える
+  nodes.scene.value = "直した場面"; nodes.style.value = "anime";
+  // 場面は英語にしてから入れる。できなければ理由を出して、案はそのまま残る
+  done = nodes.use.onclick();
+  assert(nodes.win.open && nodes.use.disabled && !nodes.wait.hidden);
+  waiting.pop().ng(new Error("LLM が落ちた")); await done;
+  assert(nodes.win.open && applied.length === 0 && nodes.msg.textContent.includes("LLM が落ちた") && !nodes.use.disabled && nodes.scene.value === "直した場面");
+  done = nodes.use.onclick();
+  assert.deepStrictEqual([posts.at(-1).url, posts.at(-1).body.scene, posts.at(-1).body.shape], ["/api/plan/prompt", "直した場面", "square"]);
+  await reply({ prompt: "A scene." }); await done;
+  assert(!nodes.win.open);
+  assert.deepStrictEqual(applied, [{ prompt: "A scene.", width: 384, height: 384, seconds: 10, style: "anime" }]);
+  cur.prompt = "A scene.";
+  btn.onclick(); await wait();
+  assert(!nodes.card.hidden && nodes.wish.value === "雨の街、縦長10秒");
+  await reply({ sizes: [size("standard", 544, 544)], note: "" });
+  // 作り込んだ長い文は写さない。新しい短い文なら、前の案を片づけて写す
+  cur.prompt = "長".repeat(300); btn.onclick(); await wait();
+  assert.strictEqual(nodes.wish.value, "雨の街、縦長10秒");
+  cur.prompt = "海辺の犬"; btn.onclick();
+  assert(nodes.card.hidden && nodes.wish.value === "海辺の犬");
+
+  // 書かれていない向き・長さ・画風は、いまの設定のまま。そう知らせる
+  Object.assign(cur, { shape: "landscape", seconds: 7, style: "anime" });
+  done = nodes.go.onclick(); await reply({ title: "犬", scene: "犬", shape: null, seconds: null, style: null, note: "注意" }); await done;
+  assert.deepStrictEqual([posts.at(-1).body.shape, posts.at(-1).body.seconds, nodes.style.value], ["landscape", 7, "anime"]);
+  assert(nodes.note.textContent.startsWith("注意\n向きと長さは希望に書かれていない"));
+  await reply({ sizes: [size("standard", 864, 480)], note: "" });
+
+  // 音声の長さに合わせるときは、長さを変えない
+  cur.locked = true; cur.seconds = 8.4;
+  done = nodes.go.onclick(); await reply(P1); await done;
+  assert(nodes.secs.disabled && nodes["secs-val"].textContent === "音声の長さ" && posts.at(-1).body.seconds === 8.4);
+  await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  done = nodes.use.onclick(); await reply({ prompt: "B" }); await done;
+  assert.strictEqual(applied.at(-1).seconds, null);
+  cur.locked = false;
+
+  // 失敗したら理由を出し、もう一度押せる
+  done = nodes.go.onclick(); waiting.pop().ng(new Error("LLM を起動できません")); await done;
+  assert(!nodes.msg.hidden && nodes.msg.textContent.includes("LLM を起動できません") && !nodes.go.disabled);
+
+  // 考えている間に閉じても続く。「入力をクリア」を押したら、答えは捨てる
+  done = nodes.go.onclick(); nodes.close.onclick(); assert(nodes.go.disabled);
+  win.reset(); await reply(P1); await done;
+  assert(nodes.card.hidden && nodes.wish.value === "" && !nodes.go.disabled);
+  nodes.go.onclick(); assert(nodes.msg.textContent.includes("書いてください"));
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+class ScreenTest(unittest.TestCase):
+    @unittest.skipUnless(NODE, "node が無い")
+    def test_popup(self):
+        r = subprocess.run([NODE, "-e", SCREEN, str(REPO_ROOT / "web")], capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr[-1500:])
+
+    def test_every_id_exists(self):
+        html, js = ((REPO_ROOT / "web" / f).read_text(encoding="utf-8") for f in ("index.html", "plan.js"))
+        for i in set(re.findall(r'ui\("([\w-]+)"\)', js)):
+            self.assertIn(f'id="plan-{i}"', html)
+        self.assertLess(html.index('src="eta.js"'), html.index('src="plan.js"'))
+        self.assertLess(html.index('src="plan.js"'), html.index('src="video.js"'))
+
+
+if __name__ == "__main__":
+    unittest.main()
