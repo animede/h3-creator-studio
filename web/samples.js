@@ -63,6 +63,7 @@ function wireSamples({ tab, box, apply }) {
     const go = el("button", "mini", t("読み込む"));
     go.type = "button";
     go.title = t("入力欄と素材を、このサンプルのとおりにします(生成はしません)");
+    go.disabled = busy;            // 読み込んでいる途中にタブを移って戻ると、カードを作り直す
     go.onclick = () => load(s);
     goBtns.push(go);
     c.append(head, go);

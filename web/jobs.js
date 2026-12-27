@@ -112,15 +112,19 @@ function createTracker(tab, { setBusy, showMsg, onJob = () => {} }) {
 // プロンプト強化: textarea の中身を /api/enhance の結果に置き換える。元の文は「元に戻す」(と、そのリンクの吹き出し)に残す。
 //   opts: tab, ta(textarea), btn, undo(リンク), note(説明の文字), body()(tab 固有の追加項目), showMsg
 // epoch: タブの「入力をクリア」の回数を返す関数。待っている間に変わったら(クリアされたら)、答えは欄に入れない
-function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg, epoch = () => 0 }) {
-  let orig = null;
+// off: 強化を使わない場面なら true を返す関数。ボタンを押せるかどうかは、強化中かどうかと合わせてここだけで決める。戻り値の関数で決め直せる
+//   (タブの render が btn.disabled を直に書くと、強化で起きたエンジンの合図で描き直したときに、待っている途中で押せるようになる)
+function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg, epoch = () => 0, off = () => false }) {
+  let orig = null, busy = false;
+  const sync = () => { btn.disabled = busy || off(); };
   undo.onclick = (e) => { e.preventDefault(); if (orig !== null) ta.value = orig; undo.hidden = true; note.textContent = ""; };
   btn.onclick = async () => {
     const text = ta.value.trim();
     if (!text) { showMsg(t("プロンプトを入力してください")); ta.focus(); return; }
     showMsg("");
     const e0 = epoch();
-    btn.disabled = true;
+    busy = true;
+    sync();
     undo.hidden = true;
     const waiting = t("強化しています…(エンジンや LLM を起こすので、数分かかることがあります)");
     note.textContent = waiting;
@@ -145,7 +149,9 @@ function wireEnhance({ tab, ta, btn, undo, note, body = () => ({}), showMsg, epo
       showMsg(t("強化できませんでした: {error}", { error: e.message || e }));
     } finally {
       clearInterval(tick);
-      btn.disabled = false;
+      busy = false;
+      sync();
     }
   };
+  return sync;
 }

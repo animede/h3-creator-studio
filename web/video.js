@@ -79,7 +79,7 @@
     vd("refs-label").textContent = mode === "still" ? t("参照(任意。あれば参照から静止画、なければテキストから)") : t("参照(画像・動画・音声、順番に意味があります)");
     vd("mode-tag").textContent = mode === "still" ? (refs.length ? t("Ref2I: 参照から静止画") : t("T2I: テキストから静止画")) : TAG[mode];
     vd("secs-fld").hidden = mode === "still";
-    vd("enh").disabled = mode === "still";       // 動画向けの強化なので、静止画では使わない(画像タブの強化を使う)
+    syncEnhance();
     vd("enh").title = mode === "still" ? t("静止画のプロンプトは、画像タブの「プロンプト強化」で書き直せます") : t("MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)");
     const matchable = mode === "ref2va" && count("audio") === 1;      // 音声が 1 つだけなら、その長さに合わせられる
     vd("match-fld").hidden = !matchable;
@@ -323,9 +323,10 @@
   vd("stop").onclick = () => { vd("stop").disabled = true; tracker.stop(); };
   vd("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !vd("go").disabled) generate(); });
 
-  wireEnhance({ tab: "video", ta: vd("prompt"), btn: vd("enh"), undo: vd("enh-undo"), note: vd("enh-note"), showMsg,
+  const syncEnhance = wireEnhance({ tab: "video", ta: vd("prompt"), btn: vd("enh"), undo: vd("enh-undo"), note: vd("enh-note"), showMsg,
     body: () => ({ task: mode === "still" ? "t2va" : mode, seconds: +vd("secs").value }),
-    epoch: () => clears });               // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
+    epoch: () => clears,                  // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
+    off: () => mode === "still" });       // 動画向けの強化なので、静止画では使わない(画像タブの強化を使う)
 
   // ---- 入力をクリア: プロンプト・フレーム・参照・読み上げの文を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 作ったもの(ギャラリー・生成中のジョブ)は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

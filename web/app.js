@@ -433,14 +433,14 @@ function renderLlm(l) {
 // 同梱 LLM の行の下: モデル(E4B / 12B / 26B A4B)。スタジオ(プロンプト強化など)と制作エージェントが共有する 1 つ。
 // 替えると [llm] model を書き、動いていれば止める(次に使うとき新しいモデルで起動する)。重みの無いモデルは選べない(理由を title に)
 function buildLlmModelBox() {
-  const m = { box: el("div", "h3box"), sel: el("select"), note: el("span", "h3note"), err: el("span", "storeerr"), data: null, loading: false };
+  const m = { box: el("div", "h3box"), sel: el("select"), note: el("span", "h3note"), err: el("span", "storeerr"), data: null, loading: false, saving: false };
   m.box.hidden = true;
   m.sel.title = t("スタジオのプロンプト強化・作詞・読み取りと、制作エージェントが共有します。替えると読み込み直しに数十秒かかります");
   const lab = el("label", "h3sel", t("モデル") + " ");
   lab.append(m.sel);
   m.box.append(lab, m.note, m.err);
   m.sel.onchange = async () => {
-    m.sel.disabled = true;
+    m.saving = m.sel.disabled = true;
     m.err.textContent = "";
     try {
       const r = await fetch("/api/llm/model", { method: "PUT", headers: langHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ key: m.sel.value }) });
@@ -451,7 +451,7 @@ function buildLlmModelBox() {
       m.err.textContent = t("失敗: {error}", { error: e.message || e });
     }
     fillLlmModels(m);       // 失敗したら、いまのモデルに戻す
-    m.sel.disabled = false;
+    m.saving = m.sel.disabled = false;
     poll();
   };
   return m;
@@ -485,7 +485,7 @@ function renderLlmModelBox(m, l) {
   if (m.box.hidden) return;
   if (!m.data || (l.model && l.model !== m.data.selected)) loadLlmModels(m);      // 初回と、エージェントの画面で替えられたとき
   const busy = l.state === "starting" || l.in_use > 0;
-  if (!m.sel.matches(":focus")) m.sel.disabled = busy;
+  if (!m.sel.matches(":focus")) m.sel.disabled = busy || m.saving;      // 切り替えの答えを待つ間は、定期の更新で選べるように戻さない
   m.sel.title = busy ? t("同梱 LLM が使用中か起動中なので、いまは替えられません")
     : t("スタジオのプロンプト強化・作詞・読み取りと、制作エージェントが共有します。替えると読み込み直しに数十秒かかります");
 }
