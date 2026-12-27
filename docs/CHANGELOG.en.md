@@ -5,6 +5,21 @@
 What each version added (moved here from the top of the README). "Now", "default" and "not yet confirmed" describe the time of that release.
 Detailed records such as measurement conditions are in [release-notes/](release-notes/) (Japanese), which is also the only place for versions before v3.0.0.
 
+## v3.8.2 (2026-12-27)
+
+[Release notes](release-notes/v3.8.2.md) (Japanese)
+
+The video tab now shows an **expected time** (予想時間) above the Generate button. Fixes failed videos and a false warning on 8GB and 6GB PCs.
+
+- **Expected time**: for example "Expected time: about 2 min 20 s to 3 min 30 s (measured on the same GPU)". It is based on this PC's own record, on measurements of the same GPU, or on similar GPUs. For GPUs without measurements (RTX 20 series, GB10 and so on) it says "not known yet"; after you make one clip, the next ones are estimated. For a size that would run out of memory, it tells you which size and length fit. Not shown yet for still images or in the other tabs.
+- **Videos with many reference images** (video engine): on 8GB Windows PCs, about 4 or more reference images failed with an error such as "CUDA out of memory. Tried to allocate 2.21 GiB". Up to 9 images now work.
+- **When Hugging Face cannot be reached** (video engine): a video could fail with "Cannot send a request, as the client has been closed." even with all weights on the PC. It now uses the local weights.
+- **Sizes that are too large**: with **Match audio length** (音声の長さに合わせる) too, a size such as 768×768 for 10 seconds on 8GB is now refused before it starts.
+- **False "VRAM overflowed…" warning**: on 6GB GPUs it appeared although nothing had overflowed.
+- **Buttons while waiting**: **Enhance prompt** (プロンプト強化) in the video tab, **Load** (読み込む) for samples and the LLM **Model** (モデル) selector became clickable again before the answer arrived.
+- **Not possible or not checked**: on 8GB, reference *videos* are expected to run out of memory at any length (checked on the development PC capped to act like 8GB); use reference images or audio. 768×768 for 10 seconds does not fit 8GB. The expected time has not been checked on RTX 20, GeForce RTX 50 or GB10.
+- See [docs/USAGE.en.md](USAGE.en.md#video-tab). Upgrade with `update.bat` (`./update.sh` on Linux), which also updates the video engine.
+
 ## v3.8.1 (2026-12-26)
 
 [Release notes](release-notes/v3.8.1.md) (Japanese)

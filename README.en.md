@@ -4,11 +4,12 @@
 
 **Images, videos with audio, music, text-to-speech, music videos, story videos and editing, all in one browser tab. Everything runs locally, and there are no nodes to wire up.** A creative studio for everyone that brings the ideas of the author's earlier creation tools together in one place.
 
-**Latest: [v3.8.1](docs/release-notes/v3.8.1.md) (2026-12-26)** — adds **RelayVSR**, which upscales videos 2× in high quality. Use it from **Upscale** (拡大) under a finished video ([how to use it](docs/USAGE.en.md#upscale-ai)). Also fixes the production agent stopping with "The LLM returned an empty reply." Upgrade with `update.bat` (`./update.sh` on Linux).
+**Latest: [v3.8.2](docs/release-notes/v3.8.2.md) (2026-12-27)** — the video tab now shows an **expected time** (予想時間) above the Generate button before you start ([how to read it](docs/USAGE.en.md#video-tab)). Also fixes videos with many reference images running out of memory on 8GB Windows PCs, and videos failing when Hugging Face cannot be reached. Upgrade with `update.bat` (`./update.sh` on Linux).
 
 <details>
 <summary>Earlier updates (one line each)</summary>
 
+- **[3.8.1](docs/CHANGELOG.en.md#v381-2026-12-26)** (12-26): RelayVSR upscales videos 2× in high quality; fixed the production agent stopping with "The LLM returned an empty reply"
 - **[3.7.0](docs/CHANGELOG.en.md#v370-2026-12-25)** (12-25): the final decode of a video takes 40-50% less time on PCs with up to about 20GB of VRAM; the full edition can also use the "Light and fast (4-bit)" video model
 - **[3.6.1](docs/CHANGELOG.en.md#v361-2026-12-25)** (12-25): fixed setup running out of memory on PCs with 2 or more GPUs
 - **[3.6.0](docs/CHANGELOG.en.md#v360-2026-12-23)** (12-23): ACE Music v1 Flash can be chosen as the music engine (optional)
@@ -31,7 +32,7 @@ More detail is in the [changelog](docs/CHANGELOG.en.md); versions before 3.0.0 a
 ## What it does
 
 - **Image**: generate from text, or edit with reference images (MiniMax-H3-Image)
-- **Video (with audio)**: from text / from first and last frames / from reference images, video and audio (MiniMax-H3). It can also make still images
+- **Video (with audio)**: from text / from first and last frames / from reference images, video and audio (MiniMax-H3). It can also make still images. The expected time on your PC is shown before you start
 - **Music**: songs with vocals or instrumentals, from a theme or genre. The bundled LLM writes the lyrics (ACE-Step)
 - **Text-to-speech**: turn text into a voice to use as audio material for videos (AivisSpeech)
 - **Music Video**: from one character image and one song, make a lip-sync music video or an image MV with no singing
