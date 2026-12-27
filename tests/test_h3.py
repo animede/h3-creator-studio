@@ -287,6 +287,18 @@ class H3Test(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             h3.check_vram_budget("h3.t2va", h3.normalize("h3.t2va", {"prompt": "p", "seconds": 5, "resolution": "1344x768"}, self.ledger), 8000)
 
+    def test_vram_budget_counts_the_length_of_the_audio(self):
+        """「音声の長さに合わせる」(秒数は 0 で届く)でも、音声の長さで見積もる(2026-12-27、8GB で 768×768・10 秒が通って OOM)。"""
+        def params(audio_s, side):
+            return {"width": side, "height": side, "seconds": 0, "ref_audio_s": audio_s}
+        with self.assertRaises(ValueError) as cm:
+            h3.check_vram_budget("h3.ref2va", params(10.03, 768), 8188)
+        self.assertIn("768×768・10 秒", str(cm.exception))
+        h3.check_vram_budget("h3.ref2va", params(5.0, 768), 8188)
+        h3.check_vram_budget("h3.ref2va", params(10.0, 512), 8188)
+        h3.check_vram_budget("h3.ref2va", params(10.0, 768), None)          # 不明なら見ない
+        h3.check_vram_budget("h3.ref2va", {"width": 768, "height": 768, "seconds": 0}, 8188)      # 長さが分からなければ見ない
+
     def test_job_ids_are_resolved_to_their_single_image_for_frames_and_references(self):
         """ジョブ ID を先頭フレームや参照に渡しても、そのジョブの生成物が 1 つなら読み替える(MV の曲・画像と同じ。2026-12-08)。"""
         p = self.root / "uploads" / "made.png"

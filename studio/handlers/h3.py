@@ -54,9 +54,10 @@ def check_vram_budget(kind: str, params: dict, total_mib, cfg=None, mode=None) -
     if budget is None or mode in STILL_MODES:
         return
     w, h, seconds = params.get("width"), params.get("height"), float(params.get("seconds") or 0)
+    if mode in REF_MODES and not seconds:
+        seconds = round(float(params.get("ref_audio_s") or 0), 1)      # 音声の長さに合わせる(秒数は 0 で届く)
     if cap is not None and mode in REF_MODES and not (w and h):
         w, h = DEFAULT_CANVAS            # 寸法を省いた参照: エンジンは自分の 16:9 の画角(短い辺 768)を使うので、その最大で見積もる(32GB 級の上限のときだけ)
-        seconds = seconds or float(params.get("ref_audio_s") or 0)
     if not w or not h or seconds <= 0:
         return
     if w * h * seconds <= budget:
