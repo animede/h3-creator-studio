@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 import io
+import json
+import re
 import sqlite3
 import tempfile
 import types
@@ -12,6 +14,7 @@ from unittest import mock
 from PIL import Image
 
 from studio import media, mv, short
+from studio.config import REPO_ROOT
 from studio.handlers import mv as mvh
 from studio.jobs import Ctx, Handler, JobFailed, JobRunner
 from studio.ledger import Ledger
@@ -656,12 +659,38 @@ class NarrationProposalTest(unittest.IsolatedAsyncioTestCase):
         def __init__(self, *replies):
             self.replies, self.calls = list(replies), []
 
-        async def chat(self, system, user, max_tokens=0, temperature=0):
+        async def chat(self, system, user, max_tokens=0, temperature=0, sampling=None):
             self.calls.append(user)
+            self.sampling = sampling
             reply = self.replies.pop(0)
             if isinstance(reply, Exception):
                 raise reply
             return reply
+
+    async def test_requested_length(self):
+        """長さを頼まれたら、文の数を決めて書かせる(読み上げがその長さになるくらい。約 2 分まで)。頼まれなければ、いままでどおり。"""
+        def count(llm):
+            items = llm.sampling["response_format"]["json_schema"]["schema"]["properties"]["sentences"]
+            self.assertEqual(items["minItems"], items["maxItems"])
+            return items["minItems"]
+        reply = json.dumps({"sentences": ["花が咲いた。", "「うれしい」", "", "1, 2, 3", "おわり!"]}, ensure_ascii=False)
+        for seconds in (30, 60, 120):
+            llm = self.Llm(reply)
+            self.assertEqual(await short.propose_narration(llm, "物語", "", seconds), "花が咲いた。うれしい。おわり!")      # 日本語の無い文は捨てる
+            self.assertAlmostEqual(count(llm) * short.SENTENCE_CHARS / short.SPEECH_CHARS_PER_S, seconds, delta=8)
+            self.assertIn(f"exactly {count(llm)} sentences", llm.calls[0])
+        llm = self.Llm("{壊れた", reply)                                # 読めなければ頼み直す
+        await short.propose_narration(llm, "物語", "", 3600)
+        self.assertEqual((len(llm.calls), count(llm)), (2, short.SENTENCES_MAX))
+        llm = self.Llm("少女は待っていた。")
+        await short.propose_narration(llm, "物語")
+        self.assertIsNone(llm.sampling)
+        rx = re.compile(short.SENTENCE_PATTERN)
+        self.assertTrue(rx.match("小さな種をそっと土に植えました。"))
+        for bad in ('"} 2. 小さな種を植えました。', "短い。", "句点の無い文がここにあります"):
+            self.assertFalse(rx.match(bad), bad)
+        js = (REPO_ROOT / "web/short.js").read_text(encoding="utf-8")
+        self.assertIn(f"SPEECH_CHARS_PER_S = {short.SPEECH_CHARS_PER_S};", js)
 
     async def test_returns_clean_japanese_text(self):
         llm = self.Llm("ナレーション: 「朝の駅に、少女が立っていた。\n電車はまだ来ない。」")

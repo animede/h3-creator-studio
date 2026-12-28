@@ -118,6 +118,7 @@ pre.log[hidden] { display: none; }
 .fld.two > label, .fld.two > div { min-width: 0; }
 .note { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
 .inline { display: flex; align-items: center; gap: 6px; }
+.inline > select { min-width: 0; }
 textarea, input[type=number], select { width: 100%; background: #0e1013; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; font: inherit; }
 textarea { resize: vertical; min-height: 90px; }
 textarea:focus, input:focus, select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
@@ -144,7 +145,7 @@ input:disabled { opacity: .5; }
 .uploading { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
 .spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.msg { margin-bottom: 10px; padding: 6px 10px; border-radius: 4px; background: #3a2d12; color: var(--warn); font-size: 13px; }
+.msg { margin-bottom: 10px; padding: 6px 10px; border-radius: 4px; background: #3a2d12; color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
 .msg[hidden] { display: none; }
 .refhint { overflow-wrap: anywhere; }      /* 参照モードのキャッシュの案内。作るコマンド(長いパス)を折り返す */
 .msg > div:not([hidden]) + .refhint { margin-top: 6px; }
@@ -415,19 +416,25 @@ dialog { max-width: 420px; padding: 14px 18px; background: var(--panel); color: 
 dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog .dtext { margin-bottom: 12px; white-space: pre-line; }
 dialog .actions { justify-content: flex-end; }
-/* 制作案のポップアップ(web/plan.js) */
-#plan-win { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); overflow: auto; }
-.plan-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 16px; }
+/* 制作案を開くボタン(プロンプトの上)とポップアップ(web/plan.js) */
+.planbar { margin: 0 0 12px; }
+.planbar[hidden] { display: none; }
+.planbar button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; width: 100%; padding: 8px 12px; border-color: var(--accent); background: #16283f; text-align: left; }
+.planbar b { font-size: 15px; font-weight: 600; }
+.planbar small { font-size: 12px; color: #b9c6da; }
+.planbar .note a { margin-left: 8px; font-size: 12px; color: var(--accent); }
+.plan-win { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); overflow: auto; }
+.plan-win .plan-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 16px; color: var(--text); }
 .plan-ask { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-#plan-wait { margin: 10px 0 0; }
-#plan-msg { margin: 10px 0 0; }
-#plan-win textarea { min-height: 0; }
-#plan-card { padding-top: 12px; border-top: 1px solid var(--line); }
-#plan-card[hidden] { display: none; }
-#plan-name { display: block; margin-bottom: 6px; }
-#plan-note, #plan-size-note { display: block; margin: 0 0 12px; white-space: pre-line; }
-#plan-note:empty, #plan-size-note:empty { display: none; }
-#plan-sizes { min-height: 34px; margin-bottom: 6px; }
+.plan-wait { margin: 10px 0 0; }
+.plan-msg { margin: 10px 0 0; }
+.plan-win textarea { min-height: 0; }
+.plan-card { padding-top: 12px; border-top: 1px solid var(--line); }
+.plan-card[hidden] { display: none; }
+.plan-name { display: block; margin-bottom: 6px; }
+.plan-note { display: block; margin: 0 0 12px; white-space: pre-line; }
+.plan-note:empty { display: none; }
+.plan-sizes { min-height: 34px; margin-bottom: 6px; }
 .plan-size { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border: 1px solid var(--line); cursor: pointer; font-variant-numeric: tabular-nums; }
 .plan-size + .plan-size { border-top: 0; }
 .plan-size:has(input:checked) { background: #16283f; }

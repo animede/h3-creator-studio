@@ -13,7 +13,7 @@
   <div class="toprow">
     <h1 class="brand"><img src="yuzu.png" alt="" class="brand-logo"><b>YUZU</b> Creator Studio<span id="brand-edition"></span></h1>
     <div class="topctl">
-      <a id="agent-btn" class="mini agent-btn" href="http://127.0.0.1:8710/" target="_blank" rel="noopener" hidden title="制作エージェント(YUZU Creator Agent)を新しいタブで開きます。会話でスタジオを動かします" data-i18n-title><span data-i18n>エージェント</span></a>
+      <a id="agent-btn" class="mini agent-btn" href="http://127.0.0.1:8710/" target="_blank" rel="noopener" hidden title="制作エージェント(YUZU Creator Agent)を新しいタブで開きます。会話でスタジオを動かします" data-i18n-title><span data-i18n>制作エージェントを起動する</span></a>
       <button id="help-btn" class="mini help-btn" type="button" aria-expanded="false" aria-controls="help-win" title="使い方の説明を、動かせる窓で開きます(Esc で閉じる)" data-i18n-title data-i18n>使い方</button>
       <select id="lang-select" class="mini lang-select" aria-label="Language / 言語"><option value="ja">日本語</option><option value="en">English</option></select>
     </div>
@@ -57,6 +57,7 @@
       <div class="seg" id="im-modes" role="group" aria-label="作り方" data-i18n-aria>
         <button data-mode="t2i" class="active"><b>T2I</b><small data-i18n>テキストから</small></button><button data-mode="edit"><b>edit</b><small data-i18n>参照画像で編集</small></button>
       </div>
+      <div class="planbar" id="im-planbar"><button id="im-plan" type="button" title="一言の希望から、内容・向き・画風・大きさと予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title><b data-i18n>制作案を作る</b><small data-i18n>一言書くだけで、内容・大きさ・予想時間の案が出ます</small></button></div>
       <label class="fld"><span class="fl" data-i18n>プロンプト</span>
         <textarea id="im-prompt" rows="5" maxlength="8000" placeholder="作りたい画像を日本語や英語で書きます" data-i18n-placeholder></textarea></label>
       <div class="enh"><button id="im-enh" type="button" title="H3-Image の公式ルールで、短い指示を詳しいプロンプトに書き直します(管理役の LLM を使います)" data-i18n-title data-i18n>プロンプト強化</button>
@@ -104,10 +105,10 @@
         <button data-mode="ref2va"><b>Ref2VA</b><small data-i18n>参照から</small></button><button data-mode="still"><b>T2I / Ref2I</b><small data-i18n>静止画</small></button>
       </div>
       <div class="msg refhint" id="vd-refcache" hidden></div>
+      <div class="planbar" id="vd-planbar"><button id="vd-plan" type="button" title="一言の希望から、場面・向き・長さ・大きさと予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title><b data-i18n>制作案を作る</b><small data-i18n>一言書くだけで、場面・大きさ・予想時間の案が出ます</small></button></div>
       <label class="fld"><span class="fl"><span data-i18n>プロンプト</span> <span id="vd-mode-tag" class="modetag"></span></span>
         <textarea id="vd-prompt" rows="5" maxlength="8000" placeholder="作りたい動画の場面・動き・セリフ・音を、日本語や英語で書きます" data-i18n-placeholder></textarea></label>
-      <div class="enh"><button id="vd-plan" type="button" title="一言の希望から、場面・向き・長さ・大きさと予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title data-i18n>制作案を作る</button>
-        <button id="vd-enh" type="button" title="MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)" data-i18n-title data-i18n>プロンプト強化</button>
+      <div class="enh"><button id="vd-enh" type="button" title="MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)" data-i18n-title data-i18n>プロンプト強化</button>
         <a href="#" id="vd-enh-undo" hidden data-i18n>元に戻す</a><span class="note" id="vd-enh-note"></span>
         <span class="note stylenote" id="vd-style-note" hidden></span></div>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
@@ -161,6 +162,7 @@
       <div class="seg" id="mu-modes" role="group" aria-label="作り方" data-i18n-aria>
         <button data-mode="simple" class="active" data-i18n>簡単(ジャンルから)</button><button data-mode="omakase" data-i18n>✨ おまかせ(一言から)</button>
       </div>
+      <div class="planbar" id="mu-planbar"><button id="mu-plan-open" type="button" title="一言の希望から、テーマ・ジャンル・ムード・長さと予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title><b data-i18n>制作案を作る</b><small data-i18n>一言書くだけで、テーマ・ジャンル・長さの案が出ます</small></button></div>
       <div id="mu-omakase-box" hidden>
         <label class="fld"><span class="fl" data-i18n>どんな曲?</span>
           <input id="mu-query" type="text" maxlength="300" placeholder="例: 雨の夜に聴く切ないバラード" data-i18n-placeholder></label>
@@ -276,6 +278,7 @@
     <div class="tabpanel" id="tab-mv" role="tabpanel" hidden>
       <div class="presetbar" id="mv-presets"><div class="samplebox" id="mv-samples" hidden></div></div>
       <div class="msg" id="mv-tools" hidden><div id="mv-tools-main"><span id="mv-tools-text"></span> <button id="mv-tools-install" class="mini" type="button" hidden title="MV の音声処理の道具(Demucs・librosa)を、setup と同じ手順で入れます" data-i18n-title data-i18n>道具を入れる(約 1.3GB)</button> <span id="mv-tools-progress"></span></div><div class="refhint" id="mv-tools-ref" hidden></div></div>
+      <div class="planbar" id="mv-planbar"><button id="mv-plan" type="button" title="一言の希望から、曲の内容・世界観、画角、画風、解像度と予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title><b data-i18n>制作案を作る</b><small data-i18n>一言書くだけで、世界観・画角・予想時間の案が出ます</small></button></div>
       <div class="fld" id="mv-song-fld"><span class="fl"><span data-i18n>曲</span> <span class="note inl" id="mv-song-note" data-i18n>音楽タブの曲・ギャラリー・PC の音声ファイル</span></span>
         <div class="refs frame" id="mv-song" aria-label="曲のドロップ欄" data-i18n-aria><div class="frame-body"></div><div class="uploading"><span class="spin"></span><span data-i18n>アップロード中…</span></div></div></div>
       <div class="fld" id="mv-image-fld"><span class="fl"><span data-i18n>キャラクター画像</span> <span class="note inl" id="mv-image-note" data-i18n>画像タブの画像・ギャラリー・PC の画像ファイル</span></span>
@@ -339,6 +342,7 @@
     <div class="tabpanel" id="tab-short" role="tabpanel" hidden>
       <div class="presetbar" id="sh-presets"><div class="samplebox" id="sh-samples" hidden></div></div>
       <div class="msg" id="sh-tools" hidden><div id="sh-tools-main"><span id="sh-tools-text"></span> <button id="sh-tools-install" class="mini" type="button" hidden title="MV の音声処理の道具(Demucs・librosa)を、setup と同じ手順で入れます" data-i18n-title data-i18n>道具を入れる(約 1.3GB)</button> <span id="sh-tools-progress"></span></div><div class="refhint" id="sh-tools-ref" hidden></div></div>
+      <div class="planbar" id="sh-planbar"><button id="sh-plan" type="button" title="一言の希望から、物語・画角・長さ・画風・解像度と予想時間の案を作ります(管理役の LLM を使います)" data-i18n-title><b data-i18n>制作案を作る</b><small data-i18n>一言書くだけで、物語・長さ・予想時間の案が出ます</small></button></div>
       <div class="fld"><label class="fl" for="sh-story"><span data-i18n>物語・映像のイメージ</span> <small id="sh-story-req" data-i18n>(曲もセリフも無いときは必須)</small></label>
         <textarea id="sh-story" rows="5" maxlength="4000" placeholder="例: 雨の駅で、旅立つ友人を見送る少女。最後に電車の窓越しに手を振る" data-i18n-placeholder></textarea>
         <span class="note stylenote" id="sh-style-note" hidden></span></div>
@@ -644,28 +648,41 @@
   </div>
 </div>
 
-<dialog id="plan-win" aria-labelledby="plan-head">
-  <div class="plan-head"><b id="plan-head" data-i18n>動画の制作案</b><button id="plan-close" class="mini x" type="button" aria-label="閉じる" data-i18n-aria>×</button></div>
-  <label class="fld"><span class="fl" data-i18n>どんな動画を作りたいですか?</span>
-    <textarea id="plan-wish" rows="2" maxlength="1000" placeholder="例: 雨の街を歩く人を、縦長10秒で" data-i18n-placeholder></textarea></label>
-  <div class="plan-ask"><button id="plan-go" class="primary" type="button" data-i18n>案を作る</button></div>
-  <div id="plan-card" hidden>
-    <label class="fld"><b id="plan-name"></b>
-      <textarea id="plan-scene" rows="5" maxlength="8000" aria-label="動画の場面" data-i18n-aria></textarea></label>
-    <div class="seg" id="plan-shape" role="group" aria-label="向き" data-i18n-aria>
+<!-- 制作案のポップアップのひな形。web/plan.js がタブごとに写して使う(data-p が部品の名前、data-only はその種類のタブだけに残す欄) -->
+<template id="plan-tpl"><dialog class="plan-win">
+  <div class="plan-head"><b data-p="head"></b><button data-p="close" class="mini x" type="button" aria-label="閉じる" data-i18n-aria>×</button></div>
+  <label class="fld"><span class="fl" data-p="ask"></span>
+    <textarea data-p="wish" rows="2" maxlength="1000"></textarea></label>
+  <div class="plan-ask"><button data-p="go" class="primary" type="button" data-i18n>案を作る</button></div>
+  <div class="plan-card" data-p="card" hidden>
+    <label class="fld"><b class="plan-name" data-p="name"></b>
+      <textarea data-p="scene" rows="5" maxlength="8000"></textarea></label>
+    <div class="seg" data-p="shape" data-only="video image mv short" role="group" aria-label="向き" data-i18n-aria>
       <button type="button" data-shape="portrait" data-i18n>縦長</button><button type="button" data-shape="landscape" data-i18n>横長</button><button type="button" data-shape="square" data-i18n>正方形</button></div>
-    <div class="fld two">
-      <label><span class="fl"><span data-i18n>長さ</span> <b id="plan-secs-val"></b></span><input id="plan-secs" type="range" min="5" max="15" step="1" value="5"></label>
-      <label><span class="fl" data-i18n>画風</span><select id="plan-style"></select></label></div>
-    <span class="note" id="plan-note"></span>
-    <div class="fld"><span class="fl" data-i18n>大きさと予想時間</span>
-      <div id="plan-sizes" role="radiogroup" aria-label="大きさと予想時間" data-i18n-aria></div>
-      <span class="note" id="plan-size-note"></span></div>
-    <div class="actions"><button id="plan-again" type="button" data-i18n>別の案</button><button id="plan-use" class="primary" type="button" data-i18n>この案を欄に入れる</button></div>
+    <div class="fld" data-only="music"><label><span class="fl" data-i18n>ジャンル</span><select data-p="genre"></select></label>
+      <textarea data-p="free" class="sm" rows="2" maxlength="200" aria-label="ジャンルを自由に書く" data-i18n-aria hidden></textarea></div>
+    <div class="fld two" data-only="music">
+      <label><span class="fl" data-i18n>ムード</span><select data-p="mood"></select></label>
+      <label><span class="fl" data-i18n>ボーカル</span><select data-p="vocal"></select></label></div>
+    <div class="fld two" data-only="music">
+      <label><span class="fl" data-i18n>歌の言語</span><select data-p="lang"></select></label>
+      <label><span class="fl" data-i18n>曲長</span><select data-p="dur"></select></label></div>
+    <label class="chk fld" data-only="music"><input data-p="inst" type="checkbox"><span data-i18n>楽器のみ(歌なし)</span></label>
+    <div class="fld two" data-only="video image mv short">
+      <label data-only="video"><span class="fl"><span data-i18n>長さ</span> <b data-p="secs-val"></b></span><input data-p="secs" type="range" min="5" max="15" step="1" value="5"></label>
+      <label data-only="short"><span class="fl" data-i18n>長さ(秒)</span><input data-p="length" type="number" min="30" max="3600" step="5" value="60"></label>
+      <label data-only="mv"><span class="fl" data-i18n>歌わせ方</span><select data-p="lipsync"></select></label>
+      <label><span class="fl" data-i18n>画風</span><select data-p="style"></select></label></div>
+    <label class="chk fld" data-only="short"><input data-p="voice" type="checkbox"><span data-i18n>ナレーションも書く(読み上げます)</span></label>
+    <span class="note plan-note" data-p="note"></span>
+    <div class="fld"><span class="fl" data-p="size-head"></span>
+      <div class="plan-sizes" data-p="sizes" data-only="video image mv short" role="radiogroup" aria-label="大きさと予想時間" data-i18n-aria></div>
+      <span class="note plan-note" data-p="size-note"></span></div>
+    <div class="actions"><button data-p="again" type="button" data-i18n>別の案</button><button data-p="use" class="primary" type="button" data-i18n>この案を欄に入れる</button></div>
   </div>
-  <div class="note" id="plan-wait" role="status" hidden></div>
-  <div class="msg" id="plan-msg" role="alert" hidden></div>
-</dialog>
+  <div class="note plan-wait" data-p="wait" role="status" hidden></div>
+  <div class="msg plan-msg" data-p="msg" role="alert" hidden></div>
+</dialog></template>
 
 <dialog id="proj-del">
   <form method="dialog">

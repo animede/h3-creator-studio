@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, serve, styles, upscale
 from . import plan as plan_mod
+from . import plankinds
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -248,13 +249,19 @@ class PlanIn(BaseModel):
     wish: str                        # 一言の希望
     refs: bool = False               # 参照の画像・フレームなどがあるか(人物の見た目を書かせない)
     take: int = Field(0, ge=0, le=1000)      # 「別の案」を押した回数(0 は最初の案)
+    kind: Literal["video", "image", "music", "mv", "short"] = "video"      # どのタブの案か
+    about: str = Field("", max_length=4000)      # MV・ショート動画: 使う曲の情報(テーマ・キャプション・ジャンル)
 
 
 @app.post("/api/plan")
 async def api_plan(body: PlanIn):
     """一言の希望から、動画 1 本の案 {title, scene, shape, seconds, style, note} を管理役の LLM で作る(生成はしない)。
-    希望に書かれていない shape・seconds・style は null(画面の値のままにする)。大きさと時間は /api/plan/sizes。"""
+    希望に書かれていない shape・seconds・style は null(画面の値のままにする)。大きさと時間は /api/plan/sizes。
+    kind が video 以外なら、そのタブの案 {title, text, note, …}(項目は studio/plankinds.py の make)。"""
     try:
+        if body.kind != "video":
+            custom = genres.custom_map(app.state.ledger) if body.kind == "music" else None
+            return await plankinds.make(app.state.llm.chat, body.kind, body.wish, take=body.take, about=body.about, custom=custom)
         return await plan_mod.make_plan(app.state.llm.chat, body.wish, body.refs, body.take)
     except plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
@@ -266,12 +273,15 @@ class PlanPromptIn(BaseModel):
     scene: str = Field(max_length=8000)
     shape: Literal["portrait", "landscape", "square"] = "square"
     refs: bool = False
+    kind: Literal["video", "image"] = "video"
 
 
 @app.post("/api/plan/prompt")
 async def api_plan_prompt(body: PlanPromptIn):
-    """案の場面の文を、動画の生成に渡す英語の文 {prompt} にする(日本語のまま渡すと、H3 がその文を字幕のように描くことが多い)。"""
+    """案の場面の文を、動画・画像の生成に渡す英語の文 {prompt} にする(日本語のまま渡すと、H3 がその文を字幕のように描くことが多い)。"""
     try:
+        if body.kind == "image":
+            return {"prompt": await plankinds.image_prompt(app.state.llm.chat, body.scene)}
         return {"prompt": await plan_mod.to_prompt(app.state.llm.chat, body.scene, body.shape, body.refs)}
     except plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
@@ -280,19 +290,64 @@ async def api_plan_prompt(body: PlanPromptIn):
 
 
 class PlanSizesIn(BaseModel):
-    shape: Literal["portrait", "landscape", "square"]
-    seconds: float = Field(gt=0, le=60)
+    kind: Literal["video", "image", "music", "mv", "short"] = "video"
+    shape: Literal["portrait", "landscape", "square"] = "square"
+    aspect: Literal["16:9", "9:16", "1:1", "4:5", "5:4"] = "16:9"      # MV・ショート動画
+    seconds: Optional[float] = Field(None, gt=0, le=3600)      # 動画・曲・作品の長さ。MV で曲がまだ無い、曲長が自動なら null(時間は分からない)
+    min_s: float = Field(5, ge=5, le=10)         # MV・ショート動画のシーンの長さ
+    max_s: float = Field(10, ge=5, le=10)
     mode: Literal["t2va", "fl2va", "ref2va"] = "t2va"
     finish: Optional[str] = None
     images: int = 0
     videos: int = 0
+    steps: Optional[int] = None                  # 画像・音楽: 同じステップ数・モデルの記録を優先する
+    model: str = ""
+    count: int = Field(1, ge=1, le=8)            # 音楽: 一度に作る曲数
+
+
+def _past(kind: str, tab: str, cost, same) -> list:
+    """この PC で作った画像・曲の [(cost, かかった秒)](新しい順)。same(params) が真のものがあれば、それだけを使う。参照画像つきの編集は、ずっと長くかかるので入れない。"""
+    rows = []
+    for rec in app.state.ledger.list_outputs(kind=kind, tab=tab, limit=60):
+        p = rec.get("params") or {}
+        took = (p.get("result") or {}).get("generation_seconds")
+        if took and not p.get("references"):
+            rows.append((same(p), (cost(rec, p), took)))
+    return [x for ok, x in rows if ok] or [x for _, x in rows]
+
+
+def _with_engine(name: str, est: dict) -> dict:
+    comp = app.state.sched.comps.get(edition.engine(name, settings))
+    return {**est, "loaded": bool(comp and comp.state == "ready")}
 
 
 @app.post("/api/plan/sizes")
 def api_plan_sizes(body: PlanSizesIn):
-    """この GPU で作れる大きさの候補と、それぞれの予想時間 {sizes: [{key, width, height, estimate}], note}。LLM は使わない。"""
-    budget = h3_handler.size_budget(_total_mib(), settings, getattr(app.state.sched, "mode", None))
-    extra = body.model_dump(exclude={"shape"})
+    """この GPU で作れる大きさの候補と、それぞれの予想時間 {sizes: [{key, width, height, estimate}], note}。音楽は大きさが無いので {sizes: [], estimate, note}。LLM は使わない。"""
+    if body.kind == "music":
+        def same_song(p: dict) -> bool:
+            model = (p.get("result") or {}).get("model") or p.get("model") or ""
+            return (not body.model or model == body.model) and (None in (body.steps, p.get("steps")) or p["steps"] == body.steps)
+        past = _past("audio", "music", lambda rec, p: estimate.song_cost(rec.get("duration_s") or 0, p.get("batch_size") or 1), same_song)
+        est = estimate.from_past(estimate.song_cost(body.seconds, body.count), past) if body.seconds else dict(estimate.NONE)
+        return {"sizes": [], "estimate": _with_engine("music", est), "note": ""}
+    total = _total_mib()
+    if body.kind == "image":
+        past = _past("image", "image", lambda rec, p: estimate.image_cost(rec.get("width") or 1024, rec.get("height") or 1024), lambda p: p.get("steps") == body.steps)
+        return {"sizes": [{**s, "estimate": _with_engine("image", estimate.from_past(estimate.image_cost(s["width"], s["height"]), past))}
+                          for s in plankinds.image_sizes(body.shape, total)], "note": ""}
+    budget = h3_handler.size_budget(total, settings, getattr(app.state.sched, "mode", None))
+    if body.kind in ("mv", "short"):
+        scenes = estimate.scene_count(body.kind, body.seconds, body.min_s, body.max_s) if body.seconds else 0
+        def whole(s: dict) -> dict:
+            if not scenes:
+                return {**estimate.NONE, "loaded": True}
+            one = api_estimate(EstimateIn(mode=body.mode, width=s["width"], height=s["height"], seconds=max(estimate.MIN_SECONDS, body.seconds / scenes), finish=body.finish, images=body.images))
+            return estimate.project(one, scenes)
+        return {"sizes": [{**s, "estimate": whole(s)} for s in plankinds.project_sizes(body.aspect, body.max_s, budget)], "scenes": scenes, "note": ""}
+    if not body.seconds or body.seconds > 60:
+        raise HTTPException(422, "seconds は 60 秒までで指定してください")
+    extra = body.model_dump(include={"seconds", "mode", "finish", "images", "videos"})
     rows = [{**s, "estimate": api_estimate(EstimateIn(width=s["width"], height=s["height"], **extra))} for s in plan_mod.sizes(body.shape, body.seconds, budget)]
     note = f"この GPU では、{body.seconds:g} 秒だとこの大きさまでです。短くすると、もっと大きく作れます" if plan_mod.shrunk(body.shape, body.seconds, budget) else ""
     return {"sizes": rows, "note": note}
@@ -1303,6 +1358,7 @@ class ShortReassembleIn(BaseModel):
 class DescribeNarrationIn(BaseModel):
     story: str = ""
     song_id: str = ""
+    seconds: Optional[float] = Field(None, gt=0, le=3600)      # 読み上げをこの長さくらいにしたいとき(制作案)。無ければ 3〜8 文
 
 
 @app.post("/api/short/describe/narration")
@@ -1314,7 +1370,7 @@ async def api_short_describe_narration(body: DescribeNarrationIn):
         if body.song_id.strip():
             concept = concept_from_song(pick_song(app.state.ledger, body.song_id)["params"])
     try:
-        return {"text": await propose_narration(app.state.llm, body.story, concept)}
+        return {"text": await propose_narration(app.state.llm, body.story, concept, body.seconds)}
     except LlmError as e:
         raise HTTPException(400 if not body.story.strip() else 503, e.message)
 

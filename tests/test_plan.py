@@ -1,6 +1,6 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
-"""制作案(studio/plan.py・POST /api/plan・/api/plan/sizes・画面のポップアップ web/plan.js)。"""
+"""制作案(studio/plan.py・POST /api/plan・/api/plan/sizes・画面のポップアップ web/plan.js)。画像・音楽・MV・ショート動画のサーバ側は test_plankinds.py。"""
 import asyncio
 import json
 import re
@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from studio import main
 from studio import plan as P
+from studio import plankinds as K
 from studio.config import REPO_ROOT
 from studio.handlers import h3
 from studio.ledger import Ledger
@@ -262,18 +263,29 @@ class Node {
   constructor(tag = "div") { Object.assign(this, { tag, hidden: false, disabled: false, textContent: "", value: "", dataset: {}, options: [], children: [], cls: new Set(), on: {}, open: false });
     this.classList = { toggle: (c, on) => { on ? this.cls.add(c) : this.cls.delete(c); }, contains: (c) => this.cls.has(c) }; }
   append(...n) { this.children.push(...n); if (this.tag === "select") this.options.push(...n); }
-  replaceChildren(...n) { this.children = n; }
-  querySelectorAll() { return this.children; }
+  replaceChildren(...n) { this.children = n; if (this.tag === "select") this.options = n; }
+  querySelectorAll(q) { return q === "[data-only]" ? [] : this.children; }
+  querySelector(q) { return this.parts[/data-p="([\w-]+)"/.exec(q)[1]]; }
   setAttribute() {} focus() { this.focused = true; }
   addEventListener(k, f) { this.on[k] = f; }
   showModal() { this.open = true; } close() { this.open = false; }
 }
-const nodes = {};
-for (const id of ["win", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "style", "note", "sizes", "size-note", "again", "use"]) nodes[id] = new Node(id === "style" ? "select" : "div");
-nodes.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
-nodes.secs.value = "5";
+const SELECTS = ["style", "genre", "mood", "vocal", "lang", "dur", "lipsync"];
+// ひな形を写すたびに、新しい部品の組を作る(タブごとに別の状態になる)
+const makeWin = () => {
+  const win = new Node("dialog"), n = { win };
+  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "again", "use", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
+  n.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
+  n.secs.value = "5";
+  win.parts = n;
+  return win;
+};
+const wins = [], body = new Node("body");
+body.append = (w) => wins.push(w.parts);
+const button = () => Object.assign(new Node("button"), { parentElement: new Node("div") });
 const posts = [], waiting = [];
-const ctx = { console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, lastStatus: null, $: (id) => nodes[id.replace("plan-", "")],
+const ctx = { console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, lastStatus: null, document: { body }, applyI18n() {},
+  $: (id) => { assert.strictEqual(id, "plan-tpl"); return { content: { firstElementChild: { cloneNode: makeWin } } }; },
   t: (s, v = {}) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]), langHeaders: (h) => h, el: (tag, c, text) => Object.assign(new Node(tag), { textContent: text }),
   apiJson: (url, method, body) => { posts.push({ url, body }); return new Promise((ok, ng) => waiting.push({ url, ok, ng })); } };
 vm.createContext(ctx);
@@ -285,8 +297,8 @@ const size = (key, width, height) => ({ key, width, height, estimate: est });
 const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, style: null, note: "" };
 (async () => {
   let cur = { prompt: "", mode: "t2va", shape: "square", seconds: 5, locked: false, style: "none", refs: false, images: 0, videos: 0, finish: null };
-  const applied = [], btn = new Node("button"), styles = { options: [{ value: "none", textContent: "なし" }, { value: "anime", textContent: "アニメ" }] };
-  const win = ctx.wire({ btn, styles, context: () => cur, apply: (p) => applied.push(JSON.parse(JSON.stringify(p))) });
+  const applied = [], btn = button(), styles = { options: [{ value: "none", textContent: "なし" }, { value: "anime", textContent: "アニメ" }] };
+  const win = ctx.wire({ kind: "video", btn, styles, context: () => cur, apply: (p) => { applied.push(JSON.parse(JSON.stringify(p))); } }), nodes = wins[0];
 
   // 開くだけでは LLM を呼ばない。タブに書いた短い文は、希望の欄に写る
   cur.prompt = "雨の街、縦長10秒";
@@ -297,7 +309,7 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   let done = nodes.go.onclick();
   assert(nodes.go.disabled && !nodes.wait.hidden);
   nodes.go.onclick();
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/plan", body: { wish: "雨の街、縦長10秒", refs: false, take: 0 } }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/plan", body: { kind: "video", wish: "雨の街、縦長10秒", refs: false, take: 0, about: "" } }]);
   await reply(P1); await done;
   assert(!nodes.card.hidden && nodes.scene.value === "場面" && !nodes.go.disabled && nodes.wait.hidden);
   assert(nodes.use.disabled, "大きさが決まるまで、欄に入れられない");
@@ -372,6 +384,83 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   win.reset(); await reply(P1); await done;
   assert(nodes.card.hidden && nodes.wish.value === "" && !nodes.go.disabled);
   nodes.go.onclick(); assert(nodes.msg.textContent.includes("書いてください"));
+
+  const plain = (x) => JSON.parse(JSON.stringify(x)), names = (l) => () => l.map((x) => [x, x]);
+
+  // 画像: 本文を英語にしてから入れる。大きさは画像の候補
+  let got = null, im = { prompt: "", shape: "square", style: "none", steps: null };
+  const ib = button();
+  ctx.wire({ kind: "image", btn: ib, styles, context: () => im, apply: (p) => { got = plain(p); } });
+  let n = wins[1];
+  ib.onclick(); n.wish.value = "猫、縦長";
+  done = n.go.onclick(); assert.strictEqual(posts.at(-1).body.kind, "image");
+  await reply({ title: "猫", text: "猫がいる", shape: "portrait", style: null, note: "" }); await done;
+  assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "image", shape: "portrait", steps: null });
+  const none = { basis: "none", loaded: true };
+  await reply({ sizes: [{ key: "standard", width: 768, height: 1344, estimate: none }], note: "" });
+  assert(n["size-note"].textContent.includes("一度作ると"));
+  done = n.use.onclick(); assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "image", scene: "猫がいる", shape: "portrait", refs: false });
+  await reply({ prompt: "A cat." }); await done;
+  assert.deepStrictEqual(got, { prompt: "A cat.", width: 768, height: 1344, style: "none" });
+
+  // 音楽: 大きさは無く、案のままの言葉で入る。書かれていない項目はタブの値
+  let mu = { prompt: "", lang: "Japanese", dur: "120", inst: false, mood: "", vocal: "", model: "", steps: 8, count: 2 };
+  const mb = button();
+  let undone = 0;
+  ctx.wire({ kind: "music", btn: mb, context: () => mu, apply: (p) => { got = plain(p); return { note: "入れました", undo: () => { undone++; } }; },
+    options: { genre: names(["J-POP", "EDM", ""]), mood: names(["", "calm"]), vocal: names(["", "female vocal"]), lang: names(["Japanese", "Korean"]), dur: names(["-1", "60", "120"]) } });
+  n = wins[2];
+  mb.onclick(); n.wish.value = "三味線の曲、1分";
+  done = n.go.onclick();
+  await reply({ title: "祭り", text: "夏祭りの夜", genre: "三味線", free: true, mood: "calm", vocal: null, language: null, instrumental: null, seconds: 60, note: "" }); await done;
+  assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "music", seconds: 60, model: "", steps: 8, count: 2 });
+  assert(n.genre.value === "" && n.free.value === "三味線" && !n.free.hidden && n.lang.value === "Japanese" && n.note.textContent.startsWith("歌の言語は希望に"));
+  await reply({ sizes: [], estimate: est, note: "" });
+  assert(!n.use.disabled && n["size-note"].textContent.startsWith("約 2 分 30 秒"));
+  n.free.value = " "; n.use.onclick(); assert(n.win.open && n.msg.textContent.includes("ジャンル"));
+  n.free.value = "三味線"; const calls = posts.length; await n.use.onclick();
+  assert(!n.win.open && posts.length === calls, "音楽は英語にしない");
+  assert.deepStrictEqual(got, { theme: "夏祭りの夜", free: true, genre: "三味線", mood: "calm", vocal: "", language: "Japanese", duration: 60, instrumental: false });
+  // ボタンの下の知らせから、元に戻せる
+  const line = mb.parentElement.children[0];
+  assert.strictEqual(line.children[0], "入れました");
+  line.children[1].onclick({ preventDefault() {} });
+  assert(undone === 1 && line.children.length === 0);
+  // 曲長が「自動」なら、時間は出さない
+  mb.onclick(); n.dur.value = "-1"; n.dur.onchange(); await wait(); assert.strictEqual(posts.at(-1).body.seconds, null);
+  await reply({ sizes: [], estimate: none, note: "" }); assert(n["size-note"].textContent.includes("自動"));
+
+  // MV: 曲の情報を LLM に渡す。向きがタブの画角と同じなら、その画角(4:5)のまま。画質はタブの値から始める
+  let mv = { prompt: "", shape: "portrait", aspect: "4:5", quality: "fast", min_s: 3, max_s: 10, mode: "ref2va", images: 1, finish: "fast", style: "none", seconds: null, about: "雨の曲", lipsync: true };
+  const vb = button();
+  ctx.wire({ kind: "mv", btn: vb, styles, options: { lipsync: names(["true", "false"]) }, context: () => mv, apply: (p) => { got = plain(p); } });
+  n = wins[3];
+  vb.onclick(); n.wish.value = "雨の街";
+  done = n.go.onclick(); assert.strictEqual(posts.at(-1).body.about, "雨の曲");
+  await reply({ title: "雨", text: "雨の街。", shape: null, style: null, lipsync: false, note: "" }); await done;
+  assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "mv", aspect: "4:5", seconds: null, min_s: 5, max_s: 10, mode: "ref2va", images: 1, finish: "fast" });
+  const q = [{ key: "low", width: 384, height: 480, estimate: none }, { key: "fast", width: 512, height: 640, estimate: none }, { key: "standard", width: 640, height: 800, estimate: none }];
+  await reply({ sizes: q, scenes: 0, note: "" });
+  assert(n["size-note"].textContent.includes("曲を入れると") && n.sizes.children[1].children[0].checked);
+  n.shape.children[1].onclick(); await wait(); assert.strictEqual(posts.at(-1).body.aspect, "16:9"); await reply({ sizes: q, scenes: 0, note: "" });
+  n.shape.children[0].onclick(); await wait(); await reply({ sizes: q, scenes: 0, note: "" });
+  await n.use.onclick();
+  assert.deepStrictEqual(got, { concept: "雨の街。", aspect: "4:5", quality: "fast", style: "none", lipsync: false });
+
+  // ショート動画: 長さ・ナレーション。曲やセリフで長さが決まるときは、長さの欄を押せない
+  let sh = { prompt: "", shape: "landscape", aspect: "16:9", quality: "standard", min_s: 5, max_s: 10, mode: "t2va", images: 0, finish: null, style: "none", seconds: null, length: 60, about: "" };
+  const sb = button();
+  ctx.wire({ kind: "short", btn: sb, styles, context: () => sh, apply: (p) => { got = plain(p); } });
+  n = wins[4];
+  sb.onclick(); n.wish.value = "港町の一日をナレーション付きで、90秒";
+  done = n.go.onclick(); await reply({ title: "港", text: "港町。", shape: null, style: null, seconds: 90, voice: true, note: "" }); await done;
+  assert(posts.at(-1).body.seconds === 90 && n.voice.checked && !n.length.disabled);
+  await reply({ sizes: q, scenes: 12, note: "" }); assert(n["size-note"].textContent.includes("12 場面"));
+  await n.use.onclick();
+  assert.deepStrictEqual(got, { story: "港町。", aspect: "16:9", quality: "standard", style: "none", length: 90, voice: true });
+  sh.seconds = 42.5; sb.onclick(); done = n.go.onclick(); await reply({ title: "港", text: "港町。", shape: null, style: null, seconds: 90, voice: false, note: "" }); await done;
+  assert(n.length.disabled && posts.at(-1).body.seconds === 42.5);
+  assert(nodes.card.hidden && nodes.wish.value === "", "ほかのタブの案は混ざらない");
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -383,12 +472,25 @@ class ScreenTest(unittest.TestCase):
         r = subprocess.run([NODE, "-e", SCREEN, str(REPO_ROOT / "web")], capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr[-1500:])
 
-    def test_every_id_exists(self):
-        html, js = ((REPO_ROOT / "web" / f).read_text(encoding="utf-8") for f in ("index.html", "plan.js"))
+    def test_template(self):
+        """plan.js が使う部品が、ひな形にすべてある。どのタブにもボタンがあり、その種類の案につながっている。"""
+        read = lambda f: (REPO_ROOT / "web" / f).read_text(encoding="utf-8")
+        html, js = read("index.html"), read("plan.js")
+        tpl = re.search(r'<template id="plan-tpl">(.*?)</template>', html, re.S).group(1)
+        parts = re.findall(r'data-p="([\w-]+)"', tpl)
+        self.assertEqual(len(parts), len(set(parts)))
         for i in set(re.findall(r'ui\("([\w-]+)"\)', js)):
-            self.assertIn(f'id="plan-{i}"', html)
+            self.assertIn(i, parts)
+        self.assertNotIn(" id=", tpl)                                                  # 写すので、id は重なってしまう
+        for only in re.findall(r'data-only="([^"]+)"', tpl):
+            self.assertLessEqual(set(only.split()), {"video", *K.KINDS})
+        for kind, (file, prefix) in {"video": ("video.js", "vd"), "image": ("image.js", "im"), "music": ("music.js", "mu"), "mv": ("mv.js", "mv"), "short": ("short.js", "sh")}.items():
+            src = read(file)
+            self.assertIn(f'wirePlan({{ kind: "{kind}"', src)
+            self.assertIn("planWin.reset()", src)                                      # 「入力をクリア」で最初に戻る
+            self.assertIn(f'id="{prefix}-planbar"', html)
+            self.assertLess(html.index('src="plan.js"'), html.index(f'src="{file}"'))
         self.assertLess(html.index('src="eta.js"'), html.index('src="plan.js"'))
-        self.assertLess(html.index('src="plan.js"'), html.index('src="video.js"'))
 
 
 if __name__ == "__main__":

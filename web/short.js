@@ -9,6 +9,7 @@
   const CHAR_MAX = 600, IMAGES_MAX = 4;
   const LENGTH_MIN = 30, LENGTH_MAX = 3600, WARN_S = 300;      // 曲もセリフも無いときの長さの範囲(秒。サーバと同じ)と、警告を出す長さ(5 分)
   const SCENE_S = 7.5, SCENE_MIN_A4000 = 3.5;           // 警告の見積り: シーンの平均の長さ(秒)と、A4000 の高速で 1 シーンにかかる時間(分)
+  const NARRATION_AUTO_MAX_S = 120;                     // AI が一度に書くナレーションの長さの上限(studio/short.py の SENTENCES_MAX)
   const SPEECH_CHARS_PER_S = 5.5;                       // 読み上げの長さの目安(1 秒あたりの文字数。実際の長さは、作り始めて読み上げを作ってから決まる)
   const ROLE_LABEL = { person: t("人物"), scenery: t("景色・物") };
   const TIMELINE_LABEL = { speech: t("セリフ"), music: t("曲"), free: t("指定の長さ") };
@@ -218,7 +219,8 @@
   }
   sh("char-go").onclick = describeImage;
 
-  async function describeNarration() {
+  // seconds: 読み上げをこの長さくらいにする(制作案で「1 分、ナレーション付き」のとき)。無ければ 3〜8 文
+  async function describeNarration(seconds = null) {
     const story = sh("story").value.trim();
     if (!story || busy.narr) return;
     const gen = clears;                      // 待っている間に「入力をクリア」を押されたら、答えは入れない
@@ -226,7 +228,7 @@
     setNote("narr", "");
     const stop = startBusy("narr", () => t("ナレーションを考えています…"));
     try {
-      const js = await api("/api/short/describe/narration", "POST", { story, song_id: song ? song.id : "" });
+      const js = await api("/api/short/describe/narration", "POST", { story, song_id: song ? song.id : "", seconds });
       if (gen !== clears || !putAuto(sh("narr"), js.text)) return;
       setNote("narr", t("物語から作りました。確かめて、直してから作れます"));
     } catch (e) {
@@ -235,7 +237,7 @@
       stop();
     }
   }
-  sh("narr-go").onclick = describeNarration;
+  sh("narr-go").onclick = () => describeNarration();
 
   // ---- 入力: 話者(AivisSpeech。動画タブの TTS と同じ一覧。セリフを入れたときに読み込む) ----
 
@@ -393,6 +395,28 @@
   }
   sh("go").onclick = generate;
 
+  // ---- 制作案(web/plan.js) ----
+
+  // 案を欄に入れる。前の物語から自動で作ったナレーションは外す(自分で書いたセリフは残す)。ナレーションも書くなら、続けて「物語から作る」を動かす
+  function applyPlan(p) {
+    const before = getPresetValues(), story = sh("story").value, narr = sh("narr").value, auto = sh("narr").dataset.auto || "";
+    presetSet(sh("story"), p.story);
+    applyPresetValues({ aspect: p.aspect, quality: p.quality, style: p.style, length_s: p.length });
+    fill(sh("narr"), "");
+    setNote("narr", "");
+    changed();
+    showMsg("");
+    if (p.voice) describeNarration(p.length);
+    return { note: p.voice ? t("制作案を入れました。ナレーションができたら、話者を選んで「ショート動画を作る」を押してください(長さは読み上げで決まります)") + (p.length > NARRATION_AUTO_MAX_S ? t("。AI が書くナレーションは 2 分くらいまでなので、もっと長くするなら書き足してください") : "") : t("制作案を入れました。このまま「ショート動画を作る」で作れます"),
+      undo: () => { applyPresetValues(before); presetSet(sh("story"), story); sh("narr").value = narr; sh("narr").dataset.auto = auto; setNote("narr", ""); changed(); } };
+  }
+
+  const planWin = wirePlan({ kind: "short", btn: sh("plan"), styles: sh("style"),
+    context: () => ({ prompt: sh("story").value.trim(), shape: planShapeOf(...videoSize(sh("aspect").value, sh("quality").value, sh("cw").value, sh("ch").value)), aspect: customSize() ? "" : sh("aspect").value,
+      quality: sh("quality").value, min_s: +sh("min").value || 5, max_s: +sh("max").value || 10, mode: images.length ? "ref2va" : "t2va", images: images.length, finish: finishValue(), style: sh("style").value,
+      seconds: timeline() === "free" ? null : expectedSeconds() || null, length: +sh("length").value || 60, about: song ? String((song.params && (song.params.theme || song.params.caption)) || "") : "" }),
+    apply: applyPlan });
+
   // ---- 入力をクリア: 物語・曲・セリフ・参照画像・人物の説明を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 右側の制作は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
   const CLEAR_SKIP = { speaker: "動画タブと共通の好み(localStorage の tts-style)", quality: "最初と同じく VRAM から選び直す(pickQuality)" };      // i18n-skip(理由は画面に出さない)
@@ -416,6 +440,7 @@
     for (const id of ["length", "aspect", "cw", "ch", "min", "max", "seed", "random", "style", "bgtext", "final", "subs", "finish"]) resetField(sh(id));
     sh("seed").disabled = sh("random").checked;
     sh("style").dispatchEvent(new Event("change"));         // 画風の案内(物語の欄の下)を合わせる
+    planWin.reset();                                        // 制作案のポップアップの中身も最初に戻す
     qualityTouched = false;
     renderSong();
     renderImages();

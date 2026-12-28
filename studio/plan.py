@@ -3,6 +3,7 @@
 """制作案: 「雨の街を歩く人を、縦長10秒で」のような一言から、動画 1 本の案(題・場面・向き・長さ・画風・大きさ)を作る。
 
 分担: 言葉(題・場面)と、希望に書いてある向き・長さ・画風の読み取りは管理役の LLM。大きさ(解像度)はここで計算し、時間は estimate.py が出す。
+動画以外(画像・音楽・MV・ショート動画)の案は plankinds.py が、ここの部品を使って作る。
 小さい LLM(E4B)は、書かれていない画風や向きを勝手に決めることがある。そこで、先に利用者の言葉を抜き出させ(*_words)、
 その言葉が希望の文に無ければ捨てて「指定なし」に戻す。道具の呼び出しは使わず、JSON の形(スキーマ)で答えを縛る。
 """
@@ -108,7 +109,8 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or ""))).lower()
 
 
-def _said(wish: str, words: str) -> bool:
+def said(wish: str, words) -> bool:
+    """その言葉が、希望の文に本当に書いてあるか。"""
     q = _norm(words)
     return bool(q) and q in _norm(wish)
 
@@ -125,7 +127,7 @@ def _said_style(wish: str, words: str) -> bool:
     return not cut or bool(_STYLE_TAIL.match(rest))
 
 
-def _language(wish: str) -> str:
+def language(wish: str) -> str:
     if _JP.search(wish):
         return "日本語"
     return "英語(English)" if wish.isascii() else "利用者の文と同じ言語"
@@ -141,40 +143,70 @@ def _json(text: str) -> Optional[dict]:
     return js if isinstance(js, dict) else None
 
 
-def _parse(text: str) -> dict:
+def parse(text: str, field: str = "scene") -> dict:
     js = _json(text)
-    if js is None or not str(js.get("scene") or "").strip():
+    if js is None or not str(js.get(field) or "").strip():
         raise PlanError("案を作れませんでした。もう一度押すか、希望を少し書き足してください")
     return js
+
+
+def sampling(name: str, schema: dict) -> dict:
+    return {"repeat_penalty": 1.0, "response_format": {"type": "json_schema", "json_schema": {"name": name, "schema": schema, "strict": True}}}
+
+
+def check_wish(wish: str) -> str:
+    wish = (wish or "").strip()
+    if not wish:
+        raise PlanError("作りたいものを一言書いてください")
+    if len(wish) > WISH_MAX:
+        raise PlanError(f"希望は {WISH_MAX} 文字以内にしてください")
+    return wish
+
+
+def check_scene(scene: str) -> str:
+    scene = (scene or "").strip()
+    if not scene:
+        raise PlanError("場面を書いてください")
+    return scene
+
+
+_NOT_SHAPE = re.compile(r"[縦横](?:書|縞|じま|軸|笛|断|顔|丁|浜|綱|道|穴)")      # 「縦書きの看板」「横断歩道」は、画面の向きではない
+
+
+# 希望に書いてあった設定だけを読む(書かれていなければ None・0)
+def read_shape(js: dict, wish: str) -> Optional[str]:
+    return js["shape"] if js.get("shape") in SHAPES and said(_NOT_SHAPE.sub(" ", wish), js.get("shape_words")) else None
+
+
+def read_style(js: dict, wish: str) -> Optional[str]:
+    if js.get("style") in STYLES and js["style"] != "none" and _said_style(wish, js.get("style_words")):
+        return js["style"]
+    return "cg3d" if re.search(r"3DCG|フルCG", wish, re.I) else None
+
+
+def read_seconds(js: dict, wish: str) -> int:
+    try:
+        return int(js.get("seconds") or 0) if said(wish, js.get("seconds_words")) else 0
+    except (TypeError, ValueError):
+        return 0
 
 
 async def make_plan(chat: Chat, wish: str, refs: bool = False, take: int = 0) -> dict:
     """{title, scene, shape, seconds, style, note}。希望に書かれていない shape・seconds・style は None(画面の値のままにする)。
     refs は参照の画像などがあるか、take は「別の案」を押した回数(0 は最初の案)。"""
-    wish = (wish or "").strip()
-    if not wish:
-        raise PlanError("どんな動画にしたいかを書いてください")
-    if len(wish) > WISH_MAX:
-        raise PlanError(f"希望は {WISH_MAX} 文字以内にしてください")
+    wish = check_wish(wish)
     camera, mood = TAKES[(take - 1) % len(TAKES)]
     extra = (REFS_LINE if refs else "") + (TAKE_LINE.format(camera=camera, mood=mood) if take > 0 else "")
-    system = SYSTEM.replace("{lang}", _language(wish)).replace("{extra}", extra)
-    sampling = {"repeat_penalty": 1.0, "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "schema": SCHEMA, "strict": True}}}
-    js = _parse(await chat(system, wish, 700, 0.8 if take > 0 else 0.3, sampling))
-    said = {k: str(js.get(f"{k}_words") or "") for k in ("shape", "seconds", "style")}
-    shape = js.get("shape") if js.get("shape") in SHAPES and _said(wish, said["shape"]) else None
-    style = js.get("style") if js.get("style") in STYLES and js.get("style") != "none" and _said_style(wish, said["style"]) else None
-    try:
-        asked = int(js.get("seconds") or 0) if _said(wish, said["seconds"]) else 0
-    except (TypeError, ValueError):
-        asked = 0
+    system = SYSTEM.replace("{lang}", language(wish)).replace("{extra}", extra)
+    js = parse(await chat(system, wish, 700, 0.8 if take > 0 else 0.3, sampling("plan", SCHEMA)))
+    asked = read_seconds(js, wish)
     note = ""
     if asked > MAX_SECONDS:
         note = f"1 本で作れるのは {MAX_SECONDS} 秒までです。もっと長い動画は、ショート動画タブか MV タブで作れます"
     elif 0 < asked < MIN_SECONDS:
         note = f"1 本の長さは {MIN_SECONDS} 秒からです"
-    return {"title": re.sub(r"\s+", " ", str(js.get("title") or "")).strip()[:40], "scene": str(js["scene"]).strip(), "shape": shape,
-            "seconds": min(MAX_SECONDS, max(MIN_SECONDS, asked)) if asked > 0 else None, "style": style, "note": note}
+    return {"title": re.sub(r"\s+", " ", str(js.get("title") or "")).strip()[:40], "scene": str(js["scene"]).strip(), "shape": read_shape(js, wish),
+            "seconds": min(MAX_SECONDS, max(MIN_SECONDS, asked)) if asked > 0 else None, "style": read_style(js, wish), "note": note}
 
 
 # ---- 案の場面を、H3 に渡す英語の文に(欄に入れるとき) ----
@@ -232,16 +264,23 @@ def _tall(background: str, subject: str = "") -> str:
 REFS_RULE = "- Call them \"the referenced person\" and \"the referenced object\", in exactly these words. They are given as pictures: do not describe their face, clothes or colors.\n"
 
 
+NO_ENGLISH = "英語の文にできませんでした。もう一度押してください"
+
+
+async def to_english(chat: Chat, system: str, scene: str) -> str:
+    out = (await chat(system, scene, 500, 0.2, {"repeat_penalty": 1.0}) or "").strip()
+    if not out:
+        raise PlanError(NO_ENGLISH)
+    return out
+
+
 async def to_prompt(chat: Chat, scene: str, shape: str = "square", refs: bool = False) -> str:
     """場面の文(日本語など)を、動画の生成に渡す英語の文にする。もともと英語なら、そのまま返す(縦長は、縦に高い絵の書き方に直すので、英語でも LLM に頼む)。"""
-    scene = (scene or "").strip()
-    if not scene:
-        raise PlanError("場面を書いてください")
+    scene = check_scene(scene)
     if scene.isascii() and shape != "portrait":
         return scene
     if shape == "portrait":
-        sampling = {"repeat_penalty": 1.0, "response_format": {"type": "json_schema", "json_schema": {"name": "prompt", "schema": PORTRAIT_SCHEMA, "strict": True}}}
-        js = _json(await chat(PORTRAIT_SYSTEM + (REFS_RULE if refs else ""), scene, 600, 0.2, sampling)) or {}
+        js = _json(await chat(PORTRAIT_SYSTEM + (REFS_RULE if refs else ""), scene, 600, 0.2, sampling("prompt", PORTRAIT_SCHEMA))) or {}
         parts = {k: re.sub(r"\s+", " ", str(js.get(k) or "")).strip(" .,") for k in PORTRAIT_PARTS}
         parts = {k: "" if k != "subject" and _MISSING.search(v) else v for k, v in parts.items()}
         if '"' not in parts["speech"]:
@@ -257,8 +296,7 @@ async def to_prompt(chat: Chat, scene: str, shape: str = "square", refs: bool = 
         parts["shot"] = _FAR.sub("medium shot", parts["shot"]) or "medium shot at eye level"
         parts["background"] = _tall(parts["background"], parts["subject"])
         out = ", ".join(v[:1].upper() + v[1:] if k == "subject" else v[:1].lower() + v[1:] for k, v in parts.items() if v) + "." if parts["subject"] else ""
-    else:
-        out = (await chat(PROMPT_SYSTEM + (REFS_RULE if refs else ""), scene, 500, 0.2, {"repeat_penalty": 1.0}) or "").strip()
-    if not out:
-        raise PlanError("英語の文にできませんでした。もう一度押してください")
-    return out
+        if not out:
+            raise PlanError(NO_ENGLISH)
+        return out
+    return await to_english(chat, PROMPT_SYSTEM + (REFS_RULE if refs else ""), scene)

@@ -8,6 +8,7 @@ MV と同じ mv.Director で、ここの ShortDirector は、その種類ごと�
   music(曲だけ)    : short.analyze(MV と同じ。Demucs で分離して曲を分ける)→ short.script → short.scene × N → short.assemble
   free(どちらも無し) : short.analyze(長さを置くだけ)→ short.plan(物語からシーンに割る)→ short.script → short.scene × N → short.assemble
 """
+import json
 import math
 import re
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Optional
 from . import mv, shortscript
 from .llm import LlmError
 from .mv import CHARACTER_MAX, Director, _clip, _number, _output, pick_song, resolve_format
+from .plan import sampling
 
 KIND = "short"
 TIMELINES = ("speech", "music", "free")
@@ -276,22 +278,45 @@ NARRATION_PROMPT = ("Write a narration draft in JAPANESE for a short narrative v
                     "person on screen mouths it). 3 to 8 short sentences, each ending with a Japanese full stop or similar mark, spoken style, "
                     "within 400 Japanese characters in total, following the arc of the story. Plain text only: no title, no bullet points, "
                     "no stage directions, no quotation marks, no speaker names.\nSTORY: ")
+# 長さが決まっているとき(制作案の「1 分、ナレーション付き」)。何文字と頼んでも E4B は短く書くので、文の数を JSON の形で決めて書かせる
+NARRATION_TIMED = ("Write the narration in JAPANESE for a short narrative video of about {seconds} seconds (it is read aloud over the whole video). "
+                   "Answer in JSON: exactly {n} sentences, in spoken style, each {low} to {high} Japanese characters long and ending with a Japanese full stop. "
+                   "Follow the arc of the story from beginning to end: tell what happens, how the place looks and what is felt, and say something new in every sentence. "
+                   "No title, no stage directions, no quotation marks, no speaker names.\nSTORY: ")
+SPEECH_CHARS_PER_S = 5.5                         # 読み上げの速さの目安(web/short.js と同じ)
+SENTENCE_CHARS, SENTENCES_MAX = 25, 30           # 1 文の長さ(20〜35 文字と頼んで、実測の平均)と、文の数の上限(約 2 分。もっと書かせると、物語が足りなくなって同じことや数字の列を書く)
+SENTENCE_PATTERN = r"^[^a-zA-Z0-9\"\\{}()\[\]_:。]{10,44}[。!?]$"      # 英数字や記号を書かせない(まれに、番号や JSON の切れ端が文に混ざった)
 NARRATION_RETRY = "\nIMPORTANT: The answer must be written in Japanese."
 
 
-async def propose_narration(llm, story: str, song_concept: str = "") -> str:
-    """物語の文章(と、あれば曲の内容)から、日本語のナレーションの案(3〜8 文)を LLM で書く。入力欄を埋める用(確かめて直してから作る)。
+def _joined(answer: str) -> str:
+    """{"sentences": […]} の答えを 1 つの文章に。読めなければ ""(もう一度頼む)。句点の無い文には付ける。"""
+    try:
+        lines = [str(x).strip().strip("「」\"'") for x in json.loads(answer or "")["sentences"]]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return "".join(x if x[-1] in "。!?!?…" else x + "。" for x in lines if re.search(r"[ぁ-ヿ一-鿿]", x))
+
+
+async def propose_narration(llm, story: str, song_concept: str = "", seconds: float = None) -> str:
+    """物語の文章(と、あれば曲の内容)から、日本語のナレーションの案(3〜8 文。seconds があれば、読み上げがその長さになるくらいの数。2 分くらいまで)を LLM で書く。入力欄を埋める用(確かめて直してから作る)。
     物語が空、LLM の答えが空・日本語でなければ LlmError。"""
     story = (story or "").strip()
     if not story:
         raise LlmError("物語の文章を書いてください(ナレーションの元になります)")
-    prompt = NARRATION_PROMPT + re.sub(r"\s+", " ", story)[:STORY_MAX] + "\n"
+    n = min(SENTENCES_MAX, max(3, round(seconds * SPEECH_CHARS_PER_S / SENTENCE_CHARS))) if seconds else 0
+    head = NARRATION_TIMED.format(seconds=round(seconds), n=n, low=20, high=35) if n else NARRATION_PROMPT
+    prompt = head + re.sub(r"\s+", " ", story)[:STORY_MAX] + "\n"
     if (song_concept or "").strip():
         prompt += "BACKGROUND MUSIC (match its mood): " + re.sub(r"\s+", " ", song_concept.strip()) + "\n"
     prompt += "NARRATION:"
     text = ""
     for extra in ("", NARRATION_RETRY):
-        text = await llm.chat(NARRATION_SYSTEM, prompt + extra, max_tokens=800, temperature=0.7)
+        if n:
+            text = _joined(await llm.chat(NARRATION_SYSTEM, prompt + extra, max_tokens=400 + n * 60, temperature=0.7, sampling=sampling("narration", {
+                "type": "object", "properties": {"sentences": {"type": "array", "minItems": n, "maxItems": n, "items": {"type": "string", "pattern": SENTENCE_PATTERN}}}, "required": ["sentences"]})))
+        else:
+            text = await llm.chat(NARRATION_SYSTEM, prompt + extra, max_tokens=800, temperature=0.7)
         text = re.sub(r"^\s*(?:NARRATION|ナレーション)\s*[:：]\s*", "", re.sub(r"^```\w*\s*|\s*```$", "", text or "")).strip().strip("「」\"'*")
         if re.search(r"[぀-ヿ一-鿿]", text):
             break

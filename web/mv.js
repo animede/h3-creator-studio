@@ -291,6 +291,27 @@
   }
   mvp("go").onclick = generate;
 
+  // ---- 制作案(web/plan.js) ----
+
+  // 案を欄に入れる。「元に戻す」は、変えた欄だけを前の値に戻す
+  function applyPlan(p) {
+    const ta = mvp("concept"), before = getPresetValues(), text = ta.value, auto = ta.dataset.auto || "";
+    delete before.character;
+    delete before.concept;
+    applyPresetValues(p);
+    ta.dataset.auto = "";                                    // 自動で入れた文ではないので、曲を落としても消えない
+    showMsg("");
+    const lack = [song ? "" : t("曲"), image ? "" : t("キャラクター画像")].filter(Boolean).join(t("と"));
+    return { note: lack ? t("制作案を入れました。{what}を入れると、「MV を作る」で作れます", { what: lack }) : t("制作案を入れました。このまま「MV を作る」で作れます"),
+      undo: () => { applyPresetValues(before); ta.value = text; ta.dataset.auto = auto; updateAuto(); } };
+  }
+
+  const planWin = wirePlan({ kind: "mv", btn: mvp("plan"), styles: mvp("style"), options: { lipsync: () => [...mvp("lipsync").options].map((o) => [o.value, o.textContent]) },
+    context: () => ({ prompt: "", shape: planShapeOf(...videoSize(mvp("aspect").value, mvp("quality").value, mvp("cw").value, mvp("ch").value)), aspect: customSize() ? "" : mvp("aspect").value,
+      quality: mvp("quality").value, min_s: +mvp("min").value || 5, max_s: +mvp("max").value || 10, mode: "ref2va", images: 1, finish: finishValue(), style: mvp("style").value,
+      seconds: (song && song.duration_s) || null, about: song ? conceptFrom(song.params) : "", lipsync: mvp("lipsync").value !== "false" }),
+    apply: applyPlan });
+
   // ---- 入力をクリア: 曲・キャラクター画像・人物の説明・曲の内容を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 右側の制作は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
   const CLEAR_SKIP = {};
@@ -314,6 +335,7 @@
     for (const id of ["aspect", "quality", "cw", "ch", "finish", "style", "bgtext", "lipsync", "min", "max", "seed", "random"]) resetField(mvp(id));
     mvp("seed").disabled = mvp("random").checked;
     mvp("style").dispatchEvent(new Event("change"));        // 画風の案内を合わせる
+    planWin.reset();                                        // 制作案のポップアップの中身も最初に戻す
     qualityTouched = false;
     renderLipsyncNote();
     finishValue.apply();                                    // 仕上がりの欄の出し入れ

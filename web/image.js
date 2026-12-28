@@ -67,6 +67,7 @@ function setMode(m) {
   mode = m;
   document.querySelectorAll("#im-modes button").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
   im("refs-fld").hidden = m !== "edit";
+  im("planbar").hidden = m === "edit";
   im("angle-fld").hidden = m !== "edit";      // アングルは edit だけ
   if (renderAngleNote) renderAngleNote();
   showMsg("");
@@ -157,9 +158,23 @@ im("go").onclick = generate;
 im("stop").onclick = () => { im("stop").disabled = true; tracker.stop(); };
 im("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !im("go").disabled) generate(); });
 
-wireEnhance({ tab: "image", ta: im("prompt"), btn: im("enh"), undo: im("enh-undo"), note: im("enh-note"), showMsg,
+const syncEnhance = wireEnhance({ tab: "image", ta: im("prompt"), btn: im("enh"), undo: im("enh-undo"), note: im("enh-note"), showMsg,
   body: () => ({ references: mode === "edit" ? refs.map((r) => r.id) : [], width: Math.round(+im("w").value) || null, height: Math.round(+im("h").value) || null }),       // edit なら参照付きの強化
   epoch: () => clears });                 // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
+
+// ---- 制作案(web/plan.js)。1 枚を新しく描く案なので、edit では出さない(setMode) ----
+
+const planWin = wirePlan({ kind: "image", btn: im("plan"), styles: im("style"),
+  context: () => ({ prompt: im("prompt").value.trim(), shape: planShapeOf(+im("w").value, +im("h").value), style: im("style").value, steps: im("steps").value ? +im("steps").value : null }),
+  apply: (p) => {
+    const before = im("prompt").value;
+    presetSet(im("prompt"), p.prompt);
+    presetSet(im("w"), p.width);
+    presetSet(im("h"), p.height);
+    presetSet(im("style"), p.style);
+    showMsg("");
+    syncEnhance.replaced(before, t("制作案を英語の文にして入れました。このまま「生成」で作れます。もっと細かく描かせたいときは、「プロンプト強化」を押してください"));
+  } });
 
 // ---- 入力をクリア: プロンプト・参照画像を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
 // 右側のギャラリー・実行中の生成は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)
@@ -180,6 +195,7 @@ function clearInputs() {
   im("seed").disabled = im("random").checked;
   im("enh-undo").hidden = true;                           // 強化の「元に戻す」と注記も消す
   im("enh-note").textContent = "";
+  planWin.reset();                                        // 制作案のポップアップの中身も最初に戻す
   syncSizeSelect();
   im("style").dispatchEvent(new Event("change"));         // 画風・アングルの案内を合わせる
   im("angle").dispatchEvent(new Event("change"));

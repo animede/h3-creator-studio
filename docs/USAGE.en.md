@@ -200,6 +200,15 @@ Makes images with MiniMax-H3-Image. Choose the mode with the two buttons at the 
 - **T2I (from text)** (T2I(テキストから)): set a prompt and size, then **Generate**.
 - **edit (edit with reference images)** (edit(参照画像で編集)): drop reference images and redraw them with a prompt.
 
+### Image plan
+
+In T2I mode, press **Plan it for me** above the prompt and write a short wish to get a plan for one image: a description, the shape, the style, and sizes with the expected time. It works like the [video plan](#video-plan-from-a-short-wish).
+
+- Sizes for a portrait image are Fast 576×1024 / Standard 768×1344 / Fine 1152×2048. **Fine** is offered only on GPUs with 14GB of VRAM or more.
+- The expected time is worked out from **the images made on this PC**. Until you have made one, no time is shown.
+- The description is turned into English before it goes into the prompt box. Words to be drawn in the picture (such as a shop sign) stay in their own language.
+- The button is hidden in edit mode.
+
 ### Prompt
 
 - Japanese or English both work (the field's hint also says "Describe the image you want in Japanese or English" (作りたい画像を日本語や英語で書きます)).
@@ -290,16 +299,16 @@ Makes videos with audio using MiniMax-H3. Choose the mode with the four buttons 
 
 ### Video plan (from a short wish)
 
-**Plan a video** opens a pop-up. Write a short wish such as "someone walking through a rainy city, vertical, 10 seconds" and press **Make a plan** to get a plan for one video (uses the bundled LLM).
+**Plan it for me**, above the prompt, opens a pop-up. Write a short wish such as "someone walking through a rainy city, vertical, 10 seconds" and press **Make a plan** to get a plan for one video (uses the bundled LLM).
 
 - What you get: a title, the scene text, the shape (portrait / landscape / square), the length, the visual style, and **the sizes this GPU can make with the expected time of each** (**Fast** / **Standard** / **Fine**). You can change any of them there.
 - Shape, length and style are read only from what your wish says. Anything you didn't write keeps the current setting of the tab. Occasionally it gets one wrong, such as reading "an oil painting exhibition" as the oil painting style, so check before using the plan.
 - The size is calculated so that this GPU does not run out of memory (Standard is up to 576×1024 / 1024×576 / 768×768). Longer clips get smaller. A 10-second portrait clip on an 8GB GPU is 416×704.
 - **Another plan** gives a different scene with another camera and light. The shape, length and style you changed are kept.
-- **Use this plan** fills in the prompt, resolution, length and visual style. The scene is written in **English** first, which the video engine follows better (Japanese text often shows up on the picture like subtitles; spoken lines stay in their own language). It does not start generating. **Undo** brings the previous text back. For more detail, press **Enhance prompt** next.
+- **Use this plan** fills in the prompt, resolution, length and visual style. The scene is written in **English** first, which the video engine follows better (Japanese text often shows up on the picture like subtitles; spoken lines stay in their own language). It does not start generating. **Undo** brings the previous text back. You can generate right away. For more detail in the speech and sound, press **Enhance prompt** below the text box next (it is not in the pop-up).
 - Portrait videos of wide scenery such as a beach sometimes come out turned 90 degrees on their side (a habit of the video engine; it happens with **Enhance prompt** too). The plan writes the prompt in an order and wording that makes this much less likely. If you add to the text yourself, avoid saying where things sit in the picture ("at the bottom", "in the upper part") and sideways movement ("runs along the beach"). If it still happens, generate again (the seed changes) or try **Another plan**.
 - You can close the pop-up while it is thinking. Open it again to see the result. While something is generating, the LLM runs on the CPU and takes longer.
-- One clip is up to 15 seconds. For longer videos, use the Short Video or Music Video tab. Not available for still images.
+- One clip is up to 15 seconds. For longer videos, use the Short Video or Music Video tab. The button is hidden for still images.
 
 ### Prompt
 
@@ -395,6 +404,17 @@ Makes songs with ACE-Step. Choose one of two options under **Mode** (作り方) 
 - **Simple (from genre)** (簡単(ジャンルから)): pick a genre; theme, lyrics, and caption are optional. **Only the empty fields** are filled in by the AI at generation time (what you wrote isn't rewritten).
 - **✨ Auto (from one line)** (✨ おまかせ(一言から)): just write one line such as "a bittersweet ballad for a rainy night" in the **What kind of song?** (どんな曲?) field. ACE-Step's LM decides the caption, lyrics, BPM, and key (the supervisor's LLM isn't used).
 
+### Song plan (from a short wish)
+
+In Simple mode, press **Plan it for me** below the mode switch and write something like "a ballad for a friend who is graduating, female vocal, 2 minutes". You get a theme, genre, mood, vocals, vocal language, length and the expected time.
+
+- Unlike Auto, you can look at the plan and change it before generating. **Use this plan** fills in the Simple mode fields.
+- Phrases such as "instrumental", "in Korean" or "1 minute" are followed as written. If you don't mention the language or the length, the current setting is kept.
+- If you ask for a sound that has no chip, such as "city pop with shamisen", your words go into **✎ Write freely** as they are.
+- The length becomes the closest one available (5 minutes → 240 seconds).
+- The plan has no lyrics. The AI writes them when you press **Generate**. To see them first, press **✍️ Write lyrics**. The previous lyrics and caption belong to the old theme, so they are removed. **Undo** below the button brings everything back.
+- The expected time is worked out from **the songs made on this PC**. It is not shown until you have made one, or while the length is Auto.
+
 ### Genre (Simple mode)
 
 - 12 built-in chips: J-POP / Rock / Ballad / Anime / Hip Hop / R&B / Enka / EDM / Reggaeton / K-POP / City Pop / Jazz. Pick one.
@@ -472,6 +492,14 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 Makes a music video from one character image and one song. The song is split into 5–10 second scenes, each scene is made as a video with MiniMax-H3, and the original song is attached at the end. It needs the vocal separation tools (installed by setup by default). Without them, a notice and an **Install tools (about 1.3GB)** button appear at the top of the tab, and **Make music video** is disabled until they are installed.
 
 On Windows and on PCs with less than 48GB of RAM, it also needs MiniMax-H3's reference-mode cache (transformer_ref_int8, about 32GB), because every music video scene is made with Ref2VA. Without it, a notice with the command to build it on this PC appears at the top of the tab, and **Make music video** is disabled. See "The reference-mode cache is missing" under "[Troubleshooting](#troubleshooting)".
+
+### Music video plan
+
+Press **Plan it for me** at the top and write something like "singing in a rainy city at night, bittersweet, vertical". You get a concept, aspect ratio, singing or not, style, and quality levels with **the expected time of the whole video**.
+
+- Add the song first and the plan follows its theme, with the expected time. You can also plan without a song (the time is unknown until the song's length is known).
+- The plan does not describe the main character's face or clothes, because the character image decides them.
+- Once the song and the character image are in, press **Make music video**. **Undo** below the button restores the previous settings.
 
 ### Inputs
 
@@ -573,7 +601,7 @@ through an approval card.
   The answer is written as `[components.agent] enabled` in `studio.local.toml` (you can set it to `true` / `false` by hand). The code is bundled and runs as a separate process in the supervisor's own venv, so **nothing extra is downloaded** (E4B is what the supervisor already uses; a larger LLM is chosen separately with `[llm] model`).
   If a v2.4-or-earlier install exists in `components/agent/`, setup copies its `config.toml` settings into `[agent]` in `studio.local.toml`; the folder can be deleted (conversations live in `outputs/agent/` and keep working).
 - Settings: the agent's config file (`outputs/agent/config.toml`) is written by the supervisor on every start. (It holds no endpoint: the agent asks the supervisor which LLM to use on every request.) To change it, use `[agent]` in `studio.local.toml`: `llm` (the LLM in use; see below), `llms` (registered APIs), `provider` (the old form: `"openai"` with `base_url` / `model` / `api_key_file` is treated as a registration named `custom`), `tools` (`auto` = all with 26B A4B, 18 in degraded mode / `full` / `core`), `thinking`, `vision_trust`, `stream`, `context_tokens`, `auto_approve`.
-- Use: the agent starts together with the supervisor ("YUZU Creator Agent" in the engine panel); the **Agent** button at the top right opens it in a new tab (http://127.0.0.1:8710).
+- Use: the agent starts together with the supervisor ("YUZU Creator Agent" in the engine panel); the **Launch the Creator Agent** button at the top right opens it in a new tab (http://127.0.0.1:8710).
 - Switching the LLM: use **"LLM to use" at the bottom left** of the agent page. You can pick a bundled LLM model whose weights are on this PC (Gemma 4 E4B / 12B / 26B A4B; 26B A4B needs 32GB+ RAM) or a registered OpenAI-compatible API. The choice is saved in `studio.local.toml` and survives a restart. The bundled model can also be switched from the engine panel on the studio page (**Model** under the Bundled LLM row).
   Picking a bundled model changes `[llm] model` (it is **shared with the studio's prompt enhancement, lyrics and so on**; llama-server is reloaded, so the next reply takes tens of seconds). You cannot switch while the bundled LLM is in use or **while a reply is being made**, and the bundled model cannot be changed while an external llama-server is in use. The number of tools, thinking and how far the image verdicts are trusted follow the chosen LLM (bundled 26B A4B → all tools; E4B / 12B → 26; E4B verdicts are advisory; an API uses its registered values).
   Registering an API (the name is letters, digits, `-`, `_`; `studio` is reserved):
@@ -672,6 +700,14 @@ Time grows in proportion to song length (about 1 hour 40 minutes for a 3-minute 
 ## Short Video tab
 
 Makes a short video with a story from story text. It works like the Music Video tab (preparation → direction → per-scene generation → assembly) and uses only MiniMax-H3. Song-only videos use the same vocal separation as music videos, so only in that case you need the same tools (installed by setup by default; otherwise an **Install tools** button appears).
+
+### Short video plan
+
+Press **Plan it for me** above the story and write something like "a lonely robot grows a flower, vertical, 1 minute". You get a story, aspect ratio, length, style, and quality levels with **the expected time of the whole video**.
+
+- If you ask for a narration, or tick **Also write a narration**, the AI also writes one that fits the requested length after you use the plan (up to about 2 minutes; add to it for more). Pick a voice before you start. The final length is set by the reading.
+- If a song or a narration is already in place, it decides the length, so the length cannot be changed.
+- The length starts at 30 seconds. For shorter clips, use the Video tab.
 
 ### Three kinds of timeline
 
@@ -1319,7 +1355,7 @@ The supervisor exposes a JSON API at `http://127.0.0.1:8700`, which the UI also 
 | `GET /api/jobs/{id}` ・ `POST /api/jobs/{id}/cancel` | Job state / cancel |
 | `GET /api/gallery` ・ `POST /api/gallery/delete` | List / delete outputs (`{"ids": [...]}`) |
 | `POST /api/uploads` | Import files (form field `files`) |
-| `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | Video plan from a short wish (`{"wish"}`); the scene as an English prompt for generation (`{"scene", "shape"}`); sizes this GPU can make with the expected time (`{"shape", "seconds"}`) |
+| `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | Plan from a short wish (`{"wish", "kind"}`; `kind` is `video` (default), `image`, `music`, `mv` or `short`); the scene as an English prompt for generation (`{"scene", "shape"}`; video and image); sizes this GPU can make with the expected time (video: `{"shape", "seconds"}`; music videos and short videos: `{"kind", "aspect", "seconds"}`) |
 | `POST /api/enhance` | Prompt enhancement (`{"tab", "text"}`) |
 | `GET /api/tts/speakers` ・ `POST /api/tts` | List voices / text-to-speech (`{"text", "style_id", "speed"}`) |
 | `POST /api/music/theme` ・ `lyrics` ・ `caption` | Make a theme, lyrics, or caption |

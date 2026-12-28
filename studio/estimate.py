@@ -11,6 +11,7 @@ F と K の出どころ(上から順に、あるものを使う):
 3. 測った GPU と近い型番: 世代ごとの式に、公表の計算性能(GPUS。TFLOPS)を当てはめる。
 どれも無ければ「まだ分かりません」(basis = none)。待ち時間と、エンジンの起動・読み込みは含まない。
 """
+import math
 import re
 import statistics
 from typing import Optional
@@ -156,6 +157,47 @@ def estimate(*, gpu_name: Optional[str], total_mib: Optional[int], conf: Optiona
         extra += GENERIC_EXTRA
     down, up = (x + extra for x in SPREAD[basis])
     return {"seconds": round(value, 1), "low": round(value * (1 - down), 1), "high": round(value * (1 + up), 1), "basis": basis, "samples": n}
+
+
+# ---- 制作案で使うもの: MV・ショート動画の全体、画像、音楽 ----
+
+# MV・ショート動画の、場面の生成のほかにかかる時間(曲の分析・演出の文・結合)。開発機の過去の 32 作品は 6〜252 秒、真ん中 41 秒
+PROJECT_EXTRA = (15, 150)
+SCENE_MEAN_S = {"mv": 6.8, "short": 7.5}  # 1 場面の平均の長さ(5〜10 秒の設定のとき。MV は曲の切れ目で割るので、少し短くなる)
+PAST_SPREAD = (0.30, 0.50)                # 画像・音楽の予想の幅。1 本ごとのばらつきが大きい
+
+
+def scene_count(kind: str, seconds: float, min_s: float = 5.0, max_s: float = 10.0) -> int:
+    mean = SCENE_MEAN_S[kind] if (min_s, max_s) == (5.0, 10.0) else (min_s + max_s) / 2
+    lo, hi = max(1, math.ceil(seconds / max_s - 1e-9)), max(1, math.floor(seconds / min_s + 1e-9))
+    return max(lo, min(hi, round(seconds / mean)))
+
+
+def project(scene: dict, scenes: int) -> dict:
+    """1 場面の予想 × 場面の数 + ほかの作業。1 場面の時間が分からなければ、そのまま(分からない)。"""
+    if scene.get("seconds") is None:
+        return dict(scene)
+    n, extra = scenes, sum(PROJECT_EXTRA) / 2
+    return {**scene, "seconds": round(scene["seconds"] * n + extra, 1), "low": round(scene["low"] * n + PROJECT_EXTRA[0], 1), "high": round(scene["high"] * n + PROJECT_EXTRA[1], 1)}
+
+
+def image_cost(width: int, height: int) -> float:
+    return 0.35 + 0.9 * width * height / 1e6
+
+
+def song_cost(seconds: float, count: int = 1) -> float:
+    return 6 + 0.11 * seconds * max(1, count)
+
+
+def from_past(cost: float, past: list) -> dict:
+    """この PC で作った画像・曲の記録 past = [(その 1 本の cost, かかった秒)](新しい順)から。GPU の表が無いので、記録が無ければ「分からない」。
+    cost は大きさ・長さの比だけに使う(絶対値は意味を持たない)。"""
+    recent = [(c, s) for c, s in past if c and s][:OWN_LAST]
+    if not recent:
+        return dict(NONE)
+    value = cost * statistics.median(s / c for c, s in recent)
+    down, up = PAST_SPREAD
+    return {"seconds": round(value, 1), "low": round(value * (1 - down), 1), "high": round(value * (1 + up), 1), "basis": "own_scaled", "samples": len(recent)}
 
 
 # ---- 記録(ジョブが終わったときに 1 行。main.py が JobRunner.on_finished に登録する) ----

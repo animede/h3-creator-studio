@@ -46,3 +46,4 @@
 
 **追記(2026-12-27)**: 動画タブの制作案でも同じことが起きた。海辺の縦長で「The sand fills the bottom of the picture. … The sky fills the upper part …」のように**位置の文を並べると横倒しが増え**、
 抜くと直った(位置関係の語が原因、という上の結論と同じ)。「だれが何をする、camera holds static、動き、medium shot at eye level、背景、音」の順の 1 文にすると、同じ seed で倒れなかった。本数は [SPEC.md](SPEC.md) の「動画の制作案」。
+その文を続けて **プロンプト強化** で詳しくしても、416×704・10 秒の 8 本(海辺 6・砂漠のバイク 1・玄関 1)は 1 本も倒れなかった(実測、PRO 5000)。

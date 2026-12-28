@@ -1,29 +1,67 @@
 // Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 // SPDX-License-Identifier: Apache-2.0
-// 制作案のポップアップ(index.html の <dialog id="plan-win">)。一言の希望から、場面・向き・長さ・画風・大きさ・予想時間の案を出し、直してから入力欄に入れる。
+// 制作案のポップアップ(動画・画像・音楽・MV・ショート動画のタブ。ひな形は index.html の <template id="plan-tpl">)。
+// 一言の希望から、内容・向き・長さ・画風・大きさ・予想時間などの案を出し、直してから入力欄に入れる。
 // 言葉は管理役の LLM(POST /api/plan・/api/plan/prompt)、大きさと時間は計算(POST /api/plan/sizes)。ここから生成は始めない。
 // 閉じても、考えている途中の案は捨てない(もう一度開くと続きが見える)。「入力をクリア」で最初に戻る(reset)。
 
-const PLAN_SIZE = { fast: () => t("はやい"), standard: () => t("標準"), high: () => t("きれい") };
+const PLAN_SIZE = { low: () => t("小さめ"), fast: () => t("はやい"), standard: () => t("標準"), high: () => t("きれい") };
 const PLAN_WISH_MAX = 200;      // 入力欄の文がこれより長ければ、もう作り込んだ文なので、希望の欄には写さない
+const PLAN_ASPECT = { portrait: "9:16", landscape: "16:9", square: "1:1" };
+const PLAN_KIND = {
+  video: () => ({ head: t("動画の制作案"), ask: t("どんな動画を作りたいですか?"), example: t("例: 雨の街を歩く人を、縦長10秒で"), text: t("動画の場面") }),
+  image: () => ({ head: t("画像の制作案"), ask: t("どんな画像を作りたいですか?"), example: t("例: 夕暮れの屋上に立つ女子高生を、アニメ風、縦長で"), text: t("画像の内容") }),
+  music: () => ({ head: t("曲の制作案"), ask: t("どんな曲を作りたいですか?"), example: t("例: 卒業する友だちに贈るバラード、女性ボーカルで2分"), text: t("曲のテーマ") }),
+  mv: () => ({ head: t("MV の制作案"), ask: t("どんな MV を作りたいですか?"), example: t("例: 雨の夜の街で歌う、切ない MV を縦長で"), text: t("曲の内容・世界観") }),
+  short: () => ({ head: t("ショート動画の制作案"), ask: t("どんな話の動画を作りたいですか?"), example: t("例: ひとりぼっちのロボットが花を育てる話を、縦長1分で"), text: t("物語・映像のイメージ") }),
+};
+const planShapeOf = (w, h) => (w === h ? "square" : w > h ? "landscape" : "portrait");
 
-// btn: 開くボタン。context(): タブのいまの値 {prompt, mode, shape, seconds, locked(長さは音声に合わせる), style, refs, images, videos, finish}。
-// apply({prompt, width, height, seconds, style}): 入力欄への反映。styles: 画風の <select>(選択肢を写す)
-function wirePlan({ btn, styles, context, apply }) {
-  const ui = (id) => $("plan-" + id), win = ui("win");
+// kind: タブの種類。btn: 開くボタン(.planbar の中)。styles: 画風の <select>(選択肢を写す)。options: ほかの選ぶ欄の選択肢 { 名前: () => [[値, 表示]…] }(開くたびに読む)。
+// context(): タブのいまの値。どの種類も prompt(希望の欄に写す文)。大きさのある種類は shape と style。
+//   動画: mode, seconds, locked(長さは音声に合わせる), refs, images, videos, finish。画像: steps。
+//   音楽: lang, dur, inst, mood, vocal, model, steps, count。
+//   MV・ショート: aspect(手動入力なら ""), quality, min_s, max_s, mode, images, finish, seconds(曲やセリフで決まる長さ。無ければ null), about(曲の情報)。MV: lipsync。ショート: length。
+// apply(案): 入力欄への反映。{ note, undo } を返すと、ボタンの下に知らせと「元に戻す」を出す
+function wirePlan({ kind = "video", btn, styles, options = {}, context, apply }) {
+  const win = $("plan-tpl").content.firstElementChild.cloneNode(true), words = PLAN_KIND[kind]();
+  win.querySelectorAll("[data-only]").forEach((e) => { if (!e.dataset.only.split(" ").includes(kind)) e.remove(); });
+  applyI18n(win);
+  document.body.append(win);
+  const ui = (id) => win.querySelector(`[data-p="${id}"]`);
+  const project = kind === "mv" || kind === "short", english = kind === "video" || kind === "image", sized = kind !== "music";
   let plan = null, busy = false, seq = 0, take = 0, used = "";
   let shape = "square", sizes = [], picked = "standard", sizeSeq = 0, timer = null;
 
+  ui("head").textContent = words.head;
+  ui("ask").textContent = words.ask;
+  ui("wish").placeholder = words.example;
+  ui("scene").setAttribute("aria-label", words.text);
+  ui("size-head").textContent = sized ? t("大きさと予想時間") : t("予想時間");
+  if (kind === "music") ui("scene").rows = 2;      // 曲のテーマは 1 文
+  const done = el("span", "note"), undo = el("a", "", t("元に戻す"));
+  undo.href = "#";
+  btn.parentElement.append(done);
+
   function showMsg(text) { ui("msg").hidden = !text; ui("msg").textContent = text || ""; }
+
+  function showDone(r) {
+    done.replaceChildren(...(r && r.note ? [r.note, ...(r.undo ? [undo] : [])] : []));
+    undo.onclick = (e) => { e.preventDefault(); r.undo(); showDone(null); };
+  }
 
   function render() {
     ui("card").hidden = !plan;
     ui("go").disabled = ui("again").disabled = busy;
     ui("go").classList.toggle("primary", !plan);
-    ui("use").disabled = busy || !sizes.length;
+    ui("use").disabled = busy || (sized && !sizes.length);
     ui("wait").hidden = !busy;
-    ui("secs-val").textContent = ui("secs").disabled ? t("音声の長さ") : t("{n} 秒", { n: ui("secs").value });
-    for (const b of ui("shape").querySelectorAll("button")) {
+    if (kind === "video") ui("secs-val").textContent = ui("secs").disabled ? t("音声の長さ") : t("{n} 秒", { n: ui("secs").value });
+    if (kind === "music") {
+      ui("free").hidden = ui("genre").value !== "";
+      ui("vocal").disabled = ui("lang").disabled = ui("inst").checked;
+    }
+    if (sized) for (const b of ui("shape").querySelectorAll("button")) {
       b.classList.toggle("active", b.dataset.shape === shape);
       b.setAttribute("aria-pressed", String(b.dataset.shape === shape));
     }
@@ -31,34 +69,54 @@ function wirePlan({ btn, styles, context, apply }) {
 
   // ---- 大きさと予想時間 ----
 
+  // 画角: 向きがタブの画角と同じなら、その画角のまま(縦 4:5 を選んでいる人を 9:16 に変えない)
+  function aspect() {
+    const a = context().aspect;
+    return a && planShapeOf(...a.split(":").map(Number)) === shape ? a : PLAN_ASPECT[shape];
+  }
+
+  const scene = (s) => Math.min(10, Math.max(5, s));      // シーンの長さの欄に範囲の外の数が書いてあっても、予想は出す
+  function sizeBody() {
+    const c = context();
+    if (kind === "video") return { shape, seconds: ui("secs").disabled ? Math.min(60, c.seconds) : +ui("secs").value, mode: c.mode, images: c.images, videos: c.videos, finish: c.finish };
+    if (kind === "image") return { kind, shape, steps: c.steps };
+    if (kind === "music") return { kind, seconds: +ui("dur").value > 0 ? +ui("dur").value : null, model: c.model, steps: c.steps, count: c.count };
+    const seconds = Math.min(3600, c.seconds || 0) || (kind === "short" ? Math.min(3600, Math.max(30, +ui("length").value || 60)) : null);
+    return { kind, aspect: aspect(), seconds, min_s: scene(c.min_s), max_s: scene(c.max_s), mode: c.mode, images: c.images, finish: c.finish };
+  }
+
+  const about = (e) => (e.basis === "none" ? t("時間はまだ分かりません") : t("約 {range}", { range: etaRange(e.low, e.high) }));
+
   function sizeRow(s) {
-    const row = el("label", "plan-size"), radio = el("input"), e = s.estimate;
+    const row = el("label", "plan-size"), radio = el("input");
     radio.type = "radio";
-    radio.name = "plan-size";
+    radio.name = "plan-size-" + kind;
     radio.value = s.key;
     radio.checked = s.key === picked;
     radio.onchange = () => { picked = s.key; };
-    row.append(radio, el("b", "", PLAN_SIZE[s.key]()), el("span", "", `${s.width}×${s.height}`),
-      el("span", "plan-time", e.basis === "none" ? t("時間はまだ分かりません") : t("約 {range}", { range: etaRange(e.low, e.high) })));
+    row.append(radio, el("b", "", PLAN_SIZE[s.key]()), el("span", "", `${s.width}×${s.height}`), el("span", "plan-time", about(s.estimate)));
     return row;
   }
 
-  function renderSizes(note) {
-    if (!sizes.some((s) => s.key === picked)) picked = "standard";
-    ui("sizes").replaceChildren(...sizes.map(sizeRow));
-    const e = sizes.length ? sizes[0].estimate : null;
-    const basis = e && ETA_BASIS[e.basis] ? t("時間は{basis}", { basis: ETA_BASIS[e.basis]() }) + (e.loaded ? "" : t("。いまは読み込みから始まるので、さらに 1 分ほど")) : "";
-    ui("size-note").textContent = [note, basis].filter(Boolean).join("\n");
+  function renderSizes(js) {
+    if (sized && !sizes.some((s) => s.key === picked)) picked = (sizes.find((s) => s.key === "standard") || sizes[sizes.length - 1]).key;
+    if (sized) ui("sizes").replaceChildren(...sizes.map(sizeRow));
+    const e = sized ? sizes[0].estimate : js.estimate, lines = [js.note];
+    if (kind === "music") lines.push(+ui("dur").value > 0 ? about(e) : t("曲長が「自動」のときは、予想時間を出せません"));
+    if (e.basis === "none" && (kind === "image" || (kind === "music" && +ui("dur").value > 0))) lines.push(t("この PC で一度作ると、予想時間が出ます"));
+    if (kind === "mv" && !js.scenes) lines.push(t("曲を入れると、予想時間が出ます"));
+    if (js.scenes) lines.push(t("{n} 場面くらいに分けて作ります。時間は、準備や結合も含めた全体です", { n: js.scenes }));
+    if (ETA_BASIS[e.basis]) lines.push(t("時間は{basis}", { basis: ETA_BASIS[e.basis]() }) + (e.loaded ? "" : t("。いまは読み込みから始まるので、さらに 1 分ほど")));
+    ui("size-note").textContent = lines.filter(Boolean).join("\n");
     render();
   }
 
   async function loadSizes(n) {
-    const c = context();
     try {
-      const js = await apiJson("/api/plan/sizes", "POST", { shape, seconds: ui("secs").disabled ? Math.min(60, c.seconds) : +ui("secs").value, mode: c.mode, images: c.images, videos: c.videos, finish: c.finish });
+      const js = await apiJson("/api/plan/sizes", "POST", sizeBody());
       if (n !== sizeSeq) return;
       sizes = js.sizes;
-      renderSizes(js.note);
+      renderSizes(js);
     } catch (e) {
       if (n === sizeSeq) showMsg(t("大きさと予想時間を読めませんでした: {error}", { error: e.message || e }));
     }
@@ -73,19 +131,42 @@ function wirePlan({ btn, styles, context, apply }) {
 
   // ---- 案を作る ----
 
+  // 案の設定を、部品に入れる。希望に書かれていないものは、タブのいまの値。戻り値は、そうした項目の名前
+  function fillSettings(js) {
+    const c = context(), kept = [];
+    const or = (value, now, label) => { if (value == null && label) kept.push(label); return value == null ? now : value; };
+    if (sized) {
+      shape = or(js.shape, c.shape, t("向き"));
+      ui("style").value = js.style || c.style;
+      picked = project ? c.quality : "standard";
+    }
+    if (kind === "video") {
+      ui("secs").disabled = !!c.locked;
+      ui("secs").value = or(js.seconds, Math.round(c.seconds), c.locked ? "" : t("長さ"));
+    } else if (kind === "short") {
+      ui("length").disabled = !!c.seconds;      // 曲やセリフが入っていれば、長さはそれで決まる
+      ui("length").value = or(js.seconds, c.length, c.seconds ? "" : t("長さ"));
+      ui("voice").checked = !!js.voice;
+    } else if (kind === "mv") {
+      ui("lipsync").value = String(or(js.lipsync, c.lipsync));
+    } else if (kind === "music") {
+      ui("genre").value = js.free ? "" : js.genre;
+      ui("free").value = js.free ? js.genre : "";
+      ui("mood").value = js.mood || c.mood;
+      ui("inst").checked = or(js.instrumental, c.inst);
+      ui("vocal").value = js.vocal || c.vocal;
+      ui("dur").value = String(or(js.seconds, c.dur, t("曲長")));
+      ui("lang").value = or(js.language, c.lang, ui("inst").checked ? "" : t("歌の言語"));
+    }
+    return kept;
+  }
+
   function show(js, again) {
     plan = js;
-    ui("name").textContent = js.title;
-    ui("scene").value = js.scene;
-    if (!again) {                    // 「別の案」では、ここで直した向き・長さ・画風・大きさを残す
-      const c = context(), kept = [];
-      shape = js.shape || c.shape;
-      ui("secs").disabled = !!c.locked;
-      ui("secs").value = js.seconds || Math.round(c.seconds);
-      ui("style").value = js.style || c.style;
-      picked = "standard";
-      if (!js.shape) kept.push(t("向き"));
-      if (!js.seconds && !c.locked) kept.push(t("長さ"));
+    ui("name").textContent = kind === "music" ? words.text : js.title;
+    ui("scene").value = js.scene || js.text;
+    if (!again) {                    // 「別の案」では、ここで直した設定を残す
+      const kept = fillSettings(js);
       ui("note").textContent = [js.note, kept.length ? t("{what}は希望に書かれていないので、いまの設定のままです。ここで変えられます", { what: kept.join(t("と")) }) : ""].filter(Boolean).join("\n");
     }
     refreshSizes();
@@ -94,10 +175,10 @@ function wirePlan({ btn, styles, context, apply }) {
   async function ask(again) {
     const text = ui("wish").value.trim();
     if (busy) return;
-    if (!text) { showMsg(t("どんな動画にしたいかを書いてください")); ui("wish").focus(); return; }
+    if (!text) { showMsg(t("作りたいものを一言書いてください")); ui("wish").focus(); return; }
     showMsg("");
     take = again ? take + 1 : 0;
-    const n = ++seq, waiting = t("案を考えています…(LLM を起こすときや、生成中は、時間がかかります)");
+    const n = ++seq, c = context(), waiting = t("案を考えています…(LLM を起こすときや、生成中は、時間がかかります)");
     busy = true;
     ui("wait").textContent = waiting;
     render();
@@ -107,7 +188,7 @@ function wirePlan({ btn, styles, context, apply }) {
       if (n === seq) ui("wait").textContent = d ? llmDownloadText(d) : waiting;
     }, 1000);
     try {
-      const js = await apiJson("/api/plan", "POST", { wish: text, refs: !!context().refs, take });
+      const js = await apiJson("/api/plan", "POST", { kind, wish: text, refs: !!c.refs, take, about: c.about || "" });
       if (n === seq) { busy = false; show(js, again && !!plan); }
     } catch (e) {
       if (n === seq) showMsg(t("案を作れませんでした: {error}", { error: e.message || e }));
@@ -117,23 +198,40 @@ function wirePlan({ btn, styles, context, apply }) {
     }
   }
 
-  // 欄に入れる。場面の文は、H3 に伝わりやすい英語にしてから入れる(日本語のままだと、その文を字幕のように描くことが多い)。
+  // 部品の値を、タブに渡す形にする
+  function values(text) {
+    const s = sizes.find((x) => x.key === picked) || {}, style = sized ? ui("style").value : "";
+    if (kind === "video") return { prompt: text, width: s.width, height: s.height, seconds: ui("secs").disabled ? null : +ui("secs").value, style };
+    if (kind === "image") return { prompt: text, width: s.width, height: s.height, style };
+    if (kind === "mv") return { concept: text, aspect: aspect(), quality: picked, style, lipsync: ui("lipsync").value !== "false" };
+    if (kind === "short") return { story: text, aspect: aspect(), quality: picked, style, length: +ui("length").value || 60, voice: ui("voice").checked };
+    const free = ui("genre").value === "";
+    return { theme: text, free, genre: free ? ui("free").value.trim() : ui("genre").value, mood: ui("mood").value, vocal: ui("vocal").value, language: ui("lang").value,
+      duration: +ui("dur").value, instrumental: ui("inst").checked };
+  }
+
+  function finish(text) {
+    used = text;
+    showDone(apply(values(text)));
+    win.close();
+  }
+
+  // 欄に入れる。動画と画像の文は、エンジンに伝わりやすい英語にしてから入れる(H3 は、日本語のままだと、その文を字幕のように描くことが多い)。
   // 英語にできなければ、ここに理由を出して止まる(もう一度押せる)
   async function use() {
-    const s = sizes.find((x) => x.key === picked), scene = ui("scene").value.trim();
-    if (!s || busy) return;
-    if (!scene) { showMsg(t("場面を書いてください")); ui("scene").focus(); return; }
+    const text = ui("scene").value.trim();
+    if (busy || (sized && !sizes.some((x) => x.key === picked))) return;
+    if (!text) { showMsg(t("{what}を書いてください", { what: words.text })); ui("scene").focus(); return; }
+    if (kind === "music" && ui("genre").value === "" && !ui("free").value.trim()) { showMsg(t("ジャンルを自由に書く欄が空です。書くか、ジャンルを選んでください")); ui("free").focus(); return; }
     showMsg("");
-    const n = ++seq, values = { width: s.width, height: s.height, seconds: ui("secs").disabled ? null : +ui("secs").value, style: ui("style").value };
+    if (!english) { finish(text); return; }
+    const n = ++seq;
     busy = true;
-    ui("wait").textContent = t("動画のエンジンに伝わりやすい英語の文にしています…");
+    ui("wait").textContent = t("エンジンに伝わりやすい英語の文にしています…");
     render();
     try {
-      const js = await apiJson("/api/plan/prompt", "POST", { scene, shape, refs: !!context().refs });
-      if (n !== seq) return;
-      used = js.prompt;
-      apply({ prompt: js.prompt, ...values });
-      win.close();
+      const js = await apiJson("/api/plan/prompt", "POST", { kind, scene: text, shape, refs: !!context().refs });
+      if (n === seq) finish(js.prompt);
     } catch (e) {
       if (n === seq) showMsg(t("欄に入れられませんでした: {error}", { error: e.message || e }));
     } finally {
@@ -141,18 +239,28 @@ function wirePlan({ btn, styles, context, apply }) {
     }
   }
 
+  // 選ぶ欄の選択肢を入れ直す(自作のジャンルが増えていることがある)。選んでいた値は残す
+  function fillOptions() {
+    const lists = { ...options, ...(styles ? { style: () => [...styles.options].map((o) => [o.value, o.textContent]) } : {}) };
+    for (const [id, list] of Object.entries(lists)) {
+      const sel = ui(id), keep = sel.value;
+      sel.replaceChildren(...list().map(([value, label]) => { const o = el("option", "", label); o.value = value; return o; }));
+      if (plan) sel.value = keep;
+    }
+  }
+
   // 開く。入力欄に短い文が書いてあれば、それを希望の欄に写す(いま入れた案・希望と同じ文なら、前の案をそのまま見せる)
   function open() {
     const text = context().prompt;
-    if (!busy && text && text.length <= PLAN_WISH_MAX && text !== used && text !== ui("wish").value.trim()) { reset(); ui("wish").value = text; }
-    if (!ui("style").options.length) ui("style").append(...[...styles.options].map((o) => { const c = el("option", "", o.textContent); c.value = o.value; return c; }));
+    if (!busy && text && text.length <= PLAN_WISH_MAX && text !== used && text !== ui("wish").value.trim()) { clearPlan(); ui("wish").value = text; }
+    fillOptions();
     showMsg("");
     render();
     win.showModal();
     if (plan) refreshSizes(); else ui("wish").focus();      // 閉じている間に、エンジンの状態や記録が変わっている
   }
 
-  function reset() {
+  function clearPlan() {
     seq++;
     sizeSeq++;
     plan = null;
@@ -170,7 +278,9 @@ function wirePlan({ btn, styles, context, apply }) {
   ui("again").onclick = () => ask(true);
   ui("use").onclick = use;
   ui("wish").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ask(false); });
-  ui("secs").oninput = () => refreshSizes(200);
-  for (const b of ui("shape").querySelectorAll("button")) b.onclick = () => { shape = b.dataset.shape; refreshSizes(); };
-  return { reset };
+  if (sized) for (const b of ui("shape").querySelectorAll("button")) b.onclick = () => { shape = b.dataset.shape; refreshSizes(); };
+  if (kind === "video") ui("secs").oninput = () => refreshSizes(200);
+  if (kind === "short") ui("length").oninput = () => refreshSizes(300);
+  if (kind === "music") { ui("dur").onchange = () => refreshSizes(); ui("genre").onchange = ui("inst").onchange = render; }
+  return { reset: () => { clearPlan(); showDone(null); } };
 }

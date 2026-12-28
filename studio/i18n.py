@@ -427,13 +427,16 @@ EN = {
     "{}のファイルが見つかりません(削除されたかもしれません)": "The {0} file was not found (it may have been deleted)",
     "コマを抜き出せるのは動画だけです": "Frames can be extracted from videos only",
     "この GPU({}GB)では {}×{}・{} 秒の動画は生成の途中でメモリ不足になります({}){}": "On this GPU ({0}GB) a {1}×{2}, {3}-second video runs out of memory while generating ({4}){5}",
-    # ---- 制作案(plan.py) ----
+    # ---- 制作案(plan.py・plankinds.py) ----
     "案を作れませんでした。もう一度押すか、希望を少し書き足してください": "Couldn't make a plan. Try again, or add a little more to your wish",
     "場面を書いてください": "Write the scene",
     "英語の文にできませんでした。もう一度押してください": "Couldn't turn the scene into an English prompt. Try again",
-    "どんな動画にしたいかを書いてください": "Write what kind of video you want",
+    "作りたいものを一言書いてください": "Write what you want to make",
+    "曲の長さは、選べる中でいちばん近い {} 秒にしました": "The song length was set to {0} seconds, the closest one available",
+    "ショート動画の長さは {} 秒からです。もっと短いものは、動画タブで 15 秒まで作れます": "Short videos are at least {0} seconds long. For shorter ones, the Video tab makes clips of up to 15 seconds",
     "希望は {} 文字以内にしてください": "Keep the wish within {0} characters",
     "1 本で作れるのは {} 秒までです。もっと長い動画は、ショート動画タブか MV タブで作れます": "One clip can be up to {0} seconds. For longer videos, use the Short Video or Music Video tab",
+    "seconds は 60 秒までで指定してください": "seconds must be 60 or less",
     "1 本の長さは {} 秒からです": "One clip is at least {0} seconds long",
     "この GPU では、{} 秒だとこの大きさまでです。短くすると、もっと大きく作れます": "On this GPU, this is the largest size for {0} seconds. A shorter clip can be larger",
     "。設定で最高画質に切り替えれば作れます": ". It can be made by switching to Best quality in the settings",

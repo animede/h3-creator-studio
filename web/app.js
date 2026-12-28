@@ -541,7 +541,7 @@ async function poll() {
       if (enh && enh.title !== tip) enh.title = tip;
     }
     {
-      // 制作エージェント(components.agent)が動いていれば、右上に「エージェント」(新しいタブで 8710 を開く)
+      // 制作エージェント(components.agent)が動いていれば、右上に「制作エージェントを起動する」(新しいタブで 8710 を開く)
       const ag = (s.components || {}).agent;
       const btn = $("agent-btn");
       if (btn) {

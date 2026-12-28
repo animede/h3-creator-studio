@@ -79,7 +79,7 @@
     vd("refs-label").textContent = mode === "still" ? t("参照(任意。あれば参照から静止画、なければテキストから)") : t("参照(画像・動画・音声、順番に意味があります)");
     vd("mode-tag").textContent = mode === "still" ? (refs.length ? t("Ref2I: 参照から静止画") : t("T2I: テキストから静止画")) : TAG[mode];
     vd("secs-fld").hidden = mode === "still";
-    vd("plan").disabled = mode === "still";              // 動画 1 本の案なので、静止画では使わない
+    vd("planbar").hidden = mode === "still";             // 動画 1 本の案なので、静止画では出さない
     syncEnhance();
     vd("enh").title = mode === "still" ? t("静止画のプロンプトは、画像タブの「プロンプト強化」で書き直せます") : t("MiniMax 公式のプロンプトの書き方に沿って書き直します(管理役の LLM を使います)");
     const matchable = mode === "ref2va" && count("audio") === 1;      // 音声が 1 つだけなら、その長さに合わせられる
@@ -343,11 +343,11 @@
     return presetSet(vd("res"), value);
   }
 
-  const planWin = wirePlan({ btn: vd("plan"), styles: vd("style"),
+  const planWin = wirePlan({ kind: "video", btn: vd("plan"), styles: vd("style"),
     context: () => {
       const [w, h] = vd("res").value.split("x").map(Number), ref = mode === "ref2va";
       const audio = ref && vd("secs").disabled ? refs.find((r) => r.kind === "audio") : null;
-      return { prompt: vd("prompt").value.trim(), mode, shape: w === h ? "square" : w > h ? "landscape" : "portrait", locked: !!audio,
+      return { prompt: vd("prompt").value.trim(), mode, shape: planShapeOf(w, h), locked: !!audio,
         seconds: (audio && audio.duration_s) || +vd("secs").value, style: vd("style").value, images: ref ? count("image") : 0, videos: ref ? count("video") : 0,
         refs: ref ? count("image") + count("video") > 0 : mode === "fl2va" && !!(frames.first || frames.last), finish: vd("finish-fld").hidden ? null : vd("finish").value };
     },
@@ -358,7 +358,7 @@
       if (p.seconds) presetSet(vd("secs"), p.seconds);
       presetSet(vd("style"), p.style);
       showMsg("");
-      syncEnhance.replaced(before, t("制作案を英語の文にして入れました。もっと詳しくするなら「プロンプト強化」、よければ「生成」を押してください"));
+      syncEnhance.replaced(before, t("制作案を英語の文にして入れました。このまま「生成」で作れます。セリフや音をもっと詳しくするなら、入力欄の下の「プロンプト強化」を押してください"));
     } });
 
   // ---- 入力をクリア: プロンプト・フレーム・参照・読み上げの文を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----

@@ -41,7 +41,7 @@ More detail is in the [changelog](docs/CHANGELOG.en.md); versions before 3.0.0 a
 - **Upscale (AI)**: the **Upscale** (拡大) button under a finished video or image makes it 2–4× larger. Methods: Real-ESRGAN / RTX Video Super Resolution / SeedVR2 / RelayVSR (video only, 2×); add only the ones you want with **Install** (入れる) on the screen
 - **Prompt enhancement, lyrics and story writing**: the bundled LLM (Gemma 4) helps. It looks at an image to describe the character, and listens to a song to describe it
 - **Gallery and presets**: everything you make stays in the gallery and can be reused across tabs by drag and drop. Input values can be saved as presets
-- **Production agent** (optional): YUZU Creator Agent drives the studio through conversation and ships inside the studio (`creator_agent/`); say "yes" in setup and open it from the "Agent" button at the top right (nothing extra is downloaded). Generation goes through approval cards and finished work is reviewed automatically (see "Production agent" in docs/USAGE.en.md)
+- **Production agent** (optional): YUZU Creator Agent drives the studio through conversation and ships inside the studio (`creator_agent/`); say "yes" in setup and open it from the "Launch the Creator Agent" button at the top right (nothing extra is downloaded). Generation goes through approval cards and finished work is reviewed automatically (see "Production agent" in docs/USAGE.en.md)
 
 ## Highlights
 
@@ -719,7 +719,7 @@ To move from v2.x to v3.0.0, the video engine is updated too and the standard se
 
 ## Using it from an AI agent (optional)
 
-AI agents such as Claude Code and Claude Desktop can also drive the studio with plain-language instructions (MCP server, prototype). This is separate from the "Agent" button at the top right (the bundled creator agent) and does not need `setup --agent`. **If you do not use it, there is nothing to do** (the studio works the same).
+AI agents such as Claude Code and Claude Desktop can also drive the studio with plain-language instructions (MCP server, prototype). This is separate from the "Launch the Creator Agent" button at the top right (the bundled creator agent) and does not need `setup --agent`. **If you do not use it, there is nothing to do** (the studio works the same).
 
 One-time setup:
 

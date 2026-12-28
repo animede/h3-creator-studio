@@ -51,6 +51,7 @@
   function render() {          // 作り方と「楽器のみ」に応じて、欄の出し入れをする
     const simple = mode === "simple";
     mu("omakase-box").hidden = simple;
+    mu("planbar").hidden = !simple;          // おまかせは、もともと一言から作る
     mu("simple-box").hidden = mu("simple-box2").hidden = !simple;
     // インストのときは、歌詞とボーカルは使わない
     const noVocal = inst();
@@ -528,6 +529,7 @@
     fillPlan = false;                      // 生成の直後に押したとき、届くプランを欄に入れない(生成そのものは続く)
     for (const id of ["query", "free", "genre-name", "genre-desc", "free-name", "lang", "dur", "inst", "theme", "lyrics", "caption", "caption-auto",
       "steps", "batch", "thinking", "seed", "random", "shift", "infer"]) resetField(mu(id));
+    planWin.reset();                        // 制作案のポップアップの中身も最初に戻す
     mu("neg").value = DEFAULT_NEGATIVE;     // 最初の値は、読み込み時に JS が入れる
     mu("seed").disabled = mu("random").checked;
     mu("lyrics-note").textContent = "";
@@ -597,6 +599,35 @@
     updateButtons();
     return skipped;
   }
+
+  // ---- 制作案(web/plan.js) ----
+
+  // 案を欄に入れる。前の歌詞とキャプションは、前のテーマのものなので外す(「元に戻す」で全部戻る)
+  function applyPlan(p) {
+    const before = { ...getPresetValues(), caption: "" }, raw = { theme: mu("theme").value, lyrics: mu("lyrics").value, caption: mu("caption").value, note: mu("lyrics-note").textContent, edited: captionEdited };
+    const put = (v) => {
+      mu("theme").value = v.theme;
+      mu("lyrics").value = v.lyrics;
+      mu("lyrics-note").textContent = v.note;
+      mu("caption").value = v.caption;
+      captionEdited = v.edited;
+      render();
+    };
+    applyPresetValues({ genre_mode: p.free ? "free" : "chip", genre: p.genre, mood: p.mood, vocal: p.vocal, language: p.language, duration: p.duration, instrumental: p.instrumental });
+    put({ theme: p.theme, lyrics: "", caption: "", note: "", edited: false });
+    showMsg("");
+    const dropped = raw.lyrics.trim() || raw.caption.trim();
+    return { note: (p.instrumental ? t("制作案を入れました。このまま「生成」で作れます") : t("制作案を入れました。このまま「生成」で作れます(歌詞は、そのとき AI が書きます)。先に歌詞を見たいときは「作詞する」を押してください"))
+      + (dropped ? t("。前の歌詞とキャプションは外しました") : ""), undo: () => { applyPresetValues(before); put(raw); } };
+  }
+
+  const optionsOf = (sel) => [...sel.options].map((o) => [o.value, o.textContent]);
+  const planWin = wirePlan({ kind: "music", btn: mu("plan-open"),
+    options: { genre: () => [...genreNames().map((g) => [g, g]), ["", t("✎ 自由に書く")]], mood: () => [["", t("おまかせ")], ...MOODS], vocal: () => [["", t("おまかせ")], ...VOCALS],
+      lang: () => optionsOf(mu("lang")), dur: () => optionsOf(mu("dur")) },
+    context: () => ({ prompt: "", lang: mu("lang").value, dur: mu("dur").value, inst: inst(), mood, vocal,
+      model: advanced().model || "", steps: advanced().steps ?? null, count: +mu("batch").value || 1 }),
+    apply: applyPlan });
 
   const tracker = createTracker("music", { setBusy, showMsg, onJob });
   wirePresets({ tab: "music", box: mu("presets"), get: getPresetValues, apply: applyPresetValues });
