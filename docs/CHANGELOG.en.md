@@ -5,6 +5,20 @@
 What each version added (moved here from the top of the README). "Now", "default" and "not yet confirmed" describe the time of that release.
 Detailed records such as measurement conditions are in [release-notes/](release-notes/) (Japanese), which is also the only place for versions before v3.0.0.
 
+## v3.9.0 (2026-12-28)
+
+[Release notes](release-notes/v3.9.0.md) (Japanese)
+
+Write a short wish and get a **plan** (制作案) with the description, shape, size and so on, ready to generate, in the image, video, music, Music Video and Short Video tabs. The LLM also checks that portrait pictures and videos are not lying on their side.
+
+- **Plans**: write something like "a person walking through a rainy city, portrait, 10 seconds". Change anything you like, then either put the plan into the input boxes or choose **Generate with this plan** (この案で生成する). For videos and images it offers sizes that fit your GPU. The expected time is shown too (for images and music, once you have made one on this PC).
+- **Checking the result**: after **Generate with this plan**, the LLM looks at portrait images, videos, music videos and short videos and tells you if one seems to be lying on its side. You can turn this off, and nothing is made again on its own. What is in an image (things, numbers, colors) is checked only when the LLM is Gemma 4 26B running on the GPU.
+- **Waterside scenes in portrait short videos**: scenes of the sea, a harbor or a lake without reference images are now written as a close view of one thing. With wide scenery 11 of 12 scenes came out sideways; now 10 of 12 are upright. For a scene without people that has the **Sideways?** (横倒し?) badge, **Retry** (やり直す) also rewrites the prompt.
+- **"Anime (simple)" style**: a clean anime look with flat colors.
+- **Also**: `Ctrl+C` now always stops the studio. After **Upscale** takes you to the video tab, a button leads back to the music video or short video. Narration comes out closer to the length you ask for. The top-right button is now called "Launch the Creator Agent". Mistakes and outdated parts of the README were corrected.
+- **Not possible or not checked**: sideways scenes are fewer, not gone, and the check can miss some or be wrong. Not checked: how long rewriting a prompt takes on 8GB PCs, and image plans in the lite edition.
+- See [docs/USAGE.en.md](USAGE.en.md#video-plan-from-a-short-wish). Upgrade with `update.bat` (`./update.sh` on Linux).
+
 ## v3.8.2 (2026-12-27)
 
 [Release notes](release-notes/v3.8.2.md) (Japanese)

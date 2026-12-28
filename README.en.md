@@ -4,11 +4,12 @@
 
 **Images, videos with audio, music, text-to-speech, music videos, story videos and editing, all in one browser tab. Everything runs locally, and there are no nodes to wire up.** A creative studio for everyone that brings the ideas of the author's earlier creation tools together in one place.
 
-**Latest: [v3.8.2](docs/release-notes/v3.8.2.md) (2026-12-27)** — the video tab now shows an **expected time** (予想時間) above the Generate button before you start ([how to read it](docs/USAGE.en.md#video-tab)). Also fixes videos with many reference images running out of memory on 8GB Windows PCs, and videos failing when Hugging Face cannot be reached. Upgrade with `update.bat` (`./update.sh` on Linux).
+**Latest: [v3.9.0](docs/release-notes/v3.9.0.md) (2026-12-28)** — write a short wish and get a **plan** (制作案) with the description, size and so on, ready to generate, in the image, video, music, Music Video and Short Video tabs ([how to use it](docs/USAGE.en.md#video-plan-from-a-short-wish)). It also checks that portrait pictures and videos are not lying on their side. `Ctrl+C` now always stops the studio. Upgrade with `update.bat` (`./update.sh` on Linux).
 
 <details>
 <summary>Earlier updates (one line each)</summary>
 
+- **[3.8.2](docs/CHANGELOG.en.md#v382-2026-12-27)** (12-27): the video tab shows an expected time; fixed videos with many reference images failing on 8GB Windows PCs, and videos failing when Hugging Face cannot be reached
 - **[3.8.1](docs/CHANGELOG.en.md#v381-2026-12-26)** (12-26): RelayVSR upscales videos 2× in high quality; fixed the production agent stopping with "The LLM returned an empty reply"
 - **[3.7.0](docs/CHANGELOG.en.md#v370-2026-12-25)** (12-25): the final decode of a video takes 40-50% less time on PCs with up to about 20GB of VRAM; the full edition can also use the "Light and fast (4-bit)" video model
 - **[3.6.1](docs/CHANGELOG.en.md#v361-2026-12-25)** (12-25): fixed setup running out of memory on PCs with 2 or more GPUs
@@ -721,7 +722,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.8.2、1a2b3c4、2026-12-27)
+[スタジオ本体] 更新はありません(v3.9.0、1a2b3c4、2026-12-28)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
