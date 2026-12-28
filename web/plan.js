@@ -24,7 +24,7 @@ const planShapeOf = (w, h) => (w === h ? "square" : w > h ? "landscape" : "portr
 // kind: タブの種類。btn: 開くボタン(.planbar の中)。styles: 画風の <select>(選択肢を写す)。options: ほかの選ぶ欄の選択肢 { 名前: () => [[値, 表示]…] }(開くたびに読む)。
 // context(): タブのいまの値。どの種類も prompt(希望の欄に写す文)。大きさのある種類は shape と style。
 //   画像の案には、確かめるか(check)と、確かめる希望の文(want。案の本文を書き直していれば、その文)も付ける。動画の案には check だけ(向きだけを見る)。
-//   動画: mode, seconds, locked(長さは音声に合わせる), refs, images, videos, finish。画像: steps。
+//   動画: mode, seconds, locked(長さは音声に合わせる), refs, images, videos, finish、firstFrames()(参照の動画の 1 コマ目を画像にする。戻り値を呼ぶと、参照がそれに替わる)。画像: steps。
 //   音楽: lang, dur, inst, mood, vocal, model, steps, count。
 //   MV・ショート: aspect(手動入力なら ""), quality, min_s, max_s, mode, images, finish, seconds(曲やセリフで決まる長さ。無ければ null), about(曲の情報)。MV: lipsync。ショート: length、narr_max(AI が書くナレーションの長さの上限)。
 // apply(案, go): 入力欄への反映。{ note, undo } を返すと、ボタンの下に知らせと「元に戻す」を出す。go は、続けて生成するとき true(知らせの文を変える)
@@ -50,6 +50,12 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
   undo.href = "#";
   btn.parentElement.append(done);
 
+  // 参照に動画があるとき: 画像のつもりで入れる間違いに気づけるように知らせる(最初のコマが、写真のように見える)。
+  // 希望に「1コマ目を使う」とあれば(plan.first_frame)、欄に入れるときに、その動画を 1 コマ目の画像に替える
+  const firstFrame = () => !!(plan && plan.first_frame) && context().videos > 0;
+  const refNote = () => (firstFrame() ? t("参照の動画は、1 コマ目を画像にして使います")
+    : t("参照が動画です。その人・場面・音楽も引き継がれやすくなります。1 コマ目だけを使うなら、「1コマ目を使う」と書き足して、案を作り直してください"));
+
   // 「できあがりを確かめる」で何を見るか。中身まで見るのは 26B のときだけ(studio/llm.py の reads_details)
   const checkNote = () => (kind === "video" ? t("縦長の動画が、横倒しになっていないかを見ます") : lastStatus && lastStatus.llm && lastStatus.llm.model === "26b-a4b"
     ? t("絵が横倒しになっていないかと、希望した物・数・色などが合っているかを見ます") : t("縦長の絵が横倒しになっていないかを見ます(物や数などの中身は、LLM が Gemma 4 26B のときだけ見ます)"));
@@ -68,7 +74,11 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     ui("quit").hidden = !!plan;      // 案が出たら、下の「閉じる」を使う
     ui("use").disabled = ui("make").disabled = busy || (sized && !sizes.length);
     ui("wait").hidden = !busy;
-    if (kind === "video") ui("check-fld").hidden = shape !== "portrait";      // 見るのは縦長の向きだけ
+    if (kind === "video") {
+      ui("check-fld").hidden = shape !== "portrait";      // 見るのは縦長の向きだけ
+      ui("ref-note").hidden = !context().videos;
+      ui("ref-note").textContent = context().videos ? refNote() : "";
+    }
     if (kind === "video") ui("secs-val").textContent = ui("secs").disabled ? t("音声の長さ") : t("{n} 秒", { n: ui("secs").value });
     if (kind === "music") {
       ui("free").hidden = ui("genre").value !== "";
@@ -91,7 +101,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
   const scene = (s) => Math.min(10, Math.max(5, s));      // シーンの長さの欄に範囲の外の数が書いてあっても、予想は出す
   function sizeBody() {
     const c = context();
-    if (kind === "video") return { shape, seconds: ui("secs").disabled ? Math.min(60, c.seconds) : +ui("secs").value, mode: c.mode, images: c.images, videos: c.videos, finish: c.finish };
+    if (kind === "video") return { shape, seconds: ui("secs").disabled ? Math.min(60, c.seconds) : +ui("secs").value, mode: c.mode, images: c.images + (firstFrame() ? c.videos : 0), videos: firstFrame() ? 0 : c.videos, finish: c.finish };
     if (kind === "image") return { kind, shape, steps: c.steps };
     if (kind === "music") return { kind, seconds: +ui("dur").value > 0 ? +ui("dur").value : null, model: c.model, steps: c.steps, count: c.count };
     const seconds = Math.min(3600, c.seconds || 0) || (kind === "short" ? Math.min(3600, Math.max(30, +ui("length").value || 60)) : null);
@@ -203,7 +213,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
       if (n === seq) ui("wait").textContent = d ? llmDownloadText(d) : waiting;
     }, 1000);
     try {
-      const js = await apiJson("/api/plan", "POST", { kind, wish: text, refs: !!c.refs, take, about: c.about || "" });
+      const js = await apiJson("/api/plan", "POST", { kind, wish: text, refs: !!c.refs, video: c.videos > 0, take, about: c.about || "" });
       if (n === seq) { busy = false; wished = text; show(js, again && !!plan); }
     } catch (e) {
       if (n === seq) showMsg(t("案を作れませんでした: {error}", { error: e.message || e }));
@@ -225,9 +235,9 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
       duration: +ui("dur").value, instrumental: ui("inst").checked };
   }
 
-  function finish(text, go) {
+  function finish(text, go, swap) {
     used = text;
-    const v = values(text), r = apply(v, go), n = ++runs;
+    const v = { ...values(text), ...(swap ? { swap } : {}) }, r = apply(v, go), n = ++runs;
     showDone(r);
     win.close();
     if (go) Promise.resolve(start.run(v, () => n === runs)).then((note) => { if (note && n === runs) showDone({ ...r, note }); });
@@ -250,7 +260,8 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     render();
     try {
       const js = await apiJson("/api/plan/prompt", "POST", { kind, scene: text, shape, refs: !!context().refs, style: ui("style").value });
-      if (n === seq && win.open) finish(js.prompt, go && !start.blocked());
+      const swap = n === seq && win.open && firstFrame() ? await context().firstFrames() : null;      // 替えるのは欄に入れるとき。途中で閉じたら、参照は変わらない
+      if (n === seq && win.open) finish(js.prompt, go && !start.blocked(), swap);
     } catch (e) {
       if (n === seq) showMsg(t("欄に入れられませんでした: {error}", { error: e.message || e }));
     } finally {

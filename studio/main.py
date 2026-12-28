@@ -248,6 +248,7 @@ def api_estimate(body: EstimateIn):
 class PlanIn(BaseModel):
     wish: str                        # 一言の希望
     refs: bool = False               # 参照の画像・フレームなどがあるか(人物の見た目を書かせない)
+    video: bool = False              # 参照に動画があるか(希望の「1コマ目を使う」を読む)
     take: int = Field(0, ge=0, le=1000)      # 「別の案」を押した回数(0 は最初の案)
     kind: Literal["video", "image", "music", "mv", "short"] = "video"      # どのタブの案か
     about: str = Field("", max_length=4000)      # MV・ショート動画: 使う曲の情報(テーマ・キャプション・ジャンル)
@@ -255,14 +256,14 @@ class PlanIn(BaseModel):
 
 @app.post("/api/plan")
 async def api_plan(body: PlanIn):
-    """一言の希望から、動画 1 本の案 {title, scene, shape, seconds, style, note} を管理役の LLM で作る(生成はしない)。
+    """一言の希望から、動画 1 本の案 {title, scene, shape, seconds, style, note, first_frame} を管理役の LLM で作る(生成はしない)。
     希望に書かれていない shape・seconds・style は null(画面の値のままにする)。大きさと時間は /api/plan/sizes。
     kind が video 以外なら、そのタブの案 {title, text, note, …}(項目は studio/plankinds.py の make)。"""
     try:
         if body.kind != "video":
             custom = genres.custom_map(app.state.ledger) if body.kind == "music" else None
             return await plankinds.make(app.state.llm.chat, body.kind, body.wish, take=body.take, about=body.about, custom=custom)
-        return await plan_mod.make_plan(app.state.llm.chat, body.wish, body.refs, body.take)
+        return await plan_mod.make_plan(app.state.llm.chat, body.wish, body.refs, body.take, body.video)
     except plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
     except LlmError as e:

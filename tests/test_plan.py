@@ -134,6 +134,36 @@ class PlanTest(unittest.TestCase):
         self.assertGreater(second.temperature, first.temperature)
         self.assertEqual(plan("踊る", take=len(P.TAKES) + 1)[1].system, second.system)
 
+    def test_a_flower_in_a_reference_keeps_its_name(self):
+        """参照があっても、人でないものの名前を「参照の物」に替えさせない(すみれの花が人物に、ひまわりが the referenced object に変わった)。"""
+        system = plan("花が揺れる", refs=True)[1].system
+        self.assertIn("希望に書いてある名前を残して書く", system)
+        self.assertNotIn("参照の物", system)
+        for text in (P.PROMPT_SYSTEM, P.PORTRAIT_SYSTEM, K.IMAGE_PROMPT_SYSTEM):
+            self.assertIn("すみれ violets", text)                                         # 人の名前にもなる草木
+        for name in ("すみれ", "ゆり", "つばめ"):
+            self.assertNotIn(name, P.SYSTEM + P.REFS_LINE)                                # 例に書いた名前は、別の花の希望にも写される
+        self.assertIn('by its own name after "the referenced"', P.REFS_RULE)
+
+    def test_using_only_the_first_frame_of_a_reference_video(self):
+        rest = lambda wish: P.read_first_frame(wish)
+        for wish, want in {"すみれの花が揺れる。横長、10秒。1コマ目を使う": "すみれの花が揺れる。横長、10秒。", "すみれが揺れる、横長、10秒、1コマ目を使う": "すみれが揺れる、横長、10秒",
+                           "1コマ目を使って、花が揺れる動画": "花が揺れる動画", "花が揺れる、参照の動画の最初のコマを使って、10秒": "花が揺れる、10秒",
+                           "花が揺れる 1フレーム目だけ使う": "花が揺れる", "花が揺れる。最初の1コマを画像として使う。横長": "花が揺れる。横長", "花が揺れる、1コマ目だけ": "花が揺れる",
+                           "MVの1コマ目だけを参照にして、花が揺れる": "花が揺れる", "花が揺れる。先頭のフレームを使ってください": "花が揺れる。", "1コマ目を使いたい。花が揺れる": "花が揺れる",
+                           "Violets sway in the wind. Use the first frame of the video as an image.": "Violets sway in the wind.", "Violets sway, using only the first frame": "Violets sway"}.items():
+            self.assertEqual(rest(wish), (want, True), wish)
+        for wish in ("最初のコマで人が振り向く", "最初のコマだけ白黒", "4コマ漫画を読む人", "11コマ目を使う", "コマを使う遊びをする子供", "the first frame shows a cat"):
+            self.assertEqual(rest(wish), (wish, False), wish)
+        js, call = plan("花が揺れる、1コマ目を使う", refs=True, video=True)
+        self.assertEqual((js["first_frame"], call.user), (True, "花が揺れる"))              # LLM には見せない(場面の文に「1コマ目」と書かれる)
+        js, call = plan("花が揺れる、1コマ目を使う", refs=True)                                 # 画像に替えたあとの「別の案」
+        self.assertEqual((js["first_frame"], call.user), (False, "花が揺れる"))
+        js, call = plan("1コマ目を使う遊び")
+        self.assertEqual((js["first_frame"], call.user), (False, "1コマ目を使う遊び"))
+        with self.assertRaises(P.PlanError):
+            plan("1コマ目を使う", refs=True, video=True)                                      # ほかに何も書いていない
+
     def test_broken_answers(self):
         self.assertEqual(plan("猫", "こちらが案です。\n" + answer() + "\nどうぞ")[0]["title"], "題")      # 外部の LLM が文を付けても読む
         for bad in ("", "すみません", "{", "[1]", answer(scene=" ")):
@@ -290,7 +320,7 @@ const SELECTS = ["style", "genre", "mood", "vocal", "lang", "dur", "lipsync"];
 // ひな形を写すたびに、新しい部品の組を作る(タブごとに別の状態になる)
 const makeWin = () => {
   const win = new Node("dialog"), n = { win };
-  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "check-fld", "check", "check-note", "again", "use", "make", "quit", "cancel", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
+  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "check-fld", "check", "check-note", "again", "use", "make", "quit", "cancel", "ref-note", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
   n.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
   n.secs.value = "5";
   n.check.checked = true;
@@ -318,7 +348,7 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   const applied = [], btn = button(), styles = { options: [{ value: "none", textContent: "なし" }, { value: "anime", textContent: "アニメ" }] };
   let blocked = "";
   const made = [], start = { blocked: () => blocked, run: (p) => { made.push(JSON.parse(JSON.stringify(p))); } };
-  const win = ctx.wire({ kind: "video", btn, styles, context: () => cur, start, apply: (p, go) => { applied.push(JSON.parse(JSON.stringify(p))); assert.strictEqual(!!go, nodes.going); } }), nodes = wins[0];
+  const win = ctx.wire({ kind: "video", btn, styles, context: () => cur, start, apply: (p, go) => { applied.push(JSON.parse(JSON.stringify(p))); if (nodes.apply) nodes.apply(p); assert.strictEqual(!!go, nodes.going); } }), nodes = wins[0];
   nodes.going = false;
 
   // 開くだけでは LLM を呼ばない。タブに書いた短い文は、希望の欄に写る
@@ -331,7 +361,7 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   let done = nodes.go.onclick();
   assert(nodes.go.disabled && !nodes.wait.hidden);
   nodes.go.onclick();
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/plan", body: { kind: "video", wish: "雨の街、縦長10秒", refs: false, take: 0, about: "" } }]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)), [{ url: "/api/plan", body: { kind: "video", wish: "雨の街、縦長10秒", refs: false, video: false, take: 0, about: "" } }]);
   await reply(P1); await done;
   assert(!nodes.card.hidden && nodes.scene.value === "場面" && !nodes.go.disabled && nodes.wait.hidden);
   assert(nodes.use.disabled, "大きさが決まるまで、欄に入れられない");
@@ -446,6 +476,39 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
   done = nodes.make.onclick(); waiting.pop().ng(new Error("だめ")); await done;
   assert(nodes.win.open && made.length === 1 && nodes.msg.textContent.includes("だめ"));
+
+  // 参照が動画のとき: 開いたときから知らせる。「1コマ目を使う」とあれば、欄に入れるときに、その 1 コマ目の画像に替える
+  nodes.cancel.onclick();
+  assert(nodes["ref-note"].hidden && nodes["ref-note"].textContent === "");
+  let swaps = 0, frames = null;
+  Object.assign(cur, { mode: "ref2va", refs: true, images: 1, videos: 1, firstFrames: () => new Promise((ok, ng) => { frames = { ok, ng }; }) });
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  assert(!nodes["ref-note"].hidden && nodes["ref-note"].textContent.startsWith("参照が動画です。"));
+  assert.deepStrictEqual([posts.at(-1).body.images, posts.at(-1).body.videos], [1, 1]);
+  done = nodes.go.onclick(); assert.strictEqual(posts.at(-1).body.video, true);
+  await reply({ ...P1, first_frame: true }); await done;
+  assert(nodes["ref-note"].textContent.includes("1 コマ目を画像にして使います"));
+  assert.deepStrictEqual([posts.at(-1).body.images, posts.at(-1).body.videos], [2, 0], "予想時間も、画像の参照として出す");
+  await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  // 替えられなければ理由を出して、欄も参照も変えない。途中で閉じても変えない
+  done = nodes.use.onclick(); await reply({ prompt: "V" }); frames.ng(new Error("ファイルが無い")); await done;
+  assert(nodes.win.open && nodes.msg.textContent.includes("ファイルが無い") && applied.length === before + 2);
+  done = nodes.use.onclick(); await reply({ prompt: "V" }); nodes.cancel.onclick(); frames.ok(() => { swaps++; }); await done;
+  assert(swaps === 0 && applied.length === before + 2);
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  const seen = applied.length;
+  nodes.apply = (p) => p.swap();
+  done = nodes.use.onclick(); await reply({ prompt: "V" }); frames.ok(() => { swaps++; }); await done;
+  assert(!nodes.win.open && swaps === 1 && applied.length === seen + 1);
+  nodes.apply = null;
+  // 書き足していなければ、動画のまま使う
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  done = nodes.go.onclick(); await reply({ ...P1, first_frame: false }); await done; await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  frames = null; done = nodes.use.onclick(); await reply({ prompt: "V" }); await done;
+  assert(frames === null && !nodes.win.open && !("swap" in applied.at(-1)));
+  Object.assign(cur, { mode: "t2va", refs: false, images: 0, videos: 0 });
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  assert(nodes["ref-note"].hidden);
 
   // 失敗したら理由を出し、もう一度押せる
   done = nodes.go.onclick(); waiting.pop().ng(new Error("LLM を起動できません")); await done;

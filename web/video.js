@@ -364,12 +364,24 @@
     if (r && p.check) { planKind = r.kind; check.watch(r.job, r.params, ""); }
   }
 
+  // 参照の動画の 1 コマ目を画像にする(ギャラリーにも載る)。戻り値を呼ぶと、参照の中の動画が、その画像に替わる
+  async function firstFrames() {
+    if (count("image") + count("video") > MAX.image) throw new Error(t("参照の{kind}は最大 {n} 個です", { kind: KIND.image, n: MAX.image }));
+    const made = [];
+    for (const r of refs.filter((x) => x.kind === "video")) made.push([r.id, await apiJson(`/api/gallery/${encodeURIComponent(r.id)}/frame`, "POST", { t: 0 })]);
+    return () => {
+      for (const [id, rec] of made) { const i = refs.findIndex((r) => r.id === id); if (i >= 0) refs[i] = rec; }
+      render();
+      loadGallery();
+    };
+  }
+
   const planWin = wirePlan({ kind: "video", btn: vd("plan"), styles: vd("style"),
     context: () => {
       const [w, h] = vd("res").value.split("x").map(Number), ref = mode === "ref2va";
       const audio = ref && vd("secs").disabled ? refs.find((r) => r.kind === "audio") : null;
       return { prompt: vd("prompt").value.trim(), mode, shape: planShapeOf(w, h), locked: !!audio,
-        seconds: (audio && audio.duration_s) || +vd("secs").value, style: vd("style").value, images: ref ? count("image") : 0, videos: ref ? count("video") : 0,
+        seconds: (audio && audio.duration_s) || +vd("secs").value, style: vd("style").value, images: ref ? count("image") : 0, videos: ref ? count("video") : 0, firstFrames,
         refs: ref ? count("image") + count("video") > 0 : mode === "fl2va" && !!(frames.first || frames.last), finish: vd("finish-fld").hidden ? null : vd("finish").value };
     },
     apply: (p, go) => {
@@ -379,7 +391,9 @@
       if (p.seconds) presetSet(vd("secs"), p.seconds);
       presetSet(vd("style"), p.style);
       showMsg("");
-      syncEnhance.replaced(before, go ? t("制作案を英語の文にして入れました") : t("制作案を英語の文にして入れました。このまま「生成」で作れます。セリフや音をもっと詳しくするなら、入力欄の下の「プロンプト強化」を押してください"));
+      if (p.swap) p.swap();
+      syncEnhance.replaced(before, (go ? t("制作案を英語の文にして入れました") : t("制作案を英語の文にして入れました。このまま「生成」で作れます。セリフや音をもっと詳しくするなら、入力欄の下の「プロンプト強化」を押してください"))
+        + (p.swap ? t("。参照の動画は、1 コマ目の画像に替えました") : ""));
     },
     start: { blocked: () => (vd("go").disabled ? planBusy() : lack()), run: runPlan } });
 

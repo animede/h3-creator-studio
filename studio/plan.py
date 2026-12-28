@@ -96,7 +96,9 @@ SYSTEM = """あなたは動画づくりの相談相手です。利用者の短�
 
 例: 希望「夜の港の船」→ {"shape_words":"","shape":"unspecified","seconds_words":"","seconds":0,"style_words":"","style":"none","title":"夜の港にとまる船","scene":"…"}"""
 
-REFS_LINE = "- 利用者は、参照の画像などを別に渡している。人物や物の顔・服・色は書かず、「参照の人物」「参照の物」と書いて、動き・場所・カメラ・光・音だけを書く。\n"
+# 人でないものは、名前を残させる。前は「参照の人物」「参照の物」とだけ書かせていて、すみれの花が人物に、ひまわりが「参照の物」に変わった(2026-12-28、docs/SPEC.md)。
+# ここに花や鳥の名前を例として書くと、E4B は別の花の希望にもその名前を写す
+REFS_LINE = "- 利用者は、参照の画像などを別に渡している。人は、希望での呼び方(この人、彼女、さくらちゃん)がどうでも、だれのことか書いていなくても(「踊っている」だけなど)、「参照の人物」と書く。人でないもの(花・動物・乗り物・商品など)は、「参照の車」のように、希望に書いてある名前を残して書く。どちらも、顔・服・色は書かず、動き・場所・カメラ・光・音だけを書く。\n"
 # 「別の案」の変え方。前の案を見せて「違うものを」と頼むと、E4B は同じ文を写して返すので、見せずに、変える向きをこちらで順に決める
 TAKES = (("低い位置から見上げるカメラ", "夕方のやわらかい光"), ("顔や手元に寄ったカメラ", "静かで落ち着いた雰囲気"), ("遠くから全体を見せて、ゆっくり近づくカメラ", "朝のすんだ光"),
          ("正面で待ち受ける、動かないカメラ", "明るく楽しい雰囲気"), ("真上から見下ろすカメラ", "強い光と影"), ("後ろからついていくカメラ", "夜の明かり"))
@@ -201,9 +203,24 @@ def read_seconds(js: dict, wish: str) -> int:
         return 0
 
 
-async def make_plan(chat: Chat, wish: str, refs: bool = False, take: int = 0) -> dict:
-    """{title, scene, shape, seconds, style, note}。希望に書かれていない shape・seconds・style は None(画面の値のままにする)。
-    refs は参照の画像などがあるか、take は「別の案」を押した回数(0 は最初の案)。"""
+# 参照の動画を、1 コマ目だけ使う頼み方(「1コマ目を使う」)。案の文には要らないので、希望から外す(画像に替えたあとの「別の案」でも外れるように、参照があればいつも)
+_FIRST_FRAME = re.compile(
+    r"(?:(?:参照|動画|映像|MV|元)の?)*(?:(?:最初|先頭|はじめ|始め|初め|冒頭)の(?:[1一]\s*)?(?:コマ|フレーム)|(?<![0-9一二三四五六七八九十])[1一]\s*(?:コマ|フレーム)目?)(?:の(?:画像|静止画|絵|ところ))?"
+    r"(?:(?:だけ|のみ)?(?:を|で|に|から)?(?:だけ|のみ)?(?:(?:画像|静止画|参照|参考)(?:として|にして|に)?)?(?:だけ|のみ)?(?:使(?:用(?:して|する|し)?|って|った|う|い(?:たい|ます)?)|(?:参照|参考)?(?:にして|にする|する|して))(?:ください|下さい|ほしい|欲しい|作る|作って)?|(?:だけ|のみ)(?=[、。,.\s]|$))"
+    r"|(?:please\s+)?(?:(?:only|just)\s+)?us(?:e|ing)\s+(?:(?:only|just)\s+)?(?:(?:the|its)\s+)?(?:first|1st)\s+frame(?:\s+only)?(?:\s+(?:of|from)\s+(?:the\s+|my\s+)?(?:reference\s+)?(?:video|clip))?"
+    r"(?:\s+as\s+(?:an?\s+|the\s+)?(?:reference\s*)?(?:image|picture|still)?)?", re.I)
+
+
+def read_first_frame(wish: str) -> tuple[str, bool]:
+    """(その頼みを外した希望, 参照の動画の 1 コマ目だけを使うか)。"""
+    text, n = _FIRST_FRAME.subn("", unicodedata.normalize("NFKC", wish))
+    return (re.sub(r"^[、。,.\s]+|(?<=[、。,.])[、。,.\s]+", "", text).strip(" 、,"), True) if n else (wish, False)
+
+
+async def make_plan(chat: Chat, wish: str, refs: bool = False, take: int = 0, video: bool = False) -> dict:
+    """{title, scene, shape, seconds, style, note, first_frame}。希望に書かれていない shape・seconds・style は None(画面の値のままにする)。
+    refs は参照の画像などがあるか、take は「別の案」を押した回数(0 は最初の案)、video は参照に動画があるか。first_frame は、その 1 コマ目だけを画像にして使う希望か(替えるのは画面)。"""
+    wish, first_frame = read_first_frame(check_wish(wish)) if refs else (wish, False)
     wish = check_wish(wish)
     camera, mood = TAKES[(take - 1) % len(TAKES)]
     extra = (REFS_LINE if refs else "") + (TAKE_LINE.format(camera=camera, mood=mood) if take > 0 else "")
@@ -216,18 +233,20 @@ async def make_plan(chat: Chat, wish: str, refs: bool = False, take: int = 0) ->
     elif 0 < asked < MIN_SECONDS:
         note = f"1 本の長さは {MIN_SECONDS} 秒からです"
     return {"title": re.sub(r"\s+", " ", str(js.get("title") or "")).strip()[:40], "scene": str(js["scene"]).strip(), "shape": read_shape(js, wish),
-            "seconds": min(MAX_SECONDS, max(MIN_SECONDS, asked)) if asked > 0 else None, "style": read_style(js, wish), "note": note}
+            "seconds": min(MAX_SECONDS, max(MIN_SECONDS, asked)) if asked > 0 else None, "style": read_style(js, wish), "note": note, "first_frame": first_frame and video}
 
 
 # ---- 案の場面を、H3 に渡す英語の文に(欄に入れるとき) ----
 # 日本語の文のまま渡すと、H3 はその文を字幕のように画面へ描くことが多い(2026-12-27、t2va で確かめた)。英語にすると出ない
 
+# 人の名前にもなる草木。平仮名の「すみれが…」を、E4B は Sumire という人にした(2026-12-28)
+PLANTS = "- These Japanese words are plants, not people, unless the note calls a person (さん, ちゃん, a girl named so): すみれ violets, さくら cherry blossoms, ゆり lilies, つばき camellias, なでしこ pink dianthus, かえで and もみじ maple leaves, ふじ wisteria, らん orchids.\n"
 PROMPT_SYSTEM = """You turn a short scene note into one English prompt for a video model.
 Output only the prompt: 2 to 4 plain sentences in the present tense, no headings, no markdown.
 - Keep every person, animal, object, place, action, camera, light and sound in the note. Do not add people or events.
 - Spoken lines stay in their original language, inside double quotes, with who says them.
 - Never mention subtitles, captions, titles or words shown on screen.
-"""
+""" + PLANTS
 # 縦長: H3 は、海辺のような広い景色を 90 度横倒しに描くことがある(docs/portrait-rotation-20261201.md)。同じ場面でも、
 # 「だれが何をする、カメラ、動き、撮る大きさ、背景、音」の順に短くつないだ文にすると、ほとんど倒れない(比べた結果は docs/SPEC.md)。
 # 「手前」「上のほう」のような位置の文を並べる書き方は、逆に倒れやすかった。欄に分けて答えさせ、こちらで 1 つの文にする
@@ -242,7 +261,7 @@ Answer in JSON. Each part is one short plain English phrase in the present tense
 - sound: the sounds in the note, such as "sound of hooves and birds". No music unless the note has music.
 Rules: never write that something is missing. Do not add people. Spoken lines stay in their original language, inside double quotes. Never mention subtitles, captions, titles or words shown on screen.
 Never write "wide view", "panorama", "skyline", "horizon", "foreground" or "upper part", even if the note does.
-"""
+""" + PLANTS
 PORTRAIT_PARTS = ("subject", "camera", "motion", "shot", "background", "speech", "sound")
 PORTRAIT_SCHEMA = {"type": "object", "properties": {k: {"type": "string", "maxLength": 300} for k in PORTRAIT_PARTS}, "required": list(PORTRAIT_PARTS)}
 # 「海辺に沿って走る」のような横向きの動きは、背景やカメラを変えても横倒しになった。どちらへ動くかが書かれていなければ、カメラのほうへ来る動きにする
@@ -271,7 +290,9 @@ def _tall(background: str, subject: str = "") -> str:
     return f"{tall} behind the subject" + (f" {light[0]}" if light else "")
 
 
-REFS_RULE = "- Call them \"the referenced person\" and \"the referenced object\", in exactly these words. They are given as pictures: do not describe their face, clothes or colors.\n"
+REFS_RULE = ("- Pictures of the subject are given. Whoever the note calls the person (someone, she, さくらちゃん), write \"the referenced person\", in exactly these words, never \"a girl\" or \"a person\". "
+             "Call anything else by its own name after \"the referenced\", such as \"the referenced car\" or \"the referenced cat\"; say \"the referenced object\" only if the note does not say what it is. "
+             "Do not describe their face, clothes or colors.\n")
 
 
 NO_ENGLISH = "英語の文にできませんでした。もう一度押してください"

@@ -184,7 +184,7 @@ IMAGE_PROMPT_SYSTEM = """You turn a short note into one English prompt for an im
 Output only the prompt: 2 to 4 plain sentences describing one still picture, no headings, no markdown.
 - Keep every person, animal, object, place, pose, framing, light and color in the note. Do not add people or objects. No sounds and no camera movement.
 - Words to be written in the picture stay in their original language, inside double quotes. If the note has none, do not mention text, signs or logos.
-"""
+""" + plan.PLANTS
 
 
 # アニメの画風(平らな塗りの指示が付く)は、内容だけの短い文だと、影も背景も省いた絵になりやすい。光と背景の細かさを頼む一言を足す(2026-12-28、docs/SPEC.md)

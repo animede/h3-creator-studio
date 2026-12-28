@@ -431,6 +431,8 @@ dialog .actions { justify-content: flex-end; }
 .planbar .note a { margin-left: 8px; font-size: 12px; color: var(--accent); }
 .plan-win { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); overflow: auto; }
 .plan-win .plan-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 16px; color: var(--text); }
+.plan-ref { margin: 0 0 12px; padding: 6px 10px; border-left: 3px solid #d9a13b; background: #2a2414; font-size: 12px; line-height: 1.6; }
+.plan-ref[hidden] { display: none; }
 .plan-ask { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .plan-wait { margin: 10px 0 0; }
 .plan-msg { margin: 10px 0 0; }
