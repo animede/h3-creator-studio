@@ -15,9 +15,10 @@ Write a short wish and get a **plan** (制作案) with the description, shape, s
 - **Checking the result**: after **Generate with this plan**, the LLM looks at portrait images, videos, music videos and short videos and tells you if one seems to be lying on its side. You can turn this off, and nothing is made again on its own. What is in an image (things, numbers, colors) is checked only when the LLM is Gemma 4 26B running on the GPU.
 - **Waterside scenes in portrait short videos**: scenes of the sea, a harbor or a lake without reference images are now written as a close view of one thing. With wide scenery 11 of 12 scenes came out sideways; now 10 of 12 are upright. For a scene without people that has the **Sideways?** (横倒し?) badge, **Retry** (やり直す) also rewrites the prompt.
 - **"Anime (simple)" style**: a clean anime look with flat colors.
+- **Faint horizontal lines in videos** (video engine): the way clips were saved left a faint step every 64 rows. Fixed for new videos; videos made earlier do not change.
 - **Also**: `Ctrl+C` now always stops the studio. After **Upscale** takes you to the video tab, a button leads back to the music video or short video. Narration comes out closer to the length you ask for. The top-right button is now called "Launch the Creator Agent". Mistakes and outdated parts of the README were corrected.
 - **Not possible or not checked**: sideways scenes are fewer, not gone, and the check can miss some or be wrong. Not checked: how long rewriting a prompt takes on 8GB PCs, and image plans in the lite edition.
-- See [docs/USAGE.en.md](USAGE.en.md#video-plan-from-a-short-wish). Upgrade with `update.bat` (`./update.sh` on Linux).
+- See [docs/USAGE.en.md](USAGE.en.md#video-plan-from-a-short-wish). Upgrade with `update.bat` (`./update.sh` on Linux), which also updates the video engine.
 
 ## v3.8.2 (2026-12-27)
 
