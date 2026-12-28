@@ -17,7 +17,7 @@ class FakeChat:
     def __init__(self, replies):
         self.replies, self.calls = list(replies), []
 
-    async def __call__(self, system, user, max_tokens=0, temperature=0):
+    async def __call__(self, system, user, max_tokens=0, temperature=0, sampling=None):
         self.calls.append({"system": system, "user": user, "max_tokens": max_tokens, "temperature": temperature})
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -429,7 +429,7 @@ class GenerateScenarioTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(S.scenes_duplicate_warning([scenes[0], scenes[2]]), "")
 
     async def test_frame_and_background_rules_reach_the_llm_and_prompt(self):
-        chat = FakeChat([[item(1, refs=[1]), item(2, no_person=True)]])
+        chat = FakeChat([[item(1, refs=[1]), item(2, no_person=True)], {}, {}])       # {}: 近づいて写す文(tests/test_closeview.py)は書けなかった
         result = await self.gen(chat, [scene(1), scene(2)], timeline="music", frame="portrait", background_text="none")
         batch = chat.calls[0]["user"]
         self.assertIn("VERTICAL frame", batch)

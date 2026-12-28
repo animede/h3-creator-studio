@@ -521,6 +521,9 @@ Press **Plan it for me** at the top and write something like "singing in a rainy
 - Add the song first and the plan follows its theme, with the expected time. You can also plan without a song (the time is unknown until the song's length is known).
 - The plan does not describe the main character's face or clothes, because the character image decides them.
 - Once the song and the character image are in, press **Make music video**. If they are in before you plan, **Generate with this plan** starts it right away. **Undo** below the button restores the previous settings.
+- **Check the result after generating** (shown for portrait only, on at first): when a project started with **Generate with this plan** is finished, the LLM looks at its scenes one by one to see whether any is lying on its side. You can watch the video meanwhile.
+  - The numbers of the scenes that seem to be on their side appear near the top of the project, and those scenes get a **Sideways?** (横倒し?) badge. To fix one, press **Retry** on it (nothing is made again on its own). The earlier video stays under **Compare takes**. When the project is finished again, only that scene is checked again.
+  - Only the direction is checked, and it can miss some: scenes where only the person is sideways, or with no clear up and down, such as only sky.
 
 ### Inputs
 
@@ -693,7 +696,7 @@ same person"), so the numbers decide. With the tool installed it works in three 
 
 Each scene row shows the time, length, a **Vocal** (歌唱) or **Instrumental** (器楽) badge, state (**Waiting** (待機) / **Generating** (生成中) / **Done** (完了) / **Failed**), seed, generation time, and peak VRAM.
 
-- **Retry** (やり直す): remakes it with a different seed.
+- **Retry** (やり直す): remakes it with a different seed. (In a short video, a scene without people that has the **Sideways?** badge also gets a new prompt; see the [short video plan](#short-video-plan).)
 - **Compare takes**: preview an earlier result and restore it with **Use this take**. This works for both MV and short projects. Saved takes stay in the project folder.
 - **Edit prompt** (プロンプトを編集): edit the direction text passed to H3 and the seed, then **Retry with this** (この内容でやり直す). **Close** (閉じる) backs out.
 - When all scenes are done, it re-assembles automatically. The previous music video stays in the gallery.
@@ -730,6 +733,11 @@ Press **Plan it for me** above the story and write something like "a lonely robo
 - With a narration, **Generate with this plan** waits until it is written and then starts. It uses the voice selected in the voice field (your last choice, or the first in the list) and shows its name below the button. Press **Undo** while waiting to stop it from starting.
 - If a song or a narration is already in place, it decides the length, so the length cannot be changed.
 - The length starts at 30 seconds. For shorter clips, use the Video tab.
+- **Check the result after generating** (shown for portrait only, on at first): looks for scenes lying on their side when the project is finished, as in the [music video plan](#music-video-plan). Portrait scenes of rooms and towns without people easily end up on their side.
+  - For a scene without people that has the **Sideways?** badge, **Retry** also rewrites the prompt: instead of the wide scenery, it becomes a close view of one thing in that place (the bow of a boat, a street lamp, a chair). If the new one gets the badge again, press it once more to get another thing. Remaking the same wide scenery hardly ever fixes it.
+  - The earlier video stays under **Compare takes**, and **Use this take** brings it back together with its prompt. You can read and change the new prompt with **Edit prompt**. When you write a prompt yourself and press **Retry with this**, it is not rewritten.
+
+Portrait scenes without people that show the sea, a harbor, a lake, a river or another waterside are written as such a close view of one thing from the start, because wide waterside scenery in portrait nearly always ends up on its side. Other scenes keep the wide view. To show wide water, choose landscape (16:9) or square.
 
 ### Three kinds of timeline
 

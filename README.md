@@ -39,9 +39,10 @@
 - **ショート動画**: 物語の文章・曲・セリフ・参照画像から、物語性のある短い動画(長さの制限は無い。5 分を超えると生成に時間がかかると知らせる)。セリフは読み上げて口を合わせ、テロップも焼き込める
 - **編集**: できた動画・画像・曲をつなぐ・切る・挿入する、色調・ズーム・パン・フェード、曲の差し替え。作った動画をつないで長い動画に仕上げられる。元に戻す / やり直す、プレビューつき(GPU 不要)。書き出しのときに **AI アップスケール** もできる
 - **拡大(AI アップスケール)**: できた動画や画像の下の **拡大** ボタンから、2〜4 倍に大きくできる。方式は Real-ESRGAN / RTX Video Super Resolution / SeedVR2 / RelayVSR(動画専用・2 倍)で、使うものだけ画面の「入れる」で足す
+- **制作案(一言から)**: 「雨の街を歩く人を、縦長 10 秒で」のように一言書くと、内容・向き・大きさなどの案が出て、**この案で生成する** でそのまま作れる(画像・動画・音楽・MV・ショート動画)。縦長の画像や動画は、できあがりが横倒しになっていないかも LLM が確かめる([使い方](docs/USAGE.md#制作案一言から))
 - **プロンプト強化・作詞・物語づくり**: 同梱 LLM(Gemma 4)が手伝う。画像を見て人物を説明し、曲を聞いて曲の内容を書く
 - **ギャラリーとプリセット**: 作ったものはすべてギャラリーに残り、タブをまたいでドラッグ&ドロップで使い回せる。入力欄の値はプリセットに保存できる
-- **制作エージェント**(任意): 会話でスタジオを動かす YUZU Creator Agent を同梱(`creator_agent/`)。setup で「使う」にすると画面右上の「制作エージェントを起動する」で開く(追加のダウンロードは無い)。生成は承認カードを通り、完成後は自動で品質確認(docs/USAGE.md の「制作エージェント」)
+- **制作エージェント**(任意): 会話でスタジオを動かす YUZU Creator Agent を同梱(`creator_agent/`)。setup で「使う」にすると画面右上の「制作エージェントを起動する」で開く(一緒に入るのは、顔照合の道具 約 280MB だけ)。生成は承認カードを通り、完成後は自動で品質確認(docs/USAGE.md の「制作エージェント」)
 
 ## 特徴
 
@@ -49,7 +50,7 @@
 - **低 VRAM で動く**: 各エンジンの低 VRAM 向けの経路(量子化キャッシュをディスクから流す、画角を絞る)を使い、**VRAM 6GB からでも動く**(推奨 12GB 以上)。CPU メモリは 32GB を前提に、16GB でも動画が作れる経路がある
 - **VRAM の管理をアプリがする**: 40GB 未満の GPU では使うエンジンを 1 つずつ自動で載せ替え(降ろして載せる)、40GB 以上ではエンジンごとに VRAM の利用枠を決めて複数を同時に載せる。画面の上に VRAM・CPU メモリの使用量表示があり、Windows で VRAM があふれて共有 GPU メモリに逃げ始めたら警告する
 - **生成の高速化**: 動画は turbo LoRA の 4 ステップ、音楽は 2B turbo の 8 ステップ、画像は W4A8 量子化で、入門機でも待てる時間に収める。GPU を使わない仕事(音声の分離・結合・編集)は生成を待たずに進む
-- **H3 の既定の根拠**: 動画は movie-server の 32gb 級(96GB 機でも同居のため)+ ref2v 4step v1.0 を 4 ステップ(モデル評価 3 回)。この値の根拠と他の選択肢は diffusers-movie-server の `docs/h3-preset-guide-20261209.md` §5。
+- **動画の構成は GPU に合わせて決まる**: VRAM 28GiB 以上は 4bit の「標準の構成」、28GiB 未満は int8(4bit の「軽くて速い」も選べる)。画面のエンジンの欄(MiniMax-H3 の行)で切り替えられる。速さと画質の違いは docs/USAGE.md の「[エンジンの欄](docs/USAGE.md#エンジンの欄)」と「[動画のモデルを選ぶ](docs/USAGE.md#動画のモデルを選ぶ総-vram-28gib-未満のフル版)」
 - **停止しないジョブ実行**: 同梱 LLM は空き VRAM に入る分だけ載せ、GPU で生成する前に止める。生成中に頼まれたら CPU だけで動いて答える。長い制作(MV・ショート動画)は一時停止・再開・やり直しができ、管理役を再起動しても続きから進む
 - **その他**: 編集は非破壊(元の動画は変えない)。すべてローカルで動き、外部に送らない。コードは Apache-2.0
 
@@ -78,14 +79,14 @@ GIF は冒頭 14 秒(クリックで元の動画)。元の動画と、作った�
 | MiniMax-H3-Image(画像) | 約 31.5GB(テキストエンコーダ 約 17GB・本体のキャッシュ 約 11GB(使うステップ数ごと。setup は既定の 6 だけ作る)・LoRA 約 1.3GB・HF キャッシュ 約 2.2GB)。作るときに取得する bf16 のテキストエンコーダ 約 57GB(使う 51 層分のシャード 12 本)と本体 約 62GB は、シャード 1 つずつ取得して消すので残らない(取得の合計は約 123GB: テキストエンコーダ 約 57GB + 本体 約 62GB + 小物 約 2.2GB + LoRA 約 1.4GB)。**テキストエンコーダは動画のエンジンと 1 つにする**(総 VRAM 20GB 以上、置き場所が同じ、外付けの倉庫でないとき。新しく入れるなら画像のエンジンの準備が動画のエンジンの場所 `models/prequant/te_bnb-4bit_prune1` に作り、動画のエンジンは最初の起動でそれを使うので、動画のエンジンが原本(14 本 66.7GB)を取ることも、約 17GB の重複もない。画像のエンジンにだけある人は、setup がそこへ移す。80gb / 96gb 級が作る層を減らさないエンコーダは使わない) | 約 5GB |
 | ACE-Step(音楽) | 約 15GB(2B 系。`--ace-xl` で +約 30GB) | 約 8.7GB |
 | AivisSpeech(読み上げ) | 約 1.2GB(配布版。実行環境と標準の音声モデルを含む。取得は約 0.3GB) | —(配布版に含む) |
-| 同梱 LLM / MV の道具 | 約 5.6GB(Gemma 4 E4B + 投影ファイル)/ 約 1.3GB | — |
+| 同梱 LLM / MV の道具 | 約 5.7GB(Gemma 4 E4B + 投影ファイル)/ 約 1.3GB | — |
 
 内蔵 SSD が小さい PC は、モデルの重みを外付け SSD に置ける(`setup --storage <フォルダ>`。生成のたびに読む重みだけを内蔵に写して使う)。docs/USAGE.md の「[重みを外付け SSD に置く](docs/USAGE.md#重みを外付け-ssd-に置く)」。
 
 
 ## 稼働 OS
 
-- **Windows 10 / 11**(x64、NVIDIA の GPU とドライバ。スタジオ本体は Windows 11(RTX 4060 Laptop 8GB、RAM 16GB)と Windows 10(RTX 3060 12GB、RAM 32GB)で、setup・MV・画像の edit・音楽・ショート動画を確認済み。各エンジン単体は RTX 3050 6GB / 3060 12GB / 4060 Laptop 8GB の実機でも確認済み)
+- **Windows 10 / 11**(x64、NVIDIA の GPU とドライバ。スタジオ本体は Windows 11(RTX 4060 Laptop 8GB、RAM 16GB)と Windows 10(RTX 3060 12GB、RAM 32GB)で、setup・MV・画像の edit・音楽・ショート動画を確認済み。RTX 3050 6GB でも、スタジオでの MV を確認済み(2026-12-26)。各エンジン単体は RTX 3050 6GB / 3060 12GB / 4060 Laptop 8GB の実機でも確認済み)
 - **Linux**(x64。Debian / Ubuntu 系。RTX A4000 16GB と RTX PRO 6000 96GB で確認)
 
 ### 前提
@@ -135,29 +136,64 @@ GIF は冒頭 14 秒(クリックで元の動画)。元の動画と、作った�
 
 #### Windows(かんたん版)
 
-1. **PowerShell** を開き(スタートメニューで「PowerShell」と入力)、次の 1 行を貼り付けて実行する(Git、Python、ffmpeg の 3 つが入る)。
+1. **PowerShell(ターミナル)** を開き(スタートメニューで「PowerShell」か「ターミナル」と入力。どちらでもよい)、次の 1 行を貼り付けて実行する(Git、Python、ffmpeg の 3 つが入る)。
 
    ```powershell
    winget install --id Git.Git -e --source winget; winget install --id Python.Python.3.12 -e --source winget; winget install --id Gyan.FFmpeg -e --source winget
    ```
 
-2. PowerShell を **閉じて開き直し**、次を貼り付ける(`C:\` 直下に取り込んで、セットアップを始める。モデルのダウンロードで数時間)。
+2. PowerShell(ターミナル)を **閉じて開き直し**、次を貼り付ける(`C:\` 直下に取り込んで、セットアップを始める。モデルのダウンロードで数時間)。
 
    ```powershell
    cd C:\; git clone https://github.com/animede/h3-creator-studio.git; cd h3-creator-studio; .\setup.bat
    ```
 
-   MV タブとショート動画タブ(曲を使うとき)が使う音声処理の道具(約 1.3GB)も、この 1 行で一緒に入る。要らなければ `.\setup.bat --no-mv` で飛ばせる。後からでも、MV タブの「道具を入れる」ボタンか `.\setup.bat --only mvtools` で入れられる。
+   - **「制作エージェントを使いますか? [Y/n]」** と聞かれたら、使うなら Enter。会話でスタジオを動かす、同梱の制作エージェントが使えるようになる。後からでも入れられる(下の「[同梱の制作エージェントを入れる](#同梱の制作エージェントを入れる)」)。
+   - **「PowerShell を開き直してもう一度実行」** と出たら、PowerShell(ターミナル)を開き直して、次をもう一度実行する。
 
-   途中で「PowerShell を開き直してもう一度実行」と出たら、開き直して `cd C:\h3-creator-studio; .\setup.bat` をもう一度。途中で止まったときの理由も最後に出る(経過は `logs\setup.log` にも残る)。
+     ```powershell
+     cd C:\h3-creator-studio; .\setup.bat
+     ```
 
-3. 最後に「デスクトップに起動アイコン(YUZU Creator Studio)を作りますか? [Y/n]」と聞くので Enter。以後は**デスクトップのアイコンをダブルクリック**すると、スタジオが起動して、準備ができるとブラウザで **http://127.0.0.1:8700** が開く(起動中ならブラウザを開くだけ)。アイコンを作らなかったときは `.\run.bat` で起動し、ブラウザで開く。この質問が出なかったときや、後からアイコンだけ作るときは `.\setup.bat --shortcut`(作れなかったときは理由が出る)。
+   - **途中で止まったら**、上と同じ 1 行をもう一度実行すれば、続きから進む。止まった理由は最後に出る(経過は `logs\setup.log` にも残る)。
+   - **`torchao` の import のエラーは無視してよい。** セットアップ中やエンジンの起動中に、次のような英語の表示が出ることがある。使っていない機能についての知らせで、そのままで正しく動く。「torch を上げて」と書いてあっても、上げない(版の組み合わせが崩れて、動かなくなることがある)。
+
+     ```text
+     Skipping import of cpp extensions due to incompatible torch version. Please upgrade to torch >= 2.11.0 ...
+     Unable to import `torchao` Tensor objects. This may affect loading checkpoints serialized with `torchao`
+     ```
+
+   - MV タブとショート動画タブ(曲を使うとき)が使う **音声処理の道具**(約 1.3GB)も、一緒に入る。要らなければ、`.\setup.bat` の代わりに次を実行する。
+
+     ```powershell
+     .\setup.bat --no-mv
+     ```
+
+     後から入れるときは、MV タブの「道具を入れる」ボタンか、次を実行する。
+
+     ```powershell
+     .\setup.bat --only mvtools
+     ```
+
+3. 最後に「デスクトップに起動アイコン(YUZU Creator Studio)を作りますか? [Y/n]」と聞くので Enter。以後は**デスクトップのアイコンをダブルクリック**すると、スタジオが起動して、準備ができるとブラウザで **http://127.0.0.1:8700** が開く(起動中ならブラウザを開くだけ)。
+
+   アイコンを作らなかったときは、次で起動して、ブラウザで上のアドレスを開く。
+
+   ```powershell
+   cd C:\h3-creator-studio; .\run.bat
+   ```
+
+   この質問が出なかったときや、後からアイコンだけ作るときは、次を実行する(作れなかったときは理由が出る)。
+
+   ```powershell
+   cd C:\h3-creator-studio; .\setup.bat --shortcut
+   ```
 
 困ったら下の「Windows(詳しく)」と「トラブルシューティング」。
 
 #### Windows(詳しく)
 
-PowerShell を開く(スタートメニューで「PowerShell」と入力)。次を順に実行する。
+PowerShell(ターミナル)を開く(スタートメニューで「PowerShell」か「ターミナル」と入力)。次を順に実行する。
 
 ```powershell
 winget install --id Git.Git -e --source winget
@@ -165,7 +201,7 @@ winget install --id Python.Python.3.12 -e --source winget
 winget install --id Gyan.FFmpeg -e --source winget
 ```
 
-入れ終えたら **PowerShell を閉じて、開き直す**(入れたものを認識させるため)。続けて、
+入れ終えたら **PowerShell(ターミナル)を閉じて、開き直す**(入れたものを認識させるため)。続けて、
 
 ```powershell
 cd C:\
@@ -179,7 +215,13 @@ cd C:\h3-creator-studio
 - コンソールで Ctrl+C を押すと「バッチ ジョブを終了しますか」と聞かれる。**Y** を答える。また、簡易編集モードのままウィンドウの中をクリックすると出力が止まり、サーバーが固まったように見える(Enter で再開する)。
 
 `setup.bat` は uv(Python の道具)を入れ、エンジンを `components\` に取り込み、環境とモデルを用意する。
-uv を入れた直後に「PowerShell を開き直してもう一度実行」と出たら、その通りにする(ここまでで入れたのは uv だけ)。
+uv を入れた直後に「PowerShell を開き直してもう一度実行」と出たら、PowerShell(ターミナル)を開き直して、次をもう一度実行する(ここまでで入れたのは uv だけ)。
+
+```powershell
+cd C:\h3-creator-studio; .\setup.bat
+```
+
+途中で出る `torchao` の import のエラーは無視してよい(上の「かんたん版」の 2)。
 
 #### Linux
 
@@ -195,9 +237,10 @@ cd h3-creator-studio
 | オプション | 意味 |
 |---|---|
 | `--no-models` | 環境だけ作る。モデルは後で(もう一度 setup を実行すると取得する) |
-| `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2` / `upscale-relayvsr`。`upscale-rtxvsr` は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
+| `--only h3,ace` | 指定したエンジンだけ(`h3` `h3image` `ace` `aivis`。MV の音声処理の道具は `mvtools`、拡大の道具は `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2` / `upscale-relayvsr`。`upscale-rtxvsr` は NVIDIA の利用条件に同意する `--accept-nvidia-license` も付ける。制作エージェントは `agent`、顔照合の道具は `facecheck`、任意の音楽のエンジンは `acemusic`)。`--only` を書いたときは書いたものだけを扱うので、道具も `mvtools` を並べなければ入れない |
 | `--llm` | 同梱 LLM(約 5GB)と、画像・音声を読む投影ファイル(約 0.56GB。MV の「画像から作る」「曲から作る」用)も先に取得する。付けなくても、最初に使うときに取得する |
 | `--llm-model e4b`/`12b`/`26b-a4b` | 同梱 LLM のモデルを選んで取得する(下の「[同梱 LLM(Gemma 4)を入れる](#同梱-llmgemma-4を入れる)」)。`studio.local.toml` の `[llm] model` に書く |
+| `--agent` / `--no-agent` | 同梱の制作エージェントを使う / 使わない(聞かずに決める)。何も付けなければ setup が聞く(下の「[同梱の制作エージェントを入れる](#同梱の制作エージェントを入れる)」) |
 | `--no-mv` | MV タブの音声処理(Demucs・librosa、CPU 版 torch。ダウンロード約 0.3〜0.4GB、ディスク約 1.3GB)を入れない(既定では `components/mvtools/` に入れる)。`--only mvtools` でこれだけ。`--mv` は以前の名残で、付けても何も変わらない |
 | `--ace-xl` | 音楽に XL モデルも入れる(約 45GB。既定は 2B のみで約 15GB) |
 | `--no-ref` | 動画の参照モード(参照から・Vocal Lock)用の int8 のキャッシュ(約 32GB。標準の構成の 4bit の 2 つには効かない)を作らない。参照モードを使わない人向け(Windows と RAM 48GB 未満の PC では、MV と、参照画像を使う(人物の画像にセリフを合わせる、景色の画像を使う)ショート動画も作れなくなる。後から作るには下の「トラブルシューティング」) |
@@ -206,24 +249,49 @@ cd h3-creator-studio
 | `--storage <フォルダ>` / `--refresh-storage` | モデルの重みを外付け SSD などのフォルダ(倉庫)に入れる(例 `.\setup.bat --storage D:\yuzu-models`)。生成のたびに読む重みだけを内蔵 SSD の作業場に写して使う。書き込み・フォーマット(exFAT は警告)・空き・速さを確かめてから `[storage]` を書く。すでに内蔵にある重みは動かさない。`--storage local` で以後は内蔵に戻す。`--refresh-storage` は、長く置いて読み出しが遅くなった外付けの重みを書き直す。詳しくは docs/USAGE.md の「[重みを外付け SSD に置く](docs/USAGE.md#重みを外付け-ssd-に置く)」 |
 | `--components-dir <場所>` | エンジンの取り込み先を変える |
 | `--clone-anyway` | 下の「既に入れている人」のフォルダがあっても、取り込み直す |
+| `--lite` / `--full` | ライト版にする([docs/LITE.md](docs/LITE.md))/ フル版に戻す(足りないものと取得の量を見せて聞く) |
+| `--shortcut` | デスクトップの起動アイコンだけを作る(Windows) |
 
 目安: MiniMax-H3 のモデル 約 88GB(int8、参照モード用を含む。いちばん時間がかかる。元の bf16 は 1 つずつ取得して量子化し消すので、取得は約 152GB。標準の構成の 4bit だけなら約 35GB、取得は約 34GB。最高画質も入れるなら約 122GB、取得は約 185GB)、MiniMax-H3-Image 約 25GB + 本体のキャッシュ 約 11GB(テキストエンコーダ 約 57GB・本体 約 62GB などの bf16 を取得して量子化する。取得の合計は約 123GB、GPU を使う)、ACE-Step 約 15GB、AivisSpeech 約 0.3GB(取得。展開すると約 1.2GB)。
+
+#### 同梱の制作エージェントを入れる
+
+会話でスタジオを動かす部品(YUZU Creator Agent)。使わない人は入れなくてよい。プログラムはスタジオと一緒に入っているので、「使う」と決めるだけでよい。
+
+- **初めてのセットアップで**: 「制作エージェントを使いますか? [Y/n]」と聞かれたら Enter。人物が同じかを確かめる「顔照合の道具」(約 280MB)も一緒に入る。続けて、エージェント向けの LLM を勧められることがある(下の「同梱 LLM」)。
+- **後から入れる**: スタジオを止めて、スタジオのフォルダで次を実行し、スタジオを起動し直す。
+
+  ```powershell
+  .\setup.bat --only agent,facecheck      # Linux は ./setup.sh --only agent,facecheck
+  ```
+
+- **使う**: スタジオの画面右上の「制作エージェントを起動する」を押す。使い方は [docs/USAGE.md の「制作エージェント」](docs/USAGE.md#制作エージェント任意の部品)。
 
 #### 同梱 LLM(Gemma 4)を入れる
 
 プロンプト強化・作詞・MV の演出・画像や曲の読み取り・制作エージェントに使う LLM。llama.cpp の llama-server で動き、`components\llm` に入る。
 
-- **何もしなくてよい**: 最初に使うときに自動で取得する(既定の Gemma 4 E4B)。先に取っておくなら `.\setup.bat --llm`。
+- **何もしなくてよい**: 最初に使うときに自動で取得する(既定の Gemma 4 E4B)。先に取っておくなら、次を実行する。
+
+  ```powershell
+  .\setup.bat --llm
+  ```
+
 - **モデルは 3 つ**:
 
   | モデル | 取得(投影ファイル込み) | 向く PC | 使いどころ |
   |---|---|---|---|
-  | `e4b` Gemma 4 E4B(既定) | 約 5GB | どの PC でも | スタジオ自身の手伝いはこれで足りる。制作エージェントは縮退して動く(1 手ずつ頼む、画像の判定は参考扱い) |
+  | `e4b` Gemma 4 E4B(既定) | 約 5.7GB | どの PC でも | スタジオ自身の手伝いはこれで足りる。制作エージェントは縮退して動く(1 手ずつ頼む、画像の判定は参考扱い) |
   | `12b` Gemma 4 12B | 約 7.4GB | VRAM 8GB 級以上、かつ RAM 24GB 以上 | 制作エージェントの品質確認が E4B より丁寧になる |
   | `26b-a4b` Gemma 4 26B A4B | 約 12.5GB | RAM 32GB 以上 | **制作エージェントの基準**。思考つきで、ツールの呼び出しが正確 |
 
 - **setup が勧める**: setup で制作エージェントを「はい」にすると、RAM と VRAM から 12B か 26B A4B を勧めて 1 問聞く(勧めが E4B の PC では聞かない)。はい なら、その setup の中で取得する。n なら E4B のまま(`[llm] model = "e4b"` を書き、次から聞かない)。
-- **指定して入れる・後から替える**: `.\setup.bat --llm-model 26b-a4b`(`e4b` / `12b` / `26b-a4b`)。`studio.local.toml` の `[llm] model` に書いて、その setup の中で取得する。
+- **指定して入れる・後から替える**: 次のように、`e4b` / `12b` / `26b-a4b` のどれかを書く。`studio.local.toml` の `[llm] model` に書いて、その setup の中で取得する。
+
+  ```powershell
+  .\setup.bat --llm-model 26b-a4b
+  ```
+
 - **いくつか入れて切り替える**: `--llm-model` を替えて setup を繰り返すと、それぞれの重みが残る(使うのは最後に指定したもの)。入っているモデルは、制作エージェントの画面の左下「使う LLM」で切り替えられる(スタジオのプロンプト強化なども同じモデルに替わる)。
 - **自分の LLM を制作エージェントで使う**: 別の llama-server や OpenAI 互換の API は、`studio.local.toml` に `[agent.llms.<名前>]` で登録すると、同じ「使う LLM」に出る。外部のサービスの鍵(API キー)は、設定ファイルに直接書かず、環境変数(`api_key_env`)か鍵のファイル(`api_key_file`)で渡す。ひな形は、setup が `studio.local.toml` の末尾にコメントで書き足してある(行頭の `# ` を外して書き換え、スタジオを起動し直す)。書き方は [docs/USAGE.md の「制作エージェント」](docs/USAGE.md#制作エージェント任意の部品)。
 
@@ -345,7 +413,13 @@ git checkout 6cedc6e
 .\run.bat        # Linux は ./run.sh
 ```
 
-ブラウザで **http://127.0.0.1:8700** を開く。`.\run.bat --open`(Linux は `./run.sh --open`)なら、準備ができたらブラウザを自動で開く(Windows のデスクトップのアイコンはこれを呼ぶ)。止めるときは、起動した画面で `Ctrl+C` か、その画面を閉じる(エンジンもいっしょに止まる)。
+ブラウザで **http://127.0.0.1:8700** を開く。準備ができたらブラウザを自動で開くなら、次で起動する(Windows のデスクトップのアイコンはこれを呼ぶ)。
+
+```powershell
+.\run.bat --open        # Linux は ./run.sh --open
+```
+
+止めるときは、起動した画面で `Ctrl+C` か、その画面を閉じる(エンジンもいっしょに止まる)。
 
 **初回は、エンジンの起動にモデルの読み込みで数分かかる。** 画面の「エンジン」の行に進み具合が出る。待っていれば自動で使える状態になる。
 
@@ -453,7 +527,7 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
    **外から持ち込んだ画像・曲**(プロンプトもテーマも無い)は、欄の横の **🔍 画像から作る**(同梱 LLM が画像を見て、髪・目・服・画風だけを日本語 1 行にする。CPU で 15 秒ほど、初回は画像・音声を読む投影ファイル 約 0.56GB を取得する)と
    **🎧 曲から作る**(同梱 LLM が曲の 30 秒を最大 2 か所聞いて、言語・ジャンル・雰囲気・楽器・ボーカル・テンポを読み取り、曲の内容・世界観の案を書く。CPU で 30 秒ほど。ACE-Step は使わず、GPU の載せ替えも要らない。読み取った内容は「曲の聞き取り(参考)」に閉じて出る。歌詞は聞き取らず、案にも使わない)で入れられる。
    入った文は確かめて直してから作れる(書いた文は、確認なしには置き換えない)。空のまま **MV を作る** を押しても、制作の中で同じことを自動でやり、制作の画面にどの説明が自動かが出る(曲を聞けなければ、曲の内容なしで作る)。
-2. **画角**(横長 16:9 / 縦長 9:16 / 正方形 1:1 / 縦 4:5 / 横 4:5 / 手動入力)と **画質**(低 VRAM / 高速 / 標準 / 高画質)、シーンの長さ(5〜10 秒)を選んで **MV を作る**。
+2. **画角**(横長 16:9 / 縦長 9:16 / 正方形 1:1 / 縦 4:5 / 横 4:5 / 手動入力)と **解像度**(大きさの数字で選ぶ。下の表の 4 段階)、シーンの長さ(5〜10 秒)を選んで **MV を作る**。
 
 | 画角 | 低 VRAM | 高速 | 標準 | 高画質 |
 |---|---|---|---|---|
@@ -462,7 +536,7 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 | 正方形 1:1 | 384×384 | 512×512 | 768×768 | 960×960 |
 | 縦 4:5 | 416×512 | 512×640 | 640×800 | 768×960 |
 | 横 4:5 | 512×416 | 640×512 | 800×640 | 960×768 |
-| 手動入力 | 幅・高さを直接(256〜1344、32 の倍数に丸める。画質の欄は使わない) | | | |
+| 手動入力 | 幅・高さを直接(256〜1344、32 の倍数に丸める。解像度の欄は使わない) | | | |
 
 低 VRAM は長辺 512 の小さな画で、6GB 以下の GPU や、まず速く試したいときに。
 
@@ -482,7 +556,7 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 
 時間の目安(同梱のサンプル「星降る夜に歌う」: 30 秒の曲、横長、歌わせる、5 シーン。シーンの長さは 6.3 / 5.4 / 6.5 / 6.5 / 5.2 秒。2026-11-26 の実測):
 
-| GPU | 画質(大きさ) | シーンごとの生成時間 | シーンの合計 |
+| GPU | 解像度 | シーンごとの生成時間 | シーンの合計 |
 |---|---|---|---|
 | RTX PRO 6000 96GB(Linux、共有モード) | 高速(768×448) | 1分33秒 / 1分12秒 / 1分13秒 / 1分14秒 / 1分12秒 | 6分25秒(分析・演出・結合を含む全体 7分30秒) |
 | RTX 3080 Ti 12GB(Windows) | 高速(768×448) | 2分12秒 / 1分43秒 / 1分58秒 / 2分1秒 / 1分45秒 | 9分39秒 |
@@ -499,6 +573,8 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 | 今までどおり(int8) | 3分5秒(上の表の 2026-11-26 は 3分36秒) | 19分51秒 |
 | 軽くて速い(4bit) | **2分** | **12分30秒** |
 
+**いまは、2026-11-26 の表より速い。** 12-25 の更新(3.7.0)で書き出しが短くなり、MV の 2 シーン目以降(768×448・5 秒)は、RTX 4060 Laptop 8GB で 125 → 106 秒、RTX 3060 12GB で 190 → 172 秒、RTX 4060 Ti 16GB で 102 → 94 秒になった(Windows の実測)。
+
 最初のシーンはモデルの読み込みを含むので長め。曲が長いほど比例して増える。VRAM 14GB 未満のカードと Windows では、管理役が参照画像を読む大きさ(`H3_REF_IMAGE_SHORT_EDGE`)を自動で下げる(RTX 4060 Laptop は VRAM 7〜7.7GB、共有 GPU メモリ 0.8GB で安定)。
 
 ### ショート動画タブ
@@ -513,7 +589,7 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 - **セリフ・ナレーション**(任意): あれば AivisSpeech で読み上げ、人物の画像があれば人物がそれに口を合わせる。人物の画像が無ければ **画面の外の声(ナレーション)** として景色のシーンに載せる(口は合わせない。下の表)。**📝 物語から作る** で、物語の文章からナレーションの案を書かせられる(確かめて直してから作る。書いた文は、確認なしには置き換えない)。空なら、セリフなしの動画。**話者** は動画タブの TTS と同じ AivisSpeech の一覧から選ぶ(セリフがあるときは必須)。
 - **参照画像**(0〜4 枚。画像タブの画像・ギャラリー・PC の画像): 1 枚ごとに **役割** を選ぶ。落とした画像は **景色・物**(その場所・物を出すシーンの参照)になる。人物の画像なら役割を **人物** に選び直す(全シーンに同じ人物。1 枚まで。複数の出演者は扱わない)。画像タブの edit で作った画像は、その指示(「周囲を広げる」など)を説明に使わない(説明が空なら、制作の中で画像を見て作る)。人物の画像を入れると **人物の説明** の欄が出る(🔍 画像から作る は MV と同じ)。
 - **長さ**: 曲があれば曲の長さ、セリフがあれば読み上げの長さ、どちらも無いときだけ指定する(30 秒〜1 時間、既定 60 秒)。セリフと曲の両方があれば読み上げの長さで、曲は BGM として下に敷く。
-- **画角・画質・シーンの長さ(5〜10 秒)・背景の文字・シード** は MV と同じ。字幕・テロップは出さない。
+- **画角・解像度・シーンの長さ(5〜10 秒)・背景の文字・シード** は MV と同じ。字幕・テロップは出さない。
 - **最終の音声**: **自動** / **音声なし**(映像だけの MP4。他のツールで音を付けたい人向け)。完成後に **結合し直す** の横の選びで変えて、つなぎ直せる(前の動画はギャラリーに残る)。
 - **セリフのテロップ(字幕)**: 「セリフのテロップ(字幕)を焼き込む」に印を付けると、読み上げの文の時刻どおりに白い字のテロップを画面の下(縦長は少し上)に焼き込む(音声認識は使わず、合成した文の時刻を使うので、ずれない)。同じ内容の **SRT** を最終の動画の隣に保存し(投稿サイトの字幕用)、完成の画面に **SRT** のリンクが出る。完成後に **結合し直す** の横の「テロップ」で付け外しできる。字体は `studio.local.toml` の `[mv] subtitle_font`(空なら Noto Sans CJK JP。無ければ ffmpeg(libass)が同じ文字を持つ字体に置き換える。Windows は Meiryo など)。セリフの無い制作では何もしない。
 
@@ -531,6 +607,8 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 - **5 分を超えると警告が出る**(止めはしない)。RTX A4000 の高速で 1 シーン約 3.5 分かかるので、5 分(約 40 シーン)の動画は約 2.3 時間、10 分なら約 4.7 時間。シーン数に比例して増える。PRO 6000 や 5090 ならその数分の 1。セリフの長さは読み上げを作るまで決まらないので、警告は文字数からの目安。
 
 右側の制作の画面(進み・シーンごとの動画・最終の動画・履歴・削除)は MV タブと同じ。各シーンには、場所と、セリフ(あれば)・使った参照も出る。**seed・やり直す・プロンプトを編集・一時停止・再開・中止** も MV と同じように使える(やり直したら自動で結合し直す。管理役を再起動しても、途中の制作は一時停止として残る)。完成した動画は `outputs/video/short_<ID>.mp4`(結合し直すと `_2`…)。
+
+縦長で、人のいない広い景色(海・港・湖など)を作ると、絵が 90 度横倒しになることがある(動画のエンジンの癖)。海や湖のような水辺の場面は、初めから 1 つの物に近づいて写す文にする。それでも倒れて **横倒し?** の札が付いたシーンは、**やり直す** を押すと、文も書き直して作り直す([使い方](docs/USAGE.md#制作案ショート動画))。
 
 ### 編集タブ
 
@@ -589,7 +667,7 @@ setup.bat --only acemusic        (Linux: ./setup.sh --only acemusic)
 GPU のメモリは足りない。4 つのエンジンを同時に載せると、すぐあふれる。そこで:
 
 1. **載るだけ載せ、載らなければ待つ。** 生成はエンジンごとの通り道に並ぶ(同じエンジンは 1 つずつ)。別のエンジンの生成は、GPU に一緒に載るなら並行に走る。受け付けた順に見て、始められるものから始める。ただし先頭が「GPU の空き待ち」のときは、その仕事が降ろしたいエンジンに後から来た仕事を入れない(追い越され続けないように)。
-   - **12〜24GB(`[gpu] mode` の既定 `auto` → エンジン 1 つずつ)**: GPU には 1 つだけ。画像なら MiniMax-H3-Image、動画なら MiniMax-H3、音楽なら ACE-Step。
+   - **40GB 未満(`[gpu] mode` の既定 `auto` → エンジン 1 つずつ)**: GPU には 1 つだけ。画像なら MiniMax-H3-Image、動画なら MiniMax-H3、音楽なら ACE-Step。
    - **40GB 以上(`auto` → 同時に複数)**: エンジンごとに VRAM の利用枠を決め、起動するときに渡す(MiniMax-H3 は `H3_PROFILE` と `H3_VRAM_LIMIT_GB`、MiniMax-H3-Image は `H3IMG_VRAM_GB`、ACE-Step は `ACESTEP_GPU_PROFILE`)。利用枠の合計が GPU に収まる間は降ろさない。足りなくなったら、仕事中でないエンジンを使った時刻の古い順に降ろす。既定の利用枠は MiniMax-H3 = 総 VRAM の半分(最大 48GB)、MiniMax-H3-Image = 35%(最大 31GB)、ACE-Step = 14GB。`[components.<名前>] vram_budget_gb` で変えられる。
    - GPU を使わない仕事(MV の分離・分割・結合)は、GPU の生成と並行に進む(同時に 2 つまで)。
 2. **載せ替えは自動。** 載せる場所が足りないとき、管理役が次の順で進める。
@@ -617,7 +695,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 
 ## 更新(スタジオとエンジン)
 
-スタジオのフォルダの **`update.bat` をダブルクリック**する(PowerShell からは `.\update.bat`、Linux は `./update.sh`)。**スタジオ本体と、入っているエンジンが、1 回でまとめて新しくなる。**
+スタジオのフォルダの **`update.bat` をダブルクリック**する(PowerShell(ターミナル)からは `.\update.bat`、Linux は `./update.sh`)。**スタジオ本体と、入っているエンジンが、1 回でまとめて新しくなる。**
 
 各エンジンは、`components\` の中の **別々の git のクローン**。スタジオのフォルダで `git pull` しても、新しくなるのはスタジオ本体だけで、エンジンは古いまま残る(「Already up to date.」と出ても、エンジンのことではない)。`update` は、スタジオ本体とエンジンを順に更新する。
 
@@ -639,7 +717,7 @@ GPU のメモリは足りない。4 つのエンジンを同時に載せると�
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.8.0、1a2b3c4、2026-12-25)
+[スタジオ本体] 更新はありません(v3.8.2、1a2b3c4、2026-12-27)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(取り込んだ変更の件名)
     ・(取り込んだ変更の件名)
@@ -726,7 +804,7 @@ Claude Code・Claude Desktop などの AI エージェントから、言葉の�
    .venv/bin/python agent/mcp_server.py --setup
    ```
 
-   Windows(PowerShell):
+   Windows(PowerShell(ターミナル)):
 
    ```powershell
    .venv\Scripts\python.exe agent\mcp_server.py --setup
@@ -743,7 +821,7 @@ Claude Code・Claude Desktop などの AI エージェントから、言葉の�
 
 | 項目 | 意味 |
 |---|---|
-| `host` / `port` | 管理役の待ち受け。既定は `127.0.0.1` / `8700`。他の PC に公開はしない(第 1 版) |
+| `host` / `port` | 管理役の待ち受け。既定は `127.0.0.1` / `8700`。他の PC には公開しない |
 | `components_dir` | エンジンを取り込む場所。既定は `components` |
 | `[components.<名前>]` の `dir` | エンジンの場所を直接指す。書くと、取り込みもモデル取得も飛ばす |
 | 同 `enabled` | `false` でそのエンジンを使わない(例: 音楽は要らない) |
@@ -762,14 +840,15 @@ Claude Code・Claude Desktop などの AI エージェントから、言葉の�
 | `[mv]` の `subtitle_font` | ショート動画のセリフのテロップ(字幕)の字体。空なら Noto Sans CJK JP(無ければ libass が同じ文字を持つ字体に置き換える。Windows は `"Meiryo"` など) |
 | `[upscale]` の `tools_dir` / `max_edge` / `rtxvsr_quality` / `relayvsr_strength` | 編集タブの拡大(AI アップスケール)の道具の場所(既定 `components/upscale`)/ 拡大後の長辺の上限(既定 3840px)/ RTX Video Super Resolution の品質(既定 `ULTRA`)/ RelayVSR が細部を描き足す強さ(0〜1。既定 0.6) |
 
-エンジンの名前は `h3` / `h3image` / `ace` / `aivis`。
+エンジンの名前は `h3` / `h3image` / `ace` / `aivis`。ほかに、制作エージェントは `agent`、ライト版の画像と音楽は `sdcpp` / `acecpp`、ACE Music v1 Flash は `acemusic`。
 
 ## トラブルシューティング
 
+- **「Unable to import `torchao` Tensor objects」「Skipping import of cpp extensions …」と出る**: 無視してよい。使っていない機能についての知らせで、生成には影響しない。torch は上げない。
 - **setup がどこで止まったか分からない**: 経過は `logs\setup.log`(Linux は `logs/setup.log`)に追記されている。最後の「===== 終わり … 終了コード N =====」の手前に、止まった手順と理由がある(エンジンのスクリプト自身の出力は画面にだけ出る)。以前の setup.bat は、Windows Terminal で最後のメッセージが画面ごと消えることがあった(2026-11-28 に直した)。
 - **エンジンが「エラー」と出る**: その行の「ログ」を開く。同じ内容は `logs\<名前>.log`(`logs/h3.log` など)にある。モデルが無い、環境が無い、のときは、setup をもう一度実行する。
 - **「〇〇 の Python 環境が不完全です(モジュール uvicorn がありません)」と出る**: そのエンジンの仮想環境の導入が途中で終わっている(ログに `No module named ...` がある)。スタジオを止めてから、`.\setup.bat --only <名前>`(Linux は `./setup.sh --only <名前>`)を実行する。名前は h3 / h3image / ace など、案内の文に出ているもの。
-- **ポートが使われている**: 8700(管理役)、8701(同梱 LLM)、8611(動画)、8633(画像)、8001(音楽)、10101(読み上げ)のどれかを別のアプリが使っている。相手を止めるか、`studio.local.toml` でポートを変える。
+- **ポートが使われている**: 8700(管理役)、8701(同梱 LLM)、8611(動画)、8633(画像)、8001(音楽)、10101(読み上げ)、8710(制作エージェント)のどれかを別のアプリが使っている。ライト版の画像は 8643・音楽は 8653、ACE Music v1 Flash は 8663。相手を止めるか、`studio.local.toml` でポートを変える。
 - **「VRAM があふれて…」と警告が出る**: 画角(サイズ・解像度)を下げる。他の GPU アプリ(ブラウザの動画再生、ゲーム、別の生成ツール)を閉じる。
 - **「中止」を押してもすぐ止まらない**: 中止は **いまのステップの後で止まる**。音楽は、言語モデル(LM)の段と、最後のデコードの最中は止まらないことがある。
 - **外部で動いているエンジンは止めない**: 管理役が起動したものだけを止める。別に起動していたエンジンがすでにポートで待ち受けていれば、それをそのまま使い、停止はしない(画面にも「外部」と出る)。画像・動画のエンジンは外部でも GPU から降ろせるが、ACE-Step は降ろす方法が無く、止めるしかない。外部の ACE-Step が GPU にいて載せ替えが必要なときは、GPU に次のエンジンの分(目安: 動画 12GB、画像 13.5GB、音楽 14GB + 1GB)の空きがあれば止めずに同居し、無ければ「同居できません」と断る。その場合は先に自分で止めるか、`studio.local.toml` の `[components.ace]` に別の `port` を書いて管理役に起こさせる。
@@ -779,14 +858,26 @@ Claude Code・Claude Desktop などの AI エージェントから、言葉の�
 - **「MiniMax-H3 の標準の構成に要る 4bit の重み(transformer_base_pruned_ck_w4a8・transformer_ref_pruned_ck_w4a8、約 25GB)がありません」と出る**(`studio.local.toml` の `[components.h3.env]` に `H3_PROFILE = "w4a8"` を書いたのに 4bit が無いときだけ。設定の「構成」で標準の構成を選んだのに 4bit が無いときは、最高画質で起動して警告を出す): スタジオを止めて、`.\setup.bat --h3-4bit`(Linux は `./setup.sh --h3-4bit`)を実行する。Kijai の公開済みの重み(約 24GB)を取得して変換する(bf16 の本体は取らない)。int8 のキャッシュには触らない。足したくなければ、設定で最高画質に切り替える(`H3_PROFILE` を書いたなら、その行を消す)。
 - **「MiniMax-H3 の参照モード用のキャッシュ(transformer_ref_int8、約 32GB)がありません」と出る**(MV タブ・ショート動画タブの上と、動画タブの Ref2VA / 静止画(参照あり)にも、同じ案内が出る。MV タブでは **MV を作る** が押せない): Windows と RAM 48GB 未満の PC では、エンジンが重みを量子化キャッシュのファイルから流すので、参照モード(MV、参照画像を使うショート動画、動画タブの Ref2VA / Ref2I)にこのキャッシュが要る(参照画像の無いショート動画は、セリフだけのナレーションでも要らない)。setup で入れたエンジンには作ってあるが、既に入れてあったエンジン(`dir` を書いた、または setup が見つけた)には無いことがある。`--no-ref` で入れた人も無い(`--no-ref` が省くのが、まさにこのキャッシュ)。1 回だけ、次の手順で作る。
   1. スタジオを止める(`run.bat` の画面で `Ctrl+C`)。RAM を空けるため。作るのに GPU は使わない。
-  2. PowerShell で `cd <h3 のフォルダ>; .\venv\Scripts\python.exe scripts\prepare_lowvram.py --ref` を実行する(Linux は `cd <h3 のフォルダ> && venv/bin/python scripts/prepare_lowvram.py --ref`)。h3 のフォルダは、`studio.local.toml` の `[components.h3]` の `dir`。書いていなければ、スタジオのフォルダの `components\minimax-h3`(例: `C:\h3-creator-studio\components\minimax-h3`)。画面の案内とエラーには、この PC 用のコマンドがそのまま出る。
+  2. PowerShell(ターミナル)で、次を実行する。
+
+     ```powershell
+     cd <h3 のフォルダ>; .\venv\Scripts\python.exe scripts\prepare_lowvram.py --ref
+     ```
+
+     Linux は次のとおり。
+
+     ```bash
+     cd <h3 のフォルダ> && venv/bin/python scripts/prepare_lowvram.py --ref
+     ```
+
+     h3 のフォルダは、`studio.local.toml` の `[components.h3]` の `dir`。書いていなければ、スタジオのフォルダの `components\minimax-h3`(例: `C:\h3-creator-studio\components\minimax-h3`)。画面の案内とエラーには、この PC 用のコマンドがそのまま出る。
   3. これは transformer_ref(66GB)をシャード 1 つずつ取得して量子化し、取得した分は消しながら、`models\prequant\transformer_ref_int8` に約 32GB を書く。ディスクの空きが約 37GB 要る。回線次第で数時間。RAM 16GB でも作れる。できているキャッシュ(本体の `transformer_int8` など)は飛ばす。途中で止めても壊れない。同じコマンドをもう一度実行すればよい(ただし、作りかけの参照モード用は最初から作り直す)。
   4. 終わったら `run.bat` でスタジオを起動し、失敗した制作の **再開** を押す。曲の分析と演出はそのまま使い、シーンだけを作り直す(作る前に断られたときは、もう一度作ればよい)。
   5. 代わりに `.\setup.bat --only h3`(Linux は `./setup.sh --only h3`)でもよい。キャッシュを確かめて「いま作りますか?」と聞き、同じコマンドを流す。
-- **MV・ショート動画・「参照から」が「CUDA out of memory. Tried to allocate 6.87 GiB … 6.88 GiB allowed」で失敗する**(Windows。8GB・12GB・16GB のカードで報告): 動画のエンジンは参照画像を短辺 2048 に拡大して読むのが既定で、Windows ではその注意の計算が 1 回で約 6.9GB を確保する(Windows 版の PyTorch には、Linux 版が使う省メモリの経路が無いと見ている。Linux では 16GB の Windows 相当の上限をかけても最大 7GB で通る)。管理役は、VRAM 14GB 未満では OS を問わず `H3_REF_IMAGE_SHORT_EDGE=768`、14GB 以上の Windows では `1024` を自動で入れるので、更新すれば起きない(768 は RTX 4060 Laptop 8GB で MV を通した値。拡大の量の 2 乗で効くので、1024 で約 1/16)。それでも出たら、`studio.local.toml` の `[components.h3.env]` に `H3_REF_IMAGE_SHORT_EDGE = "768"` を書く(参照の細部がわずかに減る。小さいほど速い)。6GB のカードは実機で未確認(Linux で 6GB 相当の上限をかけた模擬では通ったが、Windows の注意の計算の重さは再現できない)。
+- **MV・ショート動画・「参照から」が「CUDA out of memory. Tried to allocate 6.87 GiB … 6.88 GiB allowed」で失敗する**(Windows。8GB・12GB・16GB のカードで報告): 動画のエンジンは参照画像を短辺 2048 に拡大して読むのが既定で、Windows ではその注意の計算が 1 回で約 6.9GB を確保する(Windows 版の PyTorch には、Linux 版が使う省メモリの経路が無いと見ている。Linux では 16GB の Windows 相当の上限をかけても最大 7GB で通る)。管理役は、VRAM 14GB 未満では OS を問わず `H3_REF_IMAGE_SHORT_EDGE=768`、14GB 以上の Windows では `1024` を自動で入れるので、更新すれば起きない(768 は RTX 4060 Laptop 8GB で MV を通した値。拡大の量の 2 乗で効くので、1024 で約 1/16)。それでも出たら、`studio.local.toml` の `[components.h3.env]` に `H3_REF_IMAGE_SHORT_EDGE = "768"` を書く(参照の細部がわずかに減る。小さいほど速い)。6GB のカードも、Windows の RTX 3050 6GB の実機で MV が通った(低 VRAM の 288×512。2026-12-26)。
 - **setup の途中で「原本を削除できません(他プロセスが開いているか mmap が残っています)」と出た / ディスクが思ったより減った**: 動画のエンジンの準備は bf16 のシャード(1 本 約 4.6GB)を 1 本ずつ取得して量子化し、読み終わったら消すが、Windows では Defender の検査などがファイルを掴んでいて消せないことがあり、残したまま続ける(キャッシュ自体は正しくできている)。新しいエンジンは準備の最後にもう一度消し、setup も次に実行したときに、使っていない版のフォルダ(配布元の更新の前に取得した `snapshots\\<英数字>`。`refs\\main` に書かれていないもの)と、int8 キャッシュが完成している分の原本(`%USERPROFILE%\.cache\huggingface\hub\models--MiniMaxAI--MiniMax-H3\snapshots\...\transformer` と `transformer_ref` の `diffusion_pytorch_model-*.safetensors`)を消して「◯GB を空けました」と出す。テキストエンコーダの原本(同じ場所の `text_encoder` の `model-*-of-00014.safetensors`、14 本 66.7GB。画像のエンジンが無いと、動画のエンジンが最初の起動で丸ごと取る)も、動画のエンジンが量子化済み(`models\prequant\te_bnb-4bit_prune1`)を持ち、画像のエンジンが要らない(量子化済みがある、または画像のエンジンを入れていない)なら、Windows に限らず消す(総 VRAM 70GB(10 進)以上の PC、つまり 80gb / 96gb 級は、テキストエンコーダを枝刈りせず bf16 の原本から作るので、消す案内を出さず残す)。手で消す場合も同じファイルだけを、エンジンとスタジオを止めてから消す(`.json` や `vae` などの小さなファイルは残す)。
 - **画像の生成が「画像のエンジン(MiniMax-H3-Image)のモデルの準備が終わっていません(テキストエンコーダがありません)」で失敗する**(画像タブにも同じ案内が出る): setup の途中で止めたか、既にあったエンジンを「使う」と答えて、モデルの準備がされていない。スタジオを止めてから `.\setup.bat --only h3image`(Linux は `./setup.sh --only h3image`)を最後まで実行する(テキストエンコーダの準備で約 57GB を取得する)。
-- **最初の画像の生成が 1 時間以上かかる / ダウンロードが続く**(RAM が何度も埋まる): MiniMax-H3-Image の本体のキャッシュ(ステップ数ごと、約 11GB)が無く、最初の生成で bf16 の本体(約 62GB)をシャード 1 つずつ取得して量子化している。以前の setup はこのキャッシュを作らなかった。止めずに待てば、できあがった後は速い(ジョブには「本体のキャッシュを作っています(初回だけ)」と出る)。先に作るなら、スタジオを止めて PowerShell で `cd <h3image のフォルダ>; .\.venv\Scripts\python.exe scripts\prepare_models.py --build-cache 6` を実行する(Linux は `cd <h3image のフォルダ> && .venv/bin/python scripts/prepare_models.py --build-cache 6`。GPU を使う)。`.\setup.bat --only h3image` でも確かめて作れる。2 や 6 のステップ数を使うなら、その数も並べる。
+- **最初の画像の生成が 1 時間以上かかる / ダウンロードが続く**(RAM が何度も埋まる): MiniMax-H3-Image の本体のキャッシュ(ステップ数ごと、約 11GB)が無く、最初の生成で bf16 の本体(約 62GB)をシャード 1 つずつ取得して量子化している。以前の setup はこのキャッシュを作らなかった。止めずに待てば、できあがった後は速い(ジョブには「本体のキャッシュを作っています(初回だけ)」と出る)。先に作るなら、スタジオを止めて PowerShell で `cd <h3image のフォルダ>; .\.venv\Scripts\python.exe scripts\prepare_models.py --build-cache 6` を実行する(Linux は `cd <h3image のフォルダ> && .venv/bin/python scripts/prepare_models.py --build-cache 6`。GPU を使う)。`.\setup.bat --only h3image` でも確かめて作れる。2 や 3 のステップ数も使うなら、その数も並べる。
 - **ジョブに「GPU の空きを待っています」と出る**: 別のエンジンが生成中で、終わらないと載せられない。終われば自動で始まる(中止もできる)。
 - **setup が途中で失敗した**: 失敗した手順と、それだけをやり直すコマンドが画面に出る。原因を直して、setup をもう一度実行すれば、続きから進む。
 - **問題の報告**: [GitHub の Issues](https://github.com/animede/h3-creator-studio/issues) へ。そろえるものは [docs/USAGE.md の「不具合を知らせるとき」](docs/USAGE.md#不具合を知らせるとき)。
@@ -811,6 +902,7 @@ h3-creator-studio/
 ├── docs/img/              説明の画像(画面の例と作例の GIF)
 ├── setup.bat / setup.sh   セットアップ(uv を入れ、scripts/setup.py を呼ぶ)
 ├── run.bat / run.sh       管理役の起動
+├── update.bat / update.sh  スタジオとエンジンの更新
 ├── scripts/setup.py       エンジンの取り込み、環境とモデルの準備(エンジン自身のスクリプトを呼ぶ)
 ├── agent/                 AI エージェントから使う人向け(MCP サーバとスキル。任意。使わない人は不要)
 ├── creator_agent/         同梱の制作エージェント(YUZU Creator Agent。会話で MCP を動かす。skills/ は CC BY-NC-SA)
@@ -834,7 +926,7 @@ h3-creator-studio/
 ## クレジット
 
 - **このアプリ**: © 2026 ゆずき(YUZUKI、GitHub: animede)。コードは Apache License 2.0([LICENSE](LICENSE)、[NOTICE](NOTICE))。
-- **[MiniMax-H3 / MiniMax-H3-Image](https://huggingface.co/MiniMaxAI)**(MiniMax): 動画・音声・静止画・画像のモデル。モデルの重みは MiniMax Community License(非商用は無料、商用は年商 $20M 未満まで、要クレジット。本家のモデルカードを確認)。このアプリは [Diffusers_minimax-h3](https://github.com/animede/Diffusers_minimax-h3) と [minimax-h3-image-server](https://github.com/animede/minimax-h3-image-server)(Diffusers_minimax-h3 は Apache-2.0、minimax-h3-image-server は MIT)をエンジンとして動かす。
+- **[MiniMax-H3 / MiniMax-H3-Image](https://huggingface.co/MiniMaxAI)**(MiniMax): 動画・音声・静止画・画像のモデル。モデルの重みは、それぞれの利用条件([動画](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)・[画像](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE))に従う。どちらも **EU・英国・韓国・米国では使えない**。商用の製品やサービスでは、画面にモデルの名前を出す。前もって MiniMax の許可が要るのは、動画のモデルは製品やサービスの年間の売上が 2,000 万ドルを超えるとき、画像のモデルは年間の売上(関連会社を含む)が 100 万ドルを超えるときと、**ほかの人に使わせるサービスにするとき**(売上に関係なく)。ここは要点だけ(2026-12-28 に確認)なので、使う前に原文を読む。このアプリは [Diffusers_minimax-h3](https://github.com/animede/Diffusers_minimax-h3) と [minimax-h3-image-server](https://github.com/animede/minimax-h3-image-server)(Diffusers_minimax-h3 は Apache-2.0、minimax-h3-image-server は MIT)をエンジンとして動かす。
 - **[ACE-Step](https://github.com/ace-step/ACE-Step)**(ACE Studio / StepFun): 音楽のモデル(MIT)。エンジンは [ACE-Step-1.5-fast](https://github.com/animede/ACE-Step-1.5-fast)(MIT)。
 - **[ACE Music](https://acemusic.ai)** v1 Flash(任意の音楽エンジン。setup --only acemusic で入れたときだけ使う): モデルの重みは [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE)(Apache や MIT ではない。上の「ACE Music v1 Flash」を参照)。エンジンは [acemusic.cpp](https://github.com/ServeurpersoCom/acemusic.cpp)(MIT)、GGUF は [Serveurperso/ACE-Music-V1-Flash-GGUF](https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF)。
 - **[AivisSpeech-Engine](https://github.com/Aivis-Project/AivisSpeech-Engine)**(Aivis Project): 読み上げ(LGPL-3.0。別プロセスとして HTTP で呼ぶだけで、組み込まない)。音声モデル(aivm)は、それぞれの作者の利用規約に従う。

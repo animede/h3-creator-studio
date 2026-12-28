@@ -1,6 +1,6 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
-"""ショート動画のハンドラ: short.analyze / short.plan / short.script / short.scene / short.assemble。
+"""ショート動画のハンドラ: short.analyze / short.plan / short.script / short.close / short.scene / short.assemble。
 
 どのジョブをいつ入れるか(順番・一時停止・やり直し)は short.ShortDirector(mv.Director と同じ)が決める。ここは 1 つのジョブの仕事だけをして、結果を台帳の
 mv_projects(kind = "short")に書く。ジョブの params は {"project_id", ("scene")} だけで、中身はその都度台帳から読む。MV のハンドラ(handlers/mv.py)の
@@ -10,6 +10,7 @@ mv_projects(kind = "short")に書く。ジョブの params は {"project_id", ("
              free: 長さを置くだけ(シーンは short.plan が作る)
   plan     : CPU(管理役の LLM)。free だけ。筋(人物の見た目の整理 + 物語の筋)を作り、シーンの秒数と場面を決めて、コマの格子に載せる
   script   : CPU(管理役の LLM)。筋(plan で作っていなければここで作る)をもとに、シーンごとの使う参照(refs)と演出(6 セクション形式。参照なしは t2va 用)を書く
+  close    : CPU(管理役の LLM)。横倒しだったシーンの「やり直す」だけ。演出を、1 つの物に近づいて写す文に書き直す(closeview)。続けて scene が入る
   scene    : H3。参照が無ければ /api/t2va、あれば /api/ref2va(画像は refs の順、speech なら最後にそのシーンの読み上げの切り出し)。
              speech: vocal_lock、seconds は送らない / music・voiceover: seconds + mute / free: seconds だけ(H3 の音を残す)
   assemble : CPU。クリップをつなぎ、最終の音声(final_audio と時間軸)を付けた MP4 を作ってギャラリーに載せる
@@ -249,7 +250,8 @@ async def _script(job: Job, ctx: Ctx) -> None:
         refs = [int(r) for r in it.get("refs") or [] if isinstance(r, int) and 0 <= r < len(images)]
         patches[s["index"]] = {"prompt": str(it["prompt"]).strip(), "direction": str(it.get("direction") or ""),
                                "emotion": str(it.get("emotion") or ""), "place": str(it.get("place") or s.get("place") or ""),
-                               "refs": refs, "seed": mvclip.scene_seed(seed_base, s["index"])}
+                               "refs": refs, "seed": mvclip.scene_seed(seed_base, s["index"]),
+                               "wide_direction": str(it.get("wide_direction") or ""), "focus": str(it.get("focus") or "")}
     warning = shortscript.duplicate_warning(result.get("duplicates") or [])
     if warning:                              # 書き直させても前のシーンと同じ演出が残った: 画面の警告に出す(黙って通さない)
         log.warning("ショート動画 %s: %s", pid, warning)
@@ -259,6 +261,29 @@ async def _script(job: Job, ctx: Ctx) -> None:
 
 async def run_script(job: Job, ctx: Ctx) -> None:
     await _run(job, _script(job, ctx))
+
+
+# ---- short.close ----
+
+async def _close(job: Job, ctx: Ctx) -> None:
+    """横倒しだったシーンの「やり直す」(short.ShortDirector が reclose の印を付ける): 演出を、別の 1 つの物に近づいて写す文に書き直す。
+    書けなければ、文はそのまま(シードだけ変えて作る)。"""
+    proj = mvh._project(ctx, job)
+    pid, index, p, scenes, patch = proj["id"], job.params["scene"], proj["params"], proj["scenes"], {"reclose": False}
+    if ctx.llm is not None:
+        job.message = f"シーン {index} / {len(scenes)}: 倒れにくい文に書き直しています"
+        scene = next(s for s in scenes if s["index"] == index)
+        text, focus = await shortscript.close_view(ctx.llm.chat, scenes, index, p["timeline"])
+        if text:
+            patch.update(direction=text, focus=focus, wide_direction=scene.get("wide_direction") or scene.get("direction") or "",
+                         prompt=shortscript.rebuild_scene_prompt(p, scenes, index, text))
+    now = next((s for s in mvh._project(ctx, job)["scenes"] if s["index"] == index), {})
+    if now.get("reclose"):         # 待っている間に、人が文を書いた・前のテイクに戻したなら、上書きしない
+        ctx.ledger.update_mv_project(pid, scene_patches={index: patch})
+
+
+async def run_close(job: Job, ctx: Ctx) -> None:
+    await _run(job, _close(job, ctx))
 
 
 # ---- short.scene ----
@@ -419,6 +444,7 @@ HANDLERS = {
     "short.analyze": Handler(component=None, normalize=normalize, run=run_analyze, cancel=mvh.cancel_task, gpu=False),
     "short.plan": Handler(component=None, normalize=normalize, run=run_plan, cancel=mvh.cancel_task, gpu=False),
     "short.script": Handler(component=None, normalize=normalize, run=run_script, cancel=mvh.cancel_task, gpu=False),
+    "short.close": Handler(component=None, normalize=normalize, run=run_close, cancel=mvh.cancel_task, gpu=False),
     "short.scene": Handler(component=h3.COMPONENT, normalize=normalize, run=run_scene, cancel=h3.cancel, needs=scene_needs),
     "short.assemble": Handler(component=None, normalize=normalize, run=run_assemble, cancel=mvh.cancel_task, gpu=False),
 }

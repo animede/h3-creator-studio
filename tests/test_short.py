@@ -424,6 +424,11 @@ class ShortBase(unittest.IsolatedAsyncioTestCase):
             ctx.ledger.update_mv_project(proj["id"], params_patch={"script": {"title": "T"}}, scene_patches={
                 s["index"]: {"prompt": f"prompt {s['index']}", "seed": 1000 + s["index"], "refs": []} for s in proj["scenes"]})
 
+        async def close(job, ctx):
+            i = job.params["scene"]
+            self.log.append(f"close{i}")
+            ctx.ledger.update_mv_project(job.params["project_id"], scene_patches={i: {"direction": f"close {i}", "reclose": False}})
+
         async def scene(job, ctx):
             i, pid = job.params["scene"], job.params["project_id"]
             self.log.append(f"scene{i}")
@@ -450,7 +455,7 @@ class ShortBase(unittest.IsolatedAsyncioTestCase):
         def h(component, run, gpu=True):
             return Handler(component, mvh.normalize, run, cancel, gpu=gpu)
         return {"short.analyze": h(None, analyze, False), "short.plan": h(None, plan, False), "short.script": h(None, script, False),
-                "short.scene": h("h3", scene), "short.assemble": h(None, assemble, False)}
+                "short.close": h(None, close, False), "short.scene": h("h3", scene), "short.assemble": h(None, assemble, False)}
 
     def start(self):
         self.runner = JobRunner(Ctx(FakeSched(), self.ledger, self.root), self.handlers(), step_poll_s=0.01)

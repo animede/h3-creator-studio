@@ -529,7 +529,8 @@ function makeProjectPanel(cfg) {
     const rows = [];
     if (turned.length) {
       rows.push(el("b", "", t("シーン {list} が横倒しかもしれません", { list: turned.map((s) => s.index).join(t("・")) })),
-        el("span", "note", t("直すときは、そのシーンの「やり直す」を押してください。前の動画は「テイクを比較」に残ります")));
+        el("span", "note", c.reclose ? t("直すときは、そのシーンの「やり直す」を押してください。1 つの物に近づいて写す文に書き直してから作ります。前の動画は「テイクを比較」に残ります")
+          : t("直すときは、そのシーンの「やり直す」を押してください。前の動画は「テイクを比較」に残ります")));
     }
     if (c.running) rows.push(el("div", "", d ? llmDownloadText(d) : t("横倒しのシーンがないか、確かめています…({n} / {total})", { n: v.scenes.length - left, total: v.scenes.length })));
     else if (left) {

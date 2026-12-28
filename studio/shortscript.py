@@ -25,7 +25,8 @@ import math
 import re
 from typing import Any, Callable, Optional
 
-from studio import mvscript as M
+from studio import closeview, mvscript as M
+from studio.llm import LlmError
 from studio.styles import style_phrase
 from studio.mvscript import BATCH_SIZE, ScenarioError, _index_of, _items, _single_line, scenario_request
 
@@ -477,6 +478,23 @@ def rebuild_scene_prompt(params: dict, scenes: list, index: int, direction: str)
                             style=params.get("style") or "none", with_reference=bool(roles))
 
 
+def close_view_fits(frame: str, refs: list) -> bool:
+    """近づいて写す文に書き直すシーンか: 縦長で、参照画像(人物・景色)を使わないシーン。"""
+    return frame == "portrait" and not refs
+
+
+async def close_view(chat: Chat, scenes: list, index: int, timeline: str) -> tuple:
+    """シーン 1 つの演出を、1 つの物に近づいて写す文(closeview)にして (文, 選んだ物) を返す。書けなければ ("", "")(元の文のまま使う)。
+    元の文は wide_direction(前に書き直したシーン)か direction。いまと、ほかのシーンの物(focus)は選ばない。"""
+    scene = next(s for s in scenes if int(s["index"]) == int(index))
+    try:
+        return await closeview.rewrite(chat, scene.get("wide_direction") or scene.get("direction") or "", summary=_single_line(scene.get("summary")),
+                                       sound=timeline == "free", used=[scene.get("focus") or "", *(s.get("focus") or "" for s in scenes if s is not scene)])
+    except LlmError as e:
+        log.warning("シーン %s を、近づいて写す文にできませんでした(元の文のまま使います): %s", index, e.message)
+        return "", ""
+
+
 async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: dict, sceneries: list, *, timeline: str, frame: str,
                             background_text: str, roles: Any = (), narration_sentences: Optional[list] = None,
                             style: str = "none", voiceover: bool = False,
@@ -592,14 +610,21 @@ async def generate_scenario(chat: Chat, scenes: list, outline: dict, character: 
                 refs.insert(0, person_idx)
             placed = {**scene, "refs": refs}
             raw = str(item.get("prompt") or "")
+            close = {}
+            if close_view_fits(frame, refs) and closeview.open_water(raw):       # 水辺の縦長は、広い絵だとほとんど 90 度横倒しになる
+                text, focus = await close_view(chat, [*outputs, {**scene, "direction": raw}], int(scene["index"]), timeline)
+                if text:
+                    close, raw = {"wide_direction": _single_line(raw), "focus": focus}, text
             direction = person_direction(raw, character, with_person=person_idx is not None and not drop_person, speech=speech)
             outputs.append({"index": _index_of(item), "emotion": _single_line(item.get("emotion")),
                             "place": _single_line(item.get("place")) or _single_line(scene.get("place")), "refs": refs,
                             "shot": _single_line(item.get("shot")), "camera": _single_line(item.get("camera")),
-                            "direction": _single_line(raw),
+                            "direction": _single_line(raw), **close,
                             "prompt": format_h3_prompt(placed, direction, character, descriptions, roles, frame=frame, timeline=timeline,
                                                      style=style, with_reference=bool(roles))})
         if on_progress is not None:
             on_progress(len(outputs), len(scenes))
+    rewritten = {it["index"] for it in outputs if it.get("focus")}        # 近づいて写す文にしたシーンは、もう同じ演出ではない
     return {"prompt_format": "MiniMax H3 official format (t2va: three fields, ref2va: six sections)",
-            "character": character, "overview": outline, "scenes": outputs, "duplicates": duplicates}
+            "character": character, "overview": outline, "scenes": outputs,
+            "duplicates": [(i, j) for i, j in duplicates if i not in rewritten]}

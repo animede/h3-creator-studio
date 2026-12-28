@@ -341,7 +341,7 @@ class NormalizeTest(HandlerBase):
 
     def test_registered_with_the_declared_lanes(self):
         from studio.handlers import HANDLERS
-        for kind, component, gpu in (("short.analyze", None, False), ("short.plan", None, False), ("short.script", None, False), ("short.scene", "h3", True),
+        for kind, component, gpu in (("short.analyze", None, False), ("short.plan", None, False), ("short.script", None, False), ("short.close", None, False), ("short.scene", "h3", True),
                                      ("short.assemble", None, False)):
             self.assertEqual((HANDLERS[kind].component, HANDLERS[kind].gpu), (component, gpu), kind)
             self.assertIs(HANDLERS[kind], sh.HANDLERS[kind])

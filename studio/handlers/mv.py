@@ -41,7 +41,7 @@ NOUNS = {"mv": "MV の", "short": "ショート動画の"}       # ジョブの�
 
 
 def normalize(kind: str, params: dict, ledger=None) -> dict:
-    """ジョブの params を検証する: 制作の ID(と、シーンなら番号)。不正なら ValueError(日本語)。
+    """ジョブの params を検証する: 制作の ID(と、シーンの生成・文の書き直しなら番号)。不正なら ValueError(日本語)。
     制作の種類(台帳の kind)はジョブの種類の接頭辞(mv / short)と合っていなければならない(MV のジョブでショート動画の制作を触らせない)。"""
     prefix, _, stage = kind.partition(".")
     pid = str(params.get("project_id") or "").strip()
@@ -49,7 +49,7 @@ def normalize(kind: str, params: dict, ledger=None) -> dict:
     if not pid or (ledger is not None and (proj is None or proj.get("kind", "mv") != prefix)):
         raise ValueError(f"{NOUNS.get(prefix, 'MV の')}制作が見つかりません(削除されたかもしれません)")
     out = {"project_id": pid}
-    if stage == "scene":
+    if stage in ("scene", "close"):
         try:
             out["scene"] = int(params.get("scene"))
         except (TypeError, ValueError, OverflowError):

@@ -1093,6 +1093,7 @@ const I18N_EN = {
   "できあがったあと、縦長のシーンが横倒しになっていないかを 1 つずつ見ます": "After it is finished, checks each portrait scene to see that it isn't lying on its side",
   "横倒しのシーンがないか、確かめています…({n} / {total})": "Checking for scenes lying on their side… ({n} / {total})",
   "シーン {list} が横倒しかもしれません": "These scenes may be lying on their side: {list}",
+  "直すときは、そのシーンの「やり直す」を押してください。1 つの物に近づいて写す文に書き直してから作ります。前の動画は「テイクを比較」に残ります": "To fix one, press Retry on that scene. Its prompt is first rewritten as a close view of one thing. The earlier video stays under Compare takes",
   "直すときは、そのシーンの「やり直す」を押してください。前の動画は「テイクを比較」に残ります": "To fix one, press Retry on that scene. The earlier video stays under Compare takes",
   "横倒しのシーンはないようです(見落とすこともあります)": "No scene seems to be lying on its side (it can miss some)",
   "確かめる": "Check",

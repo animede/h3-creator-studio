@@ -92,7 +92,7 @@ class SceneCheckTest(Base):
                          ({"aspect": "custom", "width": 448, "height": 768}, True)):
             v = self.director.create(self.body(**kw))
             self.assertIs(v["params"]["check_turned"], want, kw)
-            self.assertEqual(v["turn_check"], {"running": False, "missing": "", "error": ""} if want else None, kw)
+            self.assertEqual(v["turn_check"], {"running": False, "missing": "", "error": "", "reclose": False} if want else None, kw)
         v = self.make(short.ShortDirector).create({"story": "港町", "aspect": "9:16", "check_turned": True})
         self.assertIs(v["params"]["check_turned"], True)
 
@@ -169,10 +169,10 @@ class SceneCheckTest(Base):
         self.missing = "0.56"
         self.director.scene_check.start(pid)
         await self.settle()
-        self.assertEqual(self.director.view(pid)["turn_check"], {"running": False, "missing": "0.56", "error": ""})
+        self.assertEqual(self.director.view(pid)["turn_check"], {"running": False, "missing": "0.56", "error": "", "reclose": False})
         self.assertEqual((len(self.looked), self.marks(pid)), (1, [None] * 3))
         self.director.scene_check.start(pid, fetch=True)
-        self.assertEqual(self.director.view(pid)["turn_check"], {"running": True, "missing": "", "error": ""})
+        self.assertEqual(self.director.view(pid)["turn_check"], {"running": True, "missing": "", "error": "", "reclose": False})
         await self.settle()
         self.assertEqual(self.marks(pid), [False] * 3)
 
@@ -318,6 +318,8 @@ const C = (o = {}) => ({ running: false, missing: "", error: "", ...o });
   assert(box.text().includes("横倒しのシーンはない") && badges() === 0 && timers.length === 0);
   box = await show(project([false, true, false, true], C()));
   assert(box.text().includes("シーン 2・4 が横倒しかも") && box.text().includes("やり直す") && badges() === 2 && !box.text().includes("はないようです"));
+  assert(!box.text().includes("近づいて写す文"), "文まで書き直すのは、書き直せるシーンがあるときだけ");
+  assert((await show(project([false, true], C({ reclose: true })))).text().includes("近づいて写す文に書き直して"));
   box = await show(project([true, null], C({ running: true })));
   assert(box.text().includes("シーン 1 が") && box.text().includes("(1 / 2)"), "見つかったものは、途中でも出す");
   box = await show(project([true, null], C(), "generating"));

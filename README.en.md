@@ -39,9 +39,10 @@ More detail is in the [changelog](docs/CHANGELOG.en.md); versions before 3.0.0 a
 - **Short Video**: from a story, a song, narration and reference images, make a short video with a narrative (no length limit; above 5 minutes, it warns you that generation will take a while). Narration is spoken by TTS with matching lip movement, and captions can be burned in
 - **Edit**: join, cut and insert your videos, images and songs; color tones, zoom, pan, fades, replacing the music. Join the videos you made into one long video. Undo / redo, with a preview (no GPU needed). **AI upscaling** at export
 - **Upscale (AI)**: the **Upscale** (拡大) button under a finished video or image makes it 2–4× larger. Methods: Real-ESRGAN / RTX Video Super Resolution / SeedVR2 / RelayVSR (video only, 2×); add only the ones you want with **Install** (入れる) on the screen
+- **Plans from a short wish** (制作案): write something like "a person walking through a rainy city, portrait, 10 seconds" and get a plan with the description, shape, size and so on; **Generate with this plan** makes it right away (image, video, music, Music Video and Short Video). For portrait images and videos, the LLM can also check that the result is not lying on its side ([how to use it](docs/USAGE.en.md#video-plan-from-a-short-wish))
 - **Prompt enhancement, lyrics and story writing**: the bundled LLM (Gemma 4) helps. It looks at an image to describe the character, and listens to a song to describe it
 - **Gallery and presets**: everything you make stays in the gallery and can be reused across tabs by drag and drop. Input values can be saved as presets
-- **Production agent** (optional): YUZU Creator Agent drives the studio through conversation and ships inside the studio (`creator_agent/`); say "yes" in setup and open it from the "Launch the Creator Agent" button at the top right (nothing extra is downloaded). Generation goes through approval cards and finished work is reviewed automatically (see "Production agent" in docs/USAGE.en.md)
+- **Production agent** (optional): YUZU Creator Agent drives the studio through conversation and ships inside the studio (`creator_agent/`); say "yes" in setup and open it from the "Launch the Creator Agent" button at the top right (the only extra download is the face-matching tool, about 280MB). Generation goes through approval cards and finished work is reviewed automatically (see "Production agent" in docs/USAGE.en.md)
 
 ## Highlights
 
@@ -49,7 +50,7 @@ More detail is in the [changelog](docs/CHANGELOG.en.md); versions before 3.0.0 a
 - **Runs on low VRAM**: uses each engine's low-VRAM path (streaming a quantized cache from disk, narrowing the aspect) and **runs from 6GB of VRAM** (12GB or more recommended). CPU memory assumes 32GB, and there is a path that makes videos even on 16GB
 - **The app manages VRAM**: on GPUs under 40GB it automatically swaps engines one at a time (unload, then load); at 40GB and above it gives each engine a VRAM allocation and loads several at once. Usage meters for VRAM and CPU memory sit at the top of the screen, and on Windows it warns you when VRAM overflows into shared GPU memory
 - **Faster generation**: video uses a 4-step turbo LoRA, music uses the 8-step 2B turbo, and images use W4A8 quantization, keeping waits reasonable even on entry-level cards. Work that doesn't use the GPU (audio separation, assembly, editing) proceeds without waiting for generation
-- **Why these H3 defaults**: video runs on movie-server's 32GB tier (even on a 96GB machine, because the engines share VRAM) with the ref2v 4-step v1.0 LoRA at 4 steps (3 model evaluations). The rationale and the alternatives are in diffusers-movie-server `docs/h3-preset-guide-20261209.md` §5.
+- **The video setup follows your GPU**: 28GiB of VRAM or more uses the 4-bit "standard setup"; under 28GiB uses int8 (the 4-bit "Light and fast" model can be chosen too). Switch it on the MiniMax-H3 row of the engine panel. For the differences in speed and quality, see "[engine panel](docs/USAGE.en.md#the-engine-panel)" and "[choosing the video model](docs/USAGE.en.md#choosing-the-video-model-full-edition-under-28gib-of-vram)" in docs/USAGE.en.md
 - **Jobs that keep running**: the bundled LLM loads only as much as fits in free VRAM and is stopped before GPU generation. If asked during generation, it answers on CPU only. Long projects (Music Video, Short Video) can be paused, resumed and redone, and continue where they left off even after the supervisor restarts
 - **Also**: editing is non-destructive (source videos are never changed). Everything runs locally and nothing is sent out. The code is Apache-2.0
 
@@ -78,14 +79,14 @@ Storage breakdown (model sizes as installed through each engine's low-VRAM prepa
 | MiniMax-H3-Image (image) | About 31.5GB (text encoder about 17GB, main-model cache about 11GB (per step count used; setup builds only the default, 6), LoRA about 1.3GB, HF cache about 2.2GB). The bf16 text encoder (about 57GB downloaded) and main model (about 62GB) they are built from are fetched and deleted one shard at a time, so they do not stay (about 123GB downloaded in total: text encoder about 57GB (the 12 of the 14 shards, 66.7GB, that are used) + main model about 62GB + small files about 2.2GB + LoRAs about 1.4GB; the "about 67GB" below is the first-start download of the video engine's own text encoder original, 14 shards, 66.7GB). If the video engine has already built the 32B text encoder (it does so when it ran in its 32gb / 48gb tier, i.e. on cards of roughly 20–48GB or in the studio's share mode; the unpruned encoder its 80gb / 96gb tiers build is not reused), setup uses it and skips the text encoder download and quantization (the 32B text encoder, about 17GB, is shared by the video and image engines as one copy, so it is counted only once, under the image engine; the video engine would otherwise fetch the 66.7GB original on its first start) | About 5GB |
 | ACE-Step (music) | About 15GB (2B models; +about 30GB with `--ace-xl`) | About 9GB |
 | AivisSpeech (TTS) | About 1.2GB (release build; includes its own runtime and the standard voice model. The download is about 0.3GB) | — (included in the release build) |
-| Bundled LLM / Music Video tools | About 5.6GB (Gemma 4 E4B + projector file) / about 1.3GB | — |
+| Bundled LLM / Music Video tools | About 5.7GB (Gemma 4 E4B + projector file) / about 1.3GB | — |
 
 On PCs with a small internal SSD, the model weights can live on an external SSD (`setup --storage <folder>`; only the weights read on every generation are copied to the internal SSD). See "[Keeping model weights on an external SSD](docs/USAGE.en.md#keeping-model-weights-on-an-external-ssd)" in docs/USAGE.en.md.
 
 
 ## Supported OS
 
-- **Windows 10 / 11** (x64, NVIDIA GPU and driver. The studio itself has been verified on Windows 11 (RTX 4060 Laptop 8GB, 16GB RAM) and Windows 10 (RTX 3060 12GB, 32GB RAM): setup, music videos, image edit, music and short videos. Each engine on its own has also been verified on real RTX 3050 6GB / 3060 12GB / 4060 Laptop 8GB machines)
+- **Windows 10 / 11** (x64, NVIDIA GPU and driver. The studio itself has been verified on Windows 11 (RTX 4060 Laptop 8GB, 16GB RAM) and Windows 10 (RTX 3060 12GB, 32GB RAM): setup, music videos, image edit, music and short videos. A music video in the studio has also been verified on an RTX 3050 6GB (2026-12-26). Each engine on its own has also been verified on real RTX 3050 6GB / 3060 12GB / 4060 Laptop 8GB machines)
 - **Linux** (x64. Debian / Ubuntu family; verified on an RTX A4000 16GB and an RTX PRO 6000 96GB)
 
 ### Prerequisites
@@ -137,29 +138,64 @@ What goes into the video engine (MiniMax-H3) depends on the GPU's total VRAM (se
 
 #### Windows (quick version)
 
-1. Open **PowerShell** (type "PowerShell" in the Start menu), paste the line below and run it (installs Git, Python and ffmpeg).
+1. Open **PowerShell (Terminal)** (type "PowerShell" or "Terminal" in the Start menu; either works), paste the line below and run it (installs Git, Python and ffmpeg).
 
    ```powershell
    winget install --id Git.Git -e --source winget; winget install --id Python.Python.3.12 -e --source winget; winget install --id Gyan.FFmpeg -e --source winget
    ```
 
-2. **Close and reopen** PowerShell, then paste the following (clones into `C:\` and starts setup; downloading the models takes several hours).
+2. **Close and reopen** PowerShell (Terminal), then paste the following (clones into `C:\` and starts setup; downloading the models takes several hours).
 
    ```powershell
    cd C:\; git clone https://github.com/animede/h3-creator-studio.git; cd h3-creator-studio; .\setup.bat
    ```
 
-   The audio processing tools used by the Music Video tab and the Short Video tab (when using a song), about 1.3GB, are installed by the same line. To skip them, use `.\setup.bat --no-mv`. You can add them later with the **Install tools** button on the Music Video tab or `.\setup.bat --only mvtools`.
+   - **When it asks "制作エージェントを使いますか? [Y/n]"** (use the production agent?), press Enter to use it. This turns on the bundled production agent, which runs the studio through conversation. You can also add it later (see "[Installing the bundled production agent](#installing-the-bundled-production-agent)" below).
+   - **If it tells you to reopen PowerShell and run it again** ("PowerShell を開き直してもう一度実行"), reopen PowerShell (Terminal) and run this again:
 
-   If it tells you to reopen PowerShell and run it again ("PowerShell を開き直してもう一度実行"), reopen it and run `cd C:\h3-creator-studio; .\setup.bat` again. If it stops for another reason, the reason is shown at the end (the progress is also kept in `logs\setup.log`).
+     ```powershell
+     cd C:\h3-creator-studio; .\setup.bat
+     ```
 
-3. At the end setup asks whether to create a desktop launcher (YUZU Creator Studio) — press Enter. From then on, **double-click the desktop icon**: the studio starts and opens **http://127.0.0.1:8700** in your browser once it is ready (if it is already running, it just opens the browser). Without the icon, start it with `.\run.bat` and open the address in your browser. If the question did not appear, or to create only the icon later, run `.\setup.bat --shortcut` (it tells you why when it cannot create one).
+   - **If it stops partway**, run the same line again and it continues where it left off. The reason is shown at the end (the progress is also kept in `logs\setup.log`).
+   - **You can ignore the `torchao` import error.** During setup, or while an engine starts, you may see messages like the ones below. They are about a feature that is not used, and everything works as it is. Do not upgrade torch even though the message suggests it (the versions would no longer match, and the engine may stop working).
+
+     ```text
+     Skipping import of cpp extensions due to incompatible torch version. Please upgrade to torch >= 2.11.0 ...
+     Unable to import `torchao` Tensor objects. This may affect loading checkpoints serialized with `torchao`
+     ```
+
+   - The **audio processing tools** used by the Music Video tab and the Short Video tab (when using a song), about 1.3GB, are installed too. To skip them, run this instead of `.\setup.bat`:
+
+     ```powershell
+     .\setup.bat --no-mv
+     ```
+
+     To add them later, use the **Install tools** button on the Music Video tab, or run:
+
+     ```powershell
+     .\setup.bat --only mvtools
+     ```
+
+3. At the end setup asks whether to create a desktop launcher (YUZU Creator Studio) — press Enter. From then on, **double-click the desktop icon**: the studio starts and opens **http://127.0.0.1:8700** in your browser once it is ready (if it is already running, it just opens the browser).
+
+   Without the icon, start it with this and open the address above in your browser:
+
+   ```powershell
+   cd C:\h3-creator-studio; .\run.bat
+   ```
+
+   If the question did not appear, or to create only the icon later, run this (it tells you why when it cannot create one):
+
+   ```powershell
+   cd C:\h3-creator-studio; .\setup.bat --shortcut
+   ```
 
 If you run into trouble, see "Windows (detailed)" and "Troubleshooting" below.
 
 #### Windows (detailed)
 
-Open PowerShell (type "PowerShell" in the Start menu) and run the following in order.
+Open PowerShell (Terminal) (type "PowerShell" or "Terminal" in the Start menu) and run the following in order.
 
 ```powershell
 winget install --id Git.Git -e --source winget
@@ -167,7 +203,7 @@ winget install --id Python.Python.3.12 -e --source winget
 winget install --id Gyan.FFmpeg -e --source winget
 ```
 
-When they are installed, **close PowerShell and reopen it** (so it picks up what you installed). Then:
+When they are installed, **close PowerShell (Terminal) and reopen it** (so it picks up what you installed). Then:
 
 ```powershell
 cd C:\
@@ -181,7 +217,13 @@ cd C:\h3-creator-studio
 - Pressing Ctrl+C in the console asks "Terminate batch job (Y/N)?" (「バッチ ジョブを終了しますか」). Answer **Y**. Also, clicking inside the window while QuickEdit mode is on pauses output, and the server looks frozen (press Enter to resume).
 
 `setup.bat` installs uv (a Python tool), clones the engines into `components\`, and prepares the environments and models.
-If it tells you to reopen PowerShell and run it again right after installing uv, do just that (only uv has been installed at that point).
+If it tells you to reopen PowerShell and run it again right after installing uv, reopen PowerShell (Terminal) and run this again (only uv has been installed at that point):
+
+```powershell
+cd C:\h3-creator-studio; .\setup.bat
+```
+
+You can ignore the `torchao` import error that appears along the way (see step 2 of the quick version above).
 
 #### Linux
 
@@ -197,9 +239,10 @@ cd h3-creator-studio
 | Option | Meaning |
 |---|---|
 | `--no-models` | Create the environments only. Models come later (run setup again to download them) |
-| `--only h3,ace` | Only the given engines (`h3` `h3image` `ace` `aivis`; the Music Video audio tools are `mvtools`, the upscaling tools are `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2` / `upscale-relayvsr`; `upscale-rtxvsr` also needs `--accept-nvidia-license` to agree to NVIDIA's terms). With `--only`, only what you list is handled, so the tools are skipped too unless `mvtools` is listed |
+| `--only h3,ace` | Only the given engines (`h3` `h3image` `ace` `aivis`; the Music Video audio tools are `mvtools`, the upscaling tools are `upscale-realesrgan` / `upscale-rtxvsr` / `upscale-seedvr2` / `upscale-relayvsr`; `upscale-rtxvsr` also needs `--accept-nvidia-license` to agree to NVIDIA's terms; the production agent is `agent`, the face-matching tool is `facecheck`, and the optional music engine is `acemusic`). With `--only`, only what you list is handled, so the tools are skipped too unless `mvtools` is listed |
 | `--llm` | Also download the bundled LLM (about 5GB) and the projector file that reads images and audio (about 0.56GB; used by "From image" and "From song" in Music Video) up front. Without it, they are downloaded on first use |
 | `--llm-model e4b`/`12b`/`26b-a4b` | Choose the bundled LLM's model and download it (see "[Installing the bundled LLM (Gemma 4)](#installing-the-bundled-llm-gemma-4)" below). Written to `[llm] model` in `studio.local.toml` |
+| `--agent` / `--no-agent` | Use / do not use the bundled production agent, without being asked. With neither, setup asks (see "[Installing the bundled production agent](#installing-the-bundled-production-agent)" below) |
 | `--no-mv` | Skip the Music Video tab's audio processing (Demucs, librosa, CPU torch; about 0.3–0.4GB download, about 1.3GB on disk), which is installed into `components/mvtools/` by default. `--only mvtools` installs just this. `--mv` is still accepted but does nothing |
 | `--ace-xl` | Also install the XL models for music (about 45GB; the default is 2B only, about 15GB) |
 | `--h3-4bit` | Install the video engine's **standard setup weights** (Kijai's two W4A8 weights: about 24GB downloaded and converted, about 25GB on disk; the fp16 video VAE, about 5GB, and turbo LoRAs come with them). **Full edition under 28GiB of VRAM**: the same two weights serve "Light and fast (4-bit)"; a PC with int8 just gets them added (about 31GB, and it stays on int8 until you switch on screen), and a new install gets 4-bit instead of int8. **Full edition with 28GiB+**: a new install gets only the 4-bit weights without any option (one question asks whether to add Best quality; default no). If you already have int8, plain setup asks once "add the 4-bit weights?" (default no); with this option they are added without asking (int8 is not deleted). Adding them makes the standard setup the default (Best quality can be switched back in the settings). Both weights are installed even with `--no-ref` |
@@ -208,24 +251,49 @@ cd h3-creator-studio
 | `--storage <folder>` / `--refresh-storage` | Put the model weights in a folder on an external SSD or similar (the warehouse), e.g. `.\setup.bat --storage D:\yuzu-models`. Only the weights read on every generation are copied to a work area on the internal SSD. setup checks that it is writable, the file system (exFAT gets a warning), free space, and speed before writing `[storage]`. Weights already on the internal SSD are not moved. `--storage local` makes later installs go to the internal SSD again. `--refresh-storage` rewrites the weights on the external SSD when old data has become slow to read. Details: "[Keeping model weights on an external SSD](docs/USAGE.en.md#keeping-model-weights-on-an-external-ssd)" in docs/USAGE.en.md |
 | `--components-dir <path>` | Change where engines are cloned |
 | `--clone-anyway` | Clone again even if the folders described in "Already have minimax-h3 etc." below exist |
+| `--lite` / `--full` | Use the lite edition ([docs/LITE.md](docs/LITE.md), Japanese) / go back to the full edition (shows what is missing and how much it downloads, then asks) |
+| `--shortcut` | Only create the desktop launcher (Windows) |
 
 Rough sizes: MiniMax-H3 models about 88GB (int8 only, including reference mode; takes the longest; the bf16 originals are fetched one shard at a time, quantized and deleted, so about 152GB is downloaded) or, with the standard setup's 4-bit weights only, about 35GB (about 34GB downloaded; about 122GB with Best quality too, about 185GB downloaded), MiniMax-H3-Image about 25GB + a main-model cache of about 11GB (quantized from the bf16 text encoder, about 57GB, and main model, about 62GB, among others: about 123GB downloaded in total; uses the GPU), ACE-Step about 15GB, AivisSpeech about 0.3GB (download; about 1.2GB extracted).
+
+#### Installing the bundled production agent
+
+A part that runs the studio through conversation (YUZU Creator Agent). If you do not need it, you can skip it. Its program already comes with the studio, so all you do is turn it on.
+
+- **During the first setup**: when it asks "制作エージェントを使いますか? [Y/n]" (use the production agent?), press Enter. The face-check tool (about 280MB), which checks that a person stays the same, is installed with it. Setup may then recommend an LLM for the agent (see "Installing the bundled LLM" below).
+- **Adding it later**: stop the studio, run this in the studio folder, then start the studio again.
+
+  ```powershell
+  .\setup.bat --only agent,facecheck      # Linux: ./setup.sh --only agent,facecheck
+  ```
+
+- **Using it**: press the production agent button (制作エージェントを起動する) at the top right of the studio's page. See [the production agent in docs/USAGE.en.md](docs/USAGE.en.md#production-agent-optional-component).
 
 #### Installing the bundled LLM (Gemma 4)
 
 The LLM used for prompt enhancement, lyrics, music-video directions, reading images and songs, and the production agent. It runs on llama.cpp's llama-server and goes into `components\llm`.
 
-- **Nothing to do**: it is downloaded automatically the first time it is used (Gemma 4 E4B by default). To fetch it in advance, run `.\setup.bat --llm`.
+- **Nothing to do**: it is downloaded automatically the first time it is used (Gemma 4 E4B by default). To fetch it in advance, run:
+
+  ```powershell
+  .\setup.bat --llm
+  ```
+
 - **Three models**:
 
   | Model | Download (with the projector file) | Suited PC | What it is for |
   |---|---|---|---|
-  | `e4b` Gemma 4 E4B (default) | about 5GB | Any PC | Enough for the studio's own help. The production agent runs degraded (ask one step at a time; its image verdicts are advisory) |
+  | `e4b` Gemma 4 E4B (default) | about 5.7GB | Any PC | Enough for the studio's own help. The production agent runs degraded (ask one step at a time; its image verdicts are advisory) |
   | `12b` Gemma 4 12B | about 7.4GB | 8GB-class VRAM or more and 24GB RAM or more | The production agent's quality checks are more thorough than with E4B |
   | `26b-a4b` Gemma 4 26B A4B | about 12.5GB | 32GB RAM or more | **The production agent's baseline**. It thinks first and calls tools accurately |
 
 - **setup recommends one**: when you answer yes to the production agent in setup, it recommends 12B or 26B A4B from your RAM and VRAM and asks once (on PCs where the recommendation is E4B it does not ask). Yes downloads it in that setup run; n keeps E4B (it writes `[llm] model = "e4b"` and does not ask again).
-- **Choose or change it later**: `.\setup.bat --llm-model 26b-a4b` (`e4b` / `12b` / `26b-a4b`). It writes `[llm] model` in `studio.local.toml` and downloads the model in that setup run.
+- **Choose or change it later**: give one of `e4b` / `12b` / `26b-a4b`, as below. It writes `[llm] model` in `studio.local.toml` and downloads the model in that setup run.
+
+  ```powershell
+  .\setup.bat --llm-model 26b-a4b
+  ```
+
 - **Install several and switch**: running setup again with a different `--llm-model` keeps each model's weights (the last one given is used). The installed models can be switched from "LLM to use" at the bottom left of the production agent's page (the studio's prompt enhancement and so on switch to the same model).
 - **Use your own LLM with the production agent**: register another llama-server or an OpenAI-compatible API as `[agent.llms.<name>]` in `studio.local.toml`, and it appears in the same "LLM to use" list. An online service's API key is not written into the settings file; give it as an environment variable (`api_key_env`) or a key file (`api_key_file`). setup appends a commented-out template to the end of `studio.local.toml` (remove the leading `# `, edit it and restart the studio). See [the production agent in docs/USAGE.en.md](docs/USAGE.en.md#production-agent-optional-component).
 
@@ -347,7 +415,13 @@ Weights added with the 4-bit setup (inside the video engine's folder):
 .\run.bat        # Linux: ./run.sh
 ```
 
-Open **http://127.0.0.1:8700** in your browser. With `.\run.bat --open` (Linux: `./run.sh --open`) the browser opens by itself once the studio is ready (the Windows desktop icon runs this). To stop, press `Ctrl+C` in the window where you started it, or close that window (the engines stop too).
+Open **http://127.0.0.1:8700** in your browser. To have the browser open by itself once the studio is ready, start it with this (the Windows desktop icon runs it):
+
+```powershell
+.\run.bat --open        # Linux: ./run.sh --open
+```
+
+To stop, press `Ctrl+C` in the window where you started it, or close that window (the engines stop too).
 
 **The first time, engines take a few minutes to start while loading models.** Progress shows in the **Engines** (エンジン) row on screen. Just wait and they become ready automatically.
 
@@ -455,7 +529,7 @@ Choosing "no singing (image MV)" under **Vocals** (歌わせ方) makes an image 
    For **images and songs brought in from elsewhere** (no prompt or theme), fill them with **🔍 From image** next to the field (the bundled LLM looks at the image and writes one line in Japanese about hair, eyes, clothes and art style only; about 15 seconds on CPU, and the first time it downloads the projector file for reading images and audio, about 0.56GB) and
    **🎧 From song** (the bundled LLM listens to up to two 30-second parts of the song, picks up language, genre, mood, instruments, vocals and tempo, and drafts the song description and world. About 30 seconds on CPU. ACE-Step is not used and no GPU swap is needed. What it heard appears collapsed under "What it heard (reference)". It does not transcribe lyrics and doesn't use them in the draft).
    Check and fix the text before generating (text you wrote is never replaced without confirmation). If you press **Make music video** (MV を作る) with these empty, the project does the same thing automatically, and the project screen shows which descriptions were automatic (if it can't listen to the song, it proceeds without a song description).
-2. Pick the **aspect** (landscape 16:9 / portrait 9:16 / square 1:1 / portrait 4:5 / landscape 4:5 / custom), **quality** (Low VRAM / Fast / Standard / High) and scene length (5–10 seconds), then **Make music video**.
+2. Pick the **aspect** (landscape 16:9 / portrait 9:16 / square 1:1 / portrait 4:5 / landscape 4:5 / custom), **resolution** (chosen by size; the four steps in the table below) and scene length (5–10 seconds), then **Make music video**.
 
 | Aspect | Low VRAM | Fast | Standard | High |
 |---|---|---|---|---|
@@ -464,7 +538,7 @@ Choosing "no singing (image MV)" under **Vocals** (歌わせ方) makes an image 
 | Square 1:1 | 384×384 | 512×512 | 768×768 | 960×960 |
 | Portrait 4:5 | 416×512 | 512×640 | 640×800 | 768×960 |
 | Landscape 4:5 | 512×416 | 640×512 | 800×640 | 960×768 |
-| Custom | Width and height directly (256–1344, rounded to multiples of 32; quality is not used) | | | |
+| Custom | Width and height directly (256–1344, rounded to multiples of 32; the resolution box is not used) | | | |
 
 Low VRAM is a small 512-on-the-long-side image, for GPUs with 6GB or less or for a quick first try.
 
@@ -484,7 +558,7 @@ You can pause / resume / cancel, and per scene **Redo** (changes the seed) and *
 
 Time estimates (the bundled sample "Singing on a starry night": 30-second song, landscape, singing, 5 scenes of 6.3 / 5.4 / 6.5 / 6.5 / 5.2 seconds; measured 2026-11-26):
 
-| GPU | Quality (size) | Time per scene | Scenes total |
+| GPU | Resolution | Time per scene | Scenes total |
 |---|---|---|---|
 | RTX PRO 6000 96GB (Linux, share mode) | Fast (768x448) | 1:33 / 1:12 / 1:13 / 1:14 / 1:12 | 6:25 (7:30 including analysis, script and assembly) |
 | RTX 3080 Ti 12GB (Windows) | Fast (768x448) | 2:12 / 1:43 / 1:58 / 2:01 / 1:45 | 9:39 |
@@ -501,6 +575,8 @@ Time estimates (the bundled sample "Singing on a starry night": 30-second song, 
 | As before (int8) | 3:05 (3:36 on 2026-11-26, table above) | 19:51 |
 | Light and fast (4-bit) | **2:00** | **12:30** |
 
+**It is faster now than in the 2026-11-26 table.** The 12-25 update (3.7.0) shortened the final decode: from the second scene on (768x448, 5 seconds), a music-video scene went from 125 to 106 s on an RTX 4060 Laptop 8GB, from 190 to 172 s on an RTX 3060 12GB and from 102 to 94 s on an RTX 4060 Ti 16GB (measured on Windows).
+
 The first scene includes loading the model, so it takes longer. Longer songs take proportionally longer. On cards under 14GB and on Windows the studio lowers the reference-image size (`H3_REF_IMAGE_SHORT_EDGE`) by itself (the RTX 4060 Laptop stayed at 7–7.7GB VRAM with shared GPU memory steady at 0.8GB).
 
 ### Short Video tab
@@ -515,7 +591,7 @@ Make a short video with a narrative from a story. It uses the same machinery as 
 - **Narration** (セリフ・ナレーション, optional): spoken by AivisSpeech; with a character image the character lip-syncs to it, and without one it plays as an **off-screen voice-over** over the scenery scenes (no lip-sync; see the table). **📝 From story** drafts narration from the story text (check and fix before generating; text you wrote is never replaced without confirmation). Empty means a video with no narration. Choose the **Voice** (話者) from the same AivisSpeech list as the Video tab's TTS (required when there is narration).
 - **Reference images** (0–4; from the Image tab, the gallery, or images on your PC): choose a **role** for each. Dropped images start as **Scenery / object** (a reference for scenes showing that place or thing); for a person, switch the role to **Character** (the same person in every scene; one at most, multiple cast members aren't supported). For images made with the Image tab edit, the edit instruction (such as "extend the surroundings") is not used as a description (an empty description is made by looking at the image during the project). Adding a character image shows a **Character description** field (🔍 From image works as in Music Video).
 - **Length**: the song's length if there's a song, the TTS length if there's narration; set it yourself only when there is neither (30 seconds to 1 hour, default 60 seconds). With both narration and a song, the TTS length wins and the song is laid underneath as background music.
-- **Aspect, quality, scene length (5–10 seconds), background text and seed** work as in Music Video. No subtitles or captions are drawn by the model.
+- **Aspect, resolution, scene length (5–10 seconds), background text and seed** work as in Music Video. No subtitles or captions are drawn by the model.
 - **Final audio**: **Auto** / **No audio** (video-only MP4, for people who want to add sound in another tool). After it's done, change it with the selector next to **Re-assemble** (結合し直す) and assemble again (the previous video stays in the gallery).
 - **Narration captions (subtitles)**: check "Burn in narration captions (subtitles)" (「セリフのテロップ(字幕)を焼き込む」) to burn white captions at the bottom of the frame (a bit higher for portrait), timed to the TTS sentences (no speech recognition; it uses the timing of the synthesized sentences, so they never drift). An **SRT** with the same content is saved next to the final video (for subtitles on video sites), and an **SRT** link appears on the finished screen. After it's done, toggle them with "Captions" next to **Re-assemble**. The font is `[mv] subtitle_font` in `studio.local.toml` (empty means Noto Sans CJK JP; if that's missing, ffmpeg (libass) substitutes a font that has the characters, e.g. Meiryo on Windows). Projects without narration ignore this.
 
@@ -533,6 +609,8 @@ Make a short video with a narrative from a story. It uses the same machinery as 
 - **Above 5 minutes you get a warning** (it doesn't stop you). On an RTX A4000 at Fast, one scene takes about 3.5 minutes, so a 5-minute video (about 40 scenes) takes about 2.3 hours, and 10 minutes about 4.7 hours. Time grows with the number of scenes. A PRO 6000 or 5090 takes a fraction of that. Narration length isn't known until the TTS is made, so the warning is an estimate from the character count.
 
 The project screen on the right (progress, per-scene videos, final video, history, delete) is the same as in the Music Video tab. Each scene also shows its location, its narration (if any) and the references used. **seed, Redo, Edit prompt, pause, resume and cancel** work the same as in Music Video (a redo re-assembles automatically; an unfinished project survives a supervisor restart as paused). The finished video is `outputs/video/short_<ID>.mp4` (re-assembling gives `_2`…).
+
+Portrait scenes of wide scenery without people (the sea, a harbor, a lake) sometimes come out lying on their side, a habit of the video engine. Waterside scenes are therefore written from the start as a close view of one thing. If a scene still falls over and gets the **Sideways?** badge, **Redo** also rewrites its prompt before making it again ([how to use it](docs/USAGE.en.md#short-video-plan)).
 
 ### Edit tab
 
@@ -591,7 +669,7 @@ Press **Sample** under the presets field in the Short Video and Music Video tabs
 There is never enough GPU memory. Load all four engines at once and it overflows right away. So:
 
 1. **Load what fits; if it doesn't fit, wait.** Generations queue per engine (one at a time per engine). Generations on different engines run in parallel if they fit on the GPU together. Jobs are looked at in the order received, and whatever can start, starts. But when the head of the queue is waiting for GPU space, later jobs are not let into the engine it wants to unload (so it doesn't get overtaken forever).
-   - **12–24GB (`[gpu] mode` default `auto` → one engine at a time)**: only one engine on the GPU. MiniMax-H3-Image for images, MiniMax-H3 for video, ACE-Step for music.
+   - **Under 40GB (`[gpu] mode` default `auto` → one engine at a time)**: only one engine on the GPU. MiniMax-H3-Image for images, MiniMax-H3 for video, ACE-Step for music.
    - **40GB and above (`auto` → several at once)**: each engine gets a VRAM allocation, passed to it at startup (`H3_PROFILE` and `H3_VRAM_LIMIT_GB` for MiniMax-H3, `H3IMG_VRAM_GB` for MiniMax-H3-Image, `ACESTEP_GPU_PROFILE` for ACE-Step). Nothing is unloaded while the allocations add up to what the GPU holds. When space runs out, idle engines are unloaded, least recently used first. Default allocations: MiniMax-H3 = half of total VRAM (up to 48GB), MiniMax-H3-Image = 35% (up to 31GB), ACE-Step = 14GB. Change them with `[components.<name>] vram_budget_gb`.
    - Work that doesn't use the GPU (Music Video separation, splitting, assembly) runs in parallel with GPU generation (up to two at a time).
 2. **Swapping is automatic.** When there isn't room, the supervisor goes through these steps.
@@ -619,7 +697,7 @@ There is never enough GPU memory. Load all four engines at once and it overflows
 
 ## Updating (the Studio and the engines)
 
-**Double-click `update.bat`** in the Studio folder (from PowerShell: `.\update.bat`; Linux: `./update.sh`). **The Studio itself and every installed engine are updated in one go.**
+**Double-click `update.bat`** in the Studio folder (from PowerShell (Terminal): `.\update.bat`; Linux: `./update.sh`). **The Studio itself and every installed engine are updated in one go.**
 
 Each engine is a **separate git clone** inside `components\`. A `git pull` in the Studio folder updates only the Studio; the engines stay as they were ("Already up to date." says nothing about the engines). `update` updates the Studio and then the engines.
 
@@ -643,7 +721,7 @@ The messages are in Japanese. The words of the summary: 更新しました = upd
 
 ```text
 == 更新の結果 ==
-[スタジオ本体] 更新はありません(v3.8.0、1a2b3c4、2026-12-25)
+[スタジオ本体] 更新はありません(v3.8.2、1a2b3c4、2026-12-27)
 [MiniMax-H3(動画・静止画)] 更新しました: 5d6e7f8(2026-12-12)→ 9a8b7c6(2026-12-16)、2 件の変更
     ・(subject of a change that was taken)
     ・(subject of a change that was taken)
@@ -732,7 +810,7 @@ One-time setup:
    .venv/bin/python agent/mcp_server.py --setup
    ```
 
-   Windows (PowerShell):
+   Windows (PowerShell (Terminal)):
 
    ```powershell
    .venv\Scripts\python.exe agent\mcp_server.py --setup
@@ -749,7 +827,7 @@ Start the studio before using it (`run.sh` / `run.bat`), then ask something like
 
 | Key | Meaning |
 |---|---|
-| `host` / `port` | Where the supervisor listens. Default `127.0.0.1` / `8700`. Not exposed to other PCs (first release) |
+| `host` / `port` | Where the supervisor listens. Default `127.0.0.1` / `8700`. Not exposed to other PCs |
 | `components_dir` | Where engines are cloned. Default `components` |
 | `dir` in `[components.<name>]` | Points directly at an engine's location. When set, cloning and model downloads are skipped |
 | `enabled` (same section) | `false` disables that engine (e.g. you don't need music) |
@@ -768,30 +846,44 @@ Start the studio before using it (`run.sh` / `run.bat`), then ask something like
 | `subtitle_font` in `[mv]` | Font for Short Video narration captions. Empty means Noto Sans CJK JP (if missing, libass substitutes a font with the same glyphs; on Windows, `"Meiryo"` etc.) |
 | `tools_dir` / `max_edge` / `rtxvsr_quality` / `relayvsr_strength` in `[upscale]` | Where the Edit tab's upscaling tools live (default `components/upscale`) / upper limit of the long edge after upscaling (default 3840px) / RTX Video Super Resolution quality (default `ULTRA`) / how strongly RelayVSR draws in detail (0 to 1, default 0.6) |
 
-Engine names are `h3` / `h3image` / `ace` / `aivis`.
+Engine names are `h3` / `h3image` / `ace` / `aivis`. The production agent is `agent`, the lite edition's image and music engines are `sdcpp` / `acecpp`, and ACE Music v1 Flash is `acemusic`.
 
 ## Troubleshooting
 
+- **"Unable to import `torchao` Tensor objects" or "Skipping import of cpp extensions …" appears**: you can ignore it. It is about a feature that is not used and does not affect generation. Do not upgrade torch.
 - **You cannot tell where setup stopped**: the progress is appended to `logs\setup.log` (Linux: `logs/setup.log`). Just above the last "===== 終わり … 終了コード N =====" line you find the step that stopped and why (the engines' own scripts print only to the screen). The previous setup.bat could wipe its last messages off the screen in Windows Terminal (fixed on 2026-11-28).
 - **An engine shows "Error"**: open "Log" on that row. The same content is in `logs\<name>.log` (`logs/h3.log`, etc.). If the model or environment is missing, run setup again.
 - **"The Python environment of ... is incomplete (module uvicorn is missing)"**: that engine's virtual environment was only partly installed (its log has `No module named ...`). Stop the studio, then run `.\setup.bat --only <name>` (Linux: `./setup.sh --only <name>`). The name (h3 / h3image / ace, etc.) is in the message.
-- **Port already in use**: another app is using one of 8700 (supervisor), 8701 (bundled LLM), 8611 (video), 8633 (image), 8001 (music) or 10101 (TTS). Stop it, or change the port in `studio.local.toml`.
+- **Port already in use**: another app is using one of 8700 (supervisor), 8701 (bundled LLM), 8611 (video), 8633 (image), 8001 (music), 10101 (TTS) or 8710 (production agent). The lite edition uses 8643 for images and 8653 for music, and ACE Music v1 Flash uses 8663. Stop it, or change the port in `studio.local.toml`.
 - **The "VRAM があふれて…" warning appears**: lower the aspect (size, resolution). Close other GPU apps (video playback in the browser, games, other generation tools).
 - **"Cancel" doesn't stop right away**: cancel **stops after the current step**. For music, the language model (LM) stage and the final decode may not stop mid-way.
 - **Externally running engines are not stopped**: the supervisor only stops what it started. If a separately started engine is already listening on the port, it is used as-is and never stopped (the screen shows "external"). Image and video engines can be unloaded from the GPU even when external, but ACE-Step has no way to unload and can only be stopped. When an external ACE-Step is on the GPU and a swap is needed, the next engine coexists without stopping it if the GPU has room for it (roughly: video 12GB, image 13.5GB, music 14GB + 1GB); otherwise it refuses with "can't coexist" ("同居できません"). In that case, stop it yourself first, or write a different `port` in `[components.ace]` in `studio.local.toml` so the supervisor starts its own.
 - **Not enough CPU memory**: if it crashes during video preparation (quantization), close other apps. Under 32GB, video and the bundled LLM are tight. On PCs with under 32GiB of RAM, before a GPU job (image, video, music, or a Music Video / Short Video scene) the studio stops idle AivisSpeech (started by the studio and not speaking) and the bundled LLM (not in use); the job shows "Freeing memory (stopping text-to-speech and the bundled LLM)", and both restart the next time they are needed. Choose `"auto"` (default) / `"always"` / `"never"` with `[gpu] free_cpu_engines` in `studio.local.toml`. The bundled LLM also has a row in the engine panel (Stopped / Starting / Ready (GPU / CPU), RAM) with a **Stop** button.
 - **"Video (MiniMax-H3) had exited (possibly out of RAM). Last log lines: …"**: the engine process ended in the middle of a job (usually the OS killed it for lack of RAM, e.g. the log stops in the middle of "Loading checkpoint shards"). The studio marks the engine stopped and **restarts it and tries once more automatically** (Music Video / Short Video scenes and Image / Video / Music jobs). If it exits again, the job fails. Close other apps to free RAM, then retry or resume. The job's detailed log (`log_tail`) holds the end of the engine log.
 - **The Music Video tab says the MV audio tools were not found** (set up with `--no-mv`, or with an older setup): press **Install tools (about 1.3GB)** on the tab, or install them with `.\setup.bat --only mvtools` (Linux: `./setup.sh --only mvtools`). If you already have a Python with Demucs and librosa, set it in `[mv] tools_python` and skip the install.
+- **"The 4-bit weights the standard setup of MiniMax-H3 needs (transformer_base_pruned_ck_w4a8, transformer_ref_pruned_ck_w4a8, about 25GB) are missing"** (only when you wrote `H3_PROFILE = "w4a8"` under `[components.h3.env]` in `studio.local.toml` without having the 4-bit weights; if you chose the standard setup on the screen, the studio starts with best quality and shows a warning instead): stop the studio and run `.\setup.bat --h3-4bit` (Linux: `./setup.sh --h3-4bit`). It downloads Kijai's published weights (about 24GB) and converts them (the bf16 model is not downloaded). The int8 cache is left alone. If you don't want to add them, switch to best quality in the settings (if you wrote `H3_PROFILE`, delete that line).
 - **"The MiniMax-H3 cache for the reference modes (transformer_ref_int8, about 32GB) is missing" appears** (the same notice also appears above the Music Video and Short Video tabs and on the Video tab for Ref2VA and stills with references; on the Music Video tab, **Make music video** is disabled): on Windows and on PCs with less than 48GB of RAM, the engine streams its weights from the quantized cache files, so the reference modes (music videos, short videos that use reference images, and the Video tab's Ref2VA / Ref2I) need this cache (short videos without reference images don't, even with narration only). Engines installed by setup have it, but an engine you already had (set in `dir`, or found by setup) may not. If you installed with `--no-ref`, you don't have it either (this cache is exactly what `--no-ref` skips). Build it once:
   1. Stop the studio (`Ctrl+C` in the `run.bat` window). This frees RAM; building it does not use the GPU.
-  2. In PowerShell, run `cd <h3 folder>; .\venv\Scripts\python.exe scripts\prepare_lowvram.py --ref` (on Linux, `cd <h3 folder> && venv/bin/python scripts/prepare_lowvram.py --ref`). The h3 folder is `dir` under `[components.h3]` in `studio.local.toml`; if it isn't set, it's `components\minimax-h3` in the studio folder (for example `C:\h3-creator-studio\components\minimax-h3`). The on-screen notice and the error show the exact command for this PC.
+  2. In PowerShell (Terminal), run:
+
+     ```powershell
+     cd <h3 folder>; .\venv\Scripts\python.exe scripts\prepare_lowvram.py --ref
+     ```
+
+     On Linux:
+
+     ```bash
+     cd <h3 folder> && venv/bin/python scripts/prepare_lowvram.py --ref
+     ```
+
+     The h3 folder is `dir` under `[components.h3]` in `studio.local.toml`; if it isn't set, it's `components\minimax-h3` in the studio folder (for example `C:\h3-creator-studio\components\minimax-h3`). The on-screen notice and the error show the exact command for this PC.
   3. It downloads transformer_ref (66GB) one shard at a time, quantizes each shard and deletes it, and writes about 32GB to `models\prequant\transformer_ref_int8`. It needs about 37GB of free disk, takes hours depending on your connection, and works with 16GB of RAM. Caches that already exist (such as the main `transformer_int8`) are skipped. Interrupting it is safe: just run the same command again (the partly built reference-mode cache is then rebuilt from the start).
   4. When it's done, start the studio with `run.bat` and press **Resume** on the failed project. The song analysis and direction are kept; only the scenes are redone (if it was refused before it started, just make it again).
   5. Alternatively, run `.\setup.bat --only h3` (`./setup.sh --only h3` on Linux). It checks the caches, asks "いま作りますか?" (build them now?), and runs the same command.
-- **Music Video / Short Video / "From reference" fails with "CUDA out of memory. Tried to allocate 6.87 GiB … 6.88 GiB allowed"** (Windows; reported on 8GB, 12GB and 16GB cards): by default the video engine reads reference images upscaled to a 2048px short edge, and on Windows that attention step allocates about 6.9GB at once (Windows builds of PyTorch appear to lack the memory-saving path the Linux builds use; on Linux the same work peaks at 7GB even under a 16GB Windows-like cap). The studio now sets `H3_REF_IMAGE_SHORT_EDGE=768` on cards under 14GB (any OS) and `1024` on Windows cards of 14GB and up, so this no longer happens after updating (768 is what ran the Music Video on an RTX 4060 Laptop 8GB; memory falls with the square of the upscale, so 1024 needs about 1/16). If it still happens, write `H3_REF_IMAGE_SHORT_EDGE = "768"` under `[components.h3.env]` in `studio.local.toml` (slightly less reference detail; smaller is faster). 6GB cards are untested on real hardware (a Linux emulation with a 6GB cap passed, but it cannot reproduce the heavier Windows attention step).
+- **Music Video / Short Video / "From reference" fails with "CUDA out of memory. Tried to allocate 6.87 GiB … 6.88 GiB allowed"** (Windows; reported on 8GB, 12GB and 16GB cards): by default the video engine reads reference images upscaled to a 2048px short edge, and on Windows that attention step allocates about 6.9GB at once (Windows builds of PyTorch appear to lack the memory-saving path the Linux builds use; on Linux the same work peaks at 7GB even under a 16GB Windows-like cap). The studio now sets `H3_REF_IMAGE_SHORT_EDGE=768` on cards under 14GB (any OS) and `1024` on Windows cards of 14GB and up, so this no longer happens after updating (768 is what ran the Music Video on an RTX 4060 Laptop 8GB; memory falls with the square of the upscale, so 1024 needs about 1/16). If it still happens, write `H3_REF_IMAGE_SHORT_EDGE = "768"` under `[components.h3.env]` in `studio.local.toml` (slightly less reference detail; smaller is faster). 6GB cards work too: a music video ran on a real RTX 3050 6GB on Windows (Low VRAM, 288×512; 2026-12-26).
 - **Setup printed 「原本を削除できません…」 (cannot delete the source) / the disk shrank more than expected**: the video engine's preparation fetches the bf16 shards (about 4.6GB each) one at a time, quantizes them and deletes each one, but on Windows a Defender scan or the search indexer can hold the file so the delete fails and the shard is left behind (the cache itself is fine). A current engine deletes them again at the end, and setup, on its next run, removes snapshot folders of versions no longer in use (`snapshots\\<hash>` fetched before the publisher updated the model; not the one named in `refs\\main`) and the shards whose int8 cache is complete (`%USERPROFILE%\.cache\huggingface\hub\models--MiniMaxAI--MiniMax-H3\snapshots\...\transformer` and `transformer_ref`, files named `diffusion_pytorch_model-*.safetensors`), printing how many GB it freed. The original text encoder (the `model-*-of-00014.safetensors` files under `text_encoder` in the same place, 14 files, 66.7GB; the video engine fetches all of it on its first start if the image engine is absent) is deleted too, on any OS, when the video engine has the quantized one (`models\prequant\te_bnb-4bit_prune1`) and the image engine does not need it (it has the quantized one, or is not installed). On PCs with 70GB (decimal) or more of total VRAM (the 80gb / 96gb tiers), which build the text encoder from the bf16 original without pruning it, setup does not offer to delete the original and keeps it. If you delete them by hand, delete only those files, with the engine and the studio stopped (keep the small `.json`, `vae` etc.).
 - **Image generation fails with "The image engine (MiniMax-H3-Image) has not finished preparing its models (the text encoder is missing)"** (the Image tab shows the same note): setup was stopped midway, or an engine that was already there was accepted without its models being prepared. Stop the studio, then run `.\setup.bat --only h3image` (Linux: `./setup.sh --only h3image`) to the end (preparing the text encoder downloads about 57GB).
-- **The first image takes over an hour / downloads keep going** (RAM fills up repeatedly): MiniMax-H3-Image's main-model cache (per step count, about 11GB) is missing, so the first generation fetches the bf16 model (about 62GB) one shard at a time and quantizes it. Earlier versions of setup did not build this cache. If you wait, it is fast afterwards (the job shows "Building the main-model cache (first time only)"). To build it ahead, stop the studio and run in PowerShell `cd <h3image folder>; .\.venv\Scripts\python.exe scripts\prepare_models.py --build-cache 6` (Linux: `cd <h3image folder> && .venv/bin/python scripts/prepare_models.py --build-cache 6`; uses the GPU). `.\setup.bat --only h3image` also checks and builds it. If you use 2 or 6 steps, list those too.
+- **The first image takes over an hour / downloads keep going** (RAM fills up repeatedly): MiniMax-H3-Image's main-model cache (per step count, about 11GB) is missing, so the first generation fetches the bf16 model (about 62GB) one shard at a time and quantizes it. Earlier versions of setup did not build this cache. If you wait, it is fast afterwards (the job shows "Building the main-model cache (first time only)"). To build it ahead, stop the studio and run in PowerShell `cd <h3image folder>; .\.venv\Scripts\python.exe scripts\prepare_models.py --build-cache 6` (Linux: `cd <h3image folder> && .venv/bin/python scripts/prepare_models.py --build-cache 6`; uses the GPU). `.\setup.bat --only h3image` also checks and builds it. If you also use 2 or 3 steps, list those too.
 - **A job says "GPU の空きを待っています"** (waiting for free GPU): another engine is generating and the next one can't load until it finishes. It starts automatically when that's done (you can also cancel).
 - **setup failed partway**: the failed step and a command to redo just that step are shown on screen. Fix the cause and run setup again to continue from there.
 - **Reporting problems**: open an issue at [GitHub Issues](https://github.com/animede/h3-creator-studio/issues). What to gather is listed in [docs/USAGE.en.md, "Reporting a problem"](docs/USAGE.en.md#reporting-a-problem).
@@ -816,6 +908,7 @@ h3-creator-studio/
 ├── docs/img/              Images for the docs (screen example and sample GIFs)
 ├── setup.bat / setup.sh   Setup (installs uv, then calls scripts/setup.py)
 ├── run.bat / run.sh       Starts the supervisor
+├── update.bat / update.sh  Updates the studio and its engines
 ├── scripts/setup.py       Clones the engines and prepares their environments and models (calls each engine's own scripts)
 ├── agent/                 For using the studio from AI agents (MCP server and skill; optional, not needed otherwise)
 ├── creator_agent/         The bundled creator agent (YUZU Creator Agent: drives the MCP through conversation; skills/ is CC BY-NC-SA)
@@ -839,7 +932,7 @@ h3-creator-studio/
 ## Credits
 
 - **This app**: © 2026 YUZUKI (ゆずき, GitHub: animede). Code under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
-- **[MiniMax-H3 / MiniMax-H3-Image](https://huggingface.co/MiniMaxAI)** (MiniMax): models for video, audio, stills and images. The model weights are under the MiniMax Community License (free for non-commercial use; commercial use allowed up to $20M annual revenue, credit required; check the official model cards). This app runs [Diffusers_minimax-h3](https://github.com/animede/Diffusers_minimax-h3) and [minimax-h3-image-server](https://github.com/animede/minimax-h3-image-server) as engines (Diffusers_minimax-h3 is Apache-2.0, minimax-h3-image-server is MIT).
+- **[MiniMax-H3 / MiniMax-H3-Image](https://huggingface.co/MiniMaxAI)** (MiniMax): models for video, audio, stills and images. The model weights follow their own licenses ([video](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE), [image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE)). Neither **may be used in the EU, the UK, South Korea or the USA**. Commercial products and services must show the model name on their screen. Prior authorization from MiniMax is needed for the video model when your products and services earn more than USD 20 million a year, and for the image model when your yearly revenue (affiliates included) exceeds USD 1 million **or when you offer it to other people as a service**, whatever the revenue. This is only a summary (checked 2026-12-28); read the originals before use. This app runs [Diffusers_minimax-h3](https://github.com/animede/Diffusers_minimax-h3) and [minimax-h3-image-server](https://github.com/animede/minimax-h3-image-server) as engines (Diffusers_minimax-h3 is Apache-2.0, minimax-h3-image-server is MIT).
 - **[ACE-Step](https://github.com/ace-step/ACE-Step)** (ACE Studio / StepFun): music model (MIT). The engine is [ACE-Step-1.5-fast](https://github.com/animede/ACE-Step-1.5-fast) (MIT).
 - **[ACE Music](https://acemusic.ai)** v1 Flash (optional music engine; used only when installed with setup --only acemusic): the weights are under the [ACE Music v1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE) (not Apache or MIT; see "ACE Music v1 Flash" above). The engine is [acemusic.cpp](https://github.com/ServeurpersoCom/acemusic.cpp) (MIT); the GGUF files are from [Serveurperso/ACE-Music-V1-Flash-GGUF](https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF).
 - **[AivisSpeech-Engine](https://github.com/Aivis-Project/AivisSpeech-Engine)** (Aivis Project): text-to-speech (LGPL-3.0; only called over HTTP as a separate process, not embedded). Voice models (aivm) follow their respective authors' terms.

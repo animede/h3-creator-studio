@@ -57,8 +57,8 @@ RUNNING = ("analyzing", "scripting", "generating", "assembling")
 STATES = (*RUNNING, "paused", "completed", "failed", "cancelled")
 # 段階の名前(ジョブの種類は "<接頭辞>.<段階>": MV は mv.analyze…、ショート動画は short.analyze…)→ 制作の状態・画面に出す名前。
 # plan(物語からシーンに割る)はショート動画だけ
-STAGE_STATE = {"analyze": "analyzing", "listen": "analyzing", "plan": "scripting", "script": "scripting", "scene": "generating", "assemble": "assembling"}
-STAGE_LABEL = {"analyze": "曲の分析", "listen": "曲を聞く処理", "plan": "シーン割り", "script": "演出の作成", "scene": "シーンの生成", "assemble": "結合"}
+STAGE_STATE = {"analyze": "analyzing", "listen": "analyzing", "plan": "scripting", "script": "scripting", "close": "generating", "scene": "generating", "assemble": "assembling"}
+STAGE_LABEL = {"analyze": "曲の分析", "listen": "曲を聞く処理", "plan": "シーン割り", "script": "演出の作成", "close": "文の書き直し", "scene": "シーンの生成", "assemble": "結合"}
 RESTART_MESSAGE = "管理役の再起動で一時停止しました"
 # 全体の進みの重み(シーンの生成が、ほぼ全部)。シーンは尺に比例して分ける
 WEIGHT_ANALYZE, WEIGHT_SCRIPT, WEIGHT_SCENES, WEIGHT_ASSEMBLE = 0.04, 0.03, 0.90, 0.03
@@ -253,7 +253,7 @@ def next_step(proj: dict) -> tuple:
 def step_of(job) -> tuple:
     """ジョブが受け持っていた段階(next_step と同じ形)。"""
     stage = job.kind.split(".", 1)[1]
-    return ("scene", job.params.get("scene")) if stage == "scene" else (stage,)
+    return (stage, job.params.get("scene")) if stage in ("scene", "close") else (stage,)
 
 
 class Director:
@@ -405,7 +405,8 @@ class Director:
                     render: bool = True, finish: str = None) -> dict:
         """シーン 1 つを作り直す。prompt を渡せばプロンプト全文を書き換え、direction を渡せば演出(LLM が書く部分)だけを書き換えて、
         公式の形と口・構図の規則は台本と同じに組み立て直す(エージェント向け。prompt とはどちらか一方)。seed を渡せばその seed にする。
-        どれも渡さなければ、別の絵になるよう seed を取り直す(prompt / direction だけ渡したときは、seed はそのまま)。
+        どれも渡さなければ、別の絵になるよう seed を取り直す(prompt / direction だけ渡したときは、seed はそのまま)。横倒しと分かったシーンは、
+        種類によっては文も書き直す(recloses。書き直すのは、生成の前に入る close のジョブ)。
         全シーンができたら、自動で結合し直す。
         render=False なら、書き換えてシーンを未生成に戻すだけで、生成は始めない(複数のシーンを直してから resume でまとめて生成する。
         エージェント向け)。制作が走っていなければ一時停止にする(走っていれば、順番が来たときに生成する)。"""
@@ -434,6 +435,9 @@ class Director:
             patch["direction"] = direction
         elif prompt is not None:
             patch["direction"] = ""      # 全文を直したら、保存してある演出はもう対応しない
+        patch["reclose"] = prompt is None and seed in (None, "") and (bool(scene.get("reclose")) or self.recloses(proj, scene))
+        if prompt is not None:           # 人が書いた文: 前の書き直しの覚えは使わない
+            patch.update(wide_direction="", focus="")
         if prompt is not None:
             prompt = str(prompt).strip()
             if not 1 <= len(prompt) <= PROMPT_MAX:
@@ -456,6 +460,10 @@ class Director:
                 self._set(pid, "paused", f"シーン {scene['index']} を直しました(再開すると生成します)")
             return self.view(pid)
         return self._start(pid)
+
+    def recloses(self, proj: dict, scene: dict) -> bool:
+        """横倒しだったこのシーンは、「やり直す」で文も書き直すか(ショート動画の景色だけのシーン。MV は人物が主役なので、しない)。"""
+        return False
 
     def script_warning(self, scenes: list) -> str:
         """台本についての警告(同じ演出が続く、など)を今のシーンから作り直す。種類ごとに決める(MV には無い)。"""
@@ -484,7 +492,7 @@ class Director:
             return self.view(pid)
         self.ledger.update_mv_project(pid, params_patch={"assembled": False}, scene_patches={scene["index"]: {
             **{key: take.get(key) for key in TAKE_FIELDS}, "take_id": take_id, "takes": takes,
-            "status": "done", "error": None, "face": None, "turned": None,       # 別のテイクなので、顔照合と向きの結果は無効
+            "status": "done", "error": None, "face": None, "turned": None, "reclose": False,       # 別のテイクなので、顔照合と向きの結果は無効
         }})
         # Selecting a take needs no new H3 job. Assemble only when all scenes are ready.
         if self._next_step(self._get(pid))[0] == "assemble":
@@ -548,7 +556,8 @@ class Director:
                 "assembled": bool(params.get("assembled")), "scenes": [self._scene_view(pid, s, job) for s in proj["scenes"]],
                 "job_id": job.id if job else None, "job_status": job.status if job else None,
                 "progress": self._progress(proj, job), "output": out,
-                "turn_check": self.scene_check.view(pid) if self.scene_check and params.get("check_turned") else None}
+                "turn_check": {**self.scene_check.view(pid), "reclose": any(self.recloses(proj, s) for s in proj["scenes"])}
+                if self.scene_check and params.get("check_turned") else None}
 
     def _summary(self, proj: dict) -> dict:
         params, job = proj["params"], self._inflight(proj["id"])
@@ -651,7 +660,7 @@ class Director:
                 self._submit(pid, "scene", scene=step[1])
             elif step[0] in STAGE_STATE:
                 self._set(pid, STAGE_STATE[step[0]], self.TEXT[step[0]])
-                self._submit(pid, step[0])
+                self._submit(pid, step[0], **({"scene": step[1]} if len(step) > 1 else {}))
             else:
                 if self.scene_check:       # 「確かめている」を先に立てる(画面が、確かめの始まる前の「完成」を読んで、更新をやめないように)
                     self.scene_check.start(pid)
@@ -724,7 +733,7 @@ class Director:
             self._set(pid, "paused", f"{label}が中止されたので一時停止しました")
 
 
-TAKE_FIELDS = ("clip", "thumb", "prompt", "direction", "seed", "elapsed_s", "peak_vram_gb")
+TAKE_FIELDS = ("clip", "thumb", "prompt", "direction", "wide_direction", "focus", "seed", "elapsed_s", "peak_vram_gb")
 
 
 def scene_take_id(scene: dict) -> Optional[str]:

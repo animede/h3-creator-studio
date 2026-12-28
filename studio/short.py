@@ -7,6 +7,7 @@ MV と同じ mv.Director で、ここの ShortDirector は、その種類ごと�
   speech(セリフあり。人物の画像が無ければ voiceover = 画面の外の声で、景色だけのシーン): short.analyze(読み上げを合成 → 文の切れ目で 5〜10 秒に束ねる)→ short.script → short.scene × N → short.assemble
   music(曲だけ)    : short.analyze(MV と同じ。Demucs で分離して曲を分ける)→ short.script → short.scene × N → short.assemble
   free(どちらも無し) : short.analyze(長さを置くだけ)→ short.plan(物語からシーンに割る)→ short.script → short.scene × N → short.assemble
+横倒しだったシーンの「やり直す」では、short.scene の前に short.close(文の書き直し)が入る。
 """
 import json
 import math
@@ -14,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from . import mv, shortscript
+from . import mv, mvscript, shortscript
 from .llm import LlmError
 from .mv import CHARACTER_MAX, Director, _clip, _number, _output, pick_song, resolve_format
 from .plan import sampling
@@ -30,7 +31,7 @@ LENGTH_MAX_S = 3600.0                           # 同じく最長(1 時間。シ
 STORY_MAX, NARRATION_MAX = 4000, 4000
 
 STAGE_LABEL = {**mv.STAGE_LABEL, "analyze": "音声の準備"}
-TEXT = {"analyze": "音声を準備します", "plan": "物語からシーンに分けます", "script": "演出を書きます", "assemble": "シーンを結合します",
+TEXT = {"analyze": "音声を準備します", "plan": "物語からシーンに分けます", "script": "演出を書きます", "close": "横倒しだったシーンの文を書き直します", "assemble": "シーンを結合します",
         "done": "ショート動画ができました"}
 PARAM_KEYS = ("kind", "story", "song_id", "narration", "speaker_id", "images", "length_s", "timeline", "voiceover", "aspect", "quality", "width", "height",
               "min_s", "max_s", "seed", "background_text", "style", "final_audio", "subtitles", "finish", "h3_config", "h3_look", "character", "character_source", "character_note", "title", "check_turned")
@@ -206,8 +207,9 @@ def make_scenes(plan_scenes: list, timeline: str, person: Optional[int] = None, 
 # ---- 次にやること ----
 
 def next_step(proj: dict) -> tuple:
-    """制作のデータから、次にやること: ("analyze",) / ("plan",) / ("script",) / ("scene", 番号) / ("assemble",) / ("done",)。
-    plan は free だけ(分析は長さを置くだけで、シーンは plan が作る)。"""
+    """制作のデータから、次にやること: ("analyze",) / ("plan",) / ("script",) / ("close", 番号) / ("scene", 番号) / ("assemble",) / ("done",)。
+    plan は free だけ(分析は長さを置くだけで、シーンは plan が作る)。close は、横倒しだったシーンを「やり直す」ときの文の書き直し(reclose の印)。
+    生成と分けて先に済ませるのは、LLM と動画のエンジンを同時に動かさないため(RAM の少ない PC で、メモリがあふれる)。"""
     params, scenes = proj["params"], proj["scenes"]
     if not params.get("analysis"):
         return ("analyze",)
@@ -215,9 +217,12 @@ def next_step(proj: dict) -> tuple:
         return ("plan",) if params.get("timeline") == "free" else ("analyze",)
     if any(not s.get("prompt") for s in scenes):
         return ("script",)
-    for s in sorted(scenes, key=lambda s: s["index"]):
-        if s["status"] != "done":
-            return ("scene", s["index"])
+    left = sorted((s for s in scenes if s["status"] != "done"), key=lambda s: s["index"])
+    for s in left:
+        if s.get("reclose"):
+            return ("close", s["index"])
+    if left:
+        return ("scene", left[0]["index"])
     if not params.get("assembled"):
         return ("assemble",)
     return ("done",)
@@ -238,6 +243,11 @@ class ShortDirector(Director):
 
     def rebuild_prompt(self, proj: dict, index: int, direction: str) -> str:
         return shortscript.rebuild_scene_prompt(proj["params"], proj["scenes"], index, direction)
+
+    def recloses(self, proj: dict, scene: dict) -> bool:
+        """横倒しだった景色だけのシーン: シードだけ変えても、ほとんど直らない。演出が残っていれば(= プロンプトの全文を人が書いていなければ)書き直す。"""
+        return (bool(scene.get("turned") and scene.get("direction")) and
+                shortscript.close_view_fits(mvscript.frame_kind(proj["params"]["width"], proj["params"]["height"]), scene.get("refs") or []))
 
     def script_warning(self, scenes: list) -> str:
         return shortscript.scenes_duplicate_warning(scenes)
