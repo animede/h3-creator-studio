@@ -429,6 +429,7 @@ dialog .actions { justify-content: flex-end; }
 .plan-wait { margin: 10px 0 0; }
 .plan-msg { margin: 10px 0 0; }
 .plan-win textarea { min-height: 0; }
+.plan-win .actions [data-p="cancel"] { margin-right: auto; }      /* 「閉じる」だけ左端に離す(生成と押し間違えない) */
 .plan-card { padding-top: 12px; border-top: 1px solid var(--line); }
 .plan-card[hidden] { display: none; }
 .plan-name { display: block; margin-bottom: 6px; }

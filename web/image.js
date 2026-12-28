@@ -166,15 +166,16 @@ const syncEnhance = wireEnhance({ tab: "image", ta: im("prompt"), btn: im("enh")
 
 const planWin = wirePlan({ kind: "image", btn: im("plan"), styles: im("style"),
   context: () => ({ prompt: im("prompt").value.trim(), shape: planShapeOf(+im("w").value, +im("h").value), style: im("style").value, steps: im("steps").value ? +im("steps").value : null }),
-  apply: (p) => {
+  apply: (p, go) => {
     const before = im("prompt").value;
     presetSet(im("prompt"), p.prompt);
     presetSet(im("w"), p.width);
     presetSet(im("h"), p.height);
     presetSet(im("style"), p.style);
     showMsg("");
-    syncEnhance.replaced(before, t("制作案を英語の文にして入れました。このまま「生成」で作れます。もっと細かく描かせたいときは、「プロンプト強化」を押してください"));
-  } });
+    syncEnhance.replaced(before, go ? t("制作案を英語の文にして入れました") : t("制作案を英語の文にして入れました。このまま「生成」で作れます。もっと細かく描かせたいときは、「プロンプト強化」を押してください"));
+  },
+  start: { blocked: () => (im("go").disabled ? planBusy() : ""), run: generate } });
 
 // ---- 入力をクリア: プロンプト・参照画像を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
 // 右側のギャラリー・実行中の生成は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

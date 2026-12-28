@@ -98,7 +98,10 @@ class MakeTest(unittest.TestCase):
                 ja, en = make(kind, "海辺")[1], make(kind, "a beach at dawn")[1]
                 self.assertIn(P.language("海辺"), ja.system)
                 self.assertIn(P.language("a beach at dawn"), en.system)
-                self.assertNotRegex(ja.system, r"\{(?:lang|extra|genres|about|field|how|where|what|one)\}")
+                self.assertNotRegex(ja.system + en.system, r"\{(?:lang|extra|genres|about|field|how|where|what|one|example_\w+)\}")
+                if kind == "music":                                              # 見本も、希望と同じ言語で見せる
+                    self.assertIn("卒業式のあと", ja.system)
+                    self.assertNotIn("卒業式のあと", en.system)
                 self.assertEqual(ja.user, "海辺")
                 again = {make(kind, "海辺", take=i)[1].system for i in range(1, len(K.TAKES[kind]) + 1)}
                 self.assertEqual(len(again | {ja.system}), len(K.TAKES[kind]) + 1)       # 押すたびに違う頼み方
@@ -120,6 +123,21 @@ class MakeTest(unittest.TestCase):
         self.assertEqual(ask("猫", "A cat."), "A cat.")
         with self.assertRaises(P.PlanError):
             ask("猫", "")
+
+    def test_anime_picture_asks_for_light_and_detail(self):
+        ask = lambda scene, style, *replies: asyncio.run(K.image_prompt(FakeChat(*replies), scene, style))
+        vivid, pale = K.ANIME_FINISH[False], K.ANIME_FINISH[True]
+        self.assertEqual(ask("夕焼けの屋上", "anime", "A rooftop at sunset."), f"A rooftop at sunset. {vivid}")
+        self.assertEqual(ask("a rooftop", "anime"), f"a rooftop {vivid}")
+        self.assertEqual(ask(f"a rooftop {vivid}", "anime"), f"a rooftop {vivid}")        # 二重に足さない
+        self.assertEqual(ask("パステルカラーの部屋", "anime", "A room."), f"A room. {pale}")
+        for style in ("none", "real", "watercolor", ""):
+            self.assertEqual(ask("a rooftop", style), "a rooftop")
+        for scene in ("白い背景に女の子の顔", "背景は無地で、猫", "猫のアイコン", "背景なしの剣", "a cat on a plain white background", "a cat, simple background", "a cat icon"):
+            self.assertEqual(ask(scene, "anime", "A cat."), scene if scene.isascii() else "A cat.", scene)
+        self.assertEqual(ask("女の子の顔", "anime", "A face against a white background."), "A face against a white background.")
+        for scene in ("無地のシャツの男", "背景に白い雲", "白い犬と背景の山", "a white dog in the background"):
+            self.assertIn(vivid, ask(scene, "anime", "A picture."), scene)
 
 
 class SameAsTheScreenTest(unittest.TestCase):
@@ -145,6 +163,7 @@ class SizeTest(unittest.TestCase):
             self.assertEqual([s["key"] for s in big], ["fast", "standard", "high"])
             for s in big:
                 self.assertFalse(s["width"] % 64 or s["height"] % 64)
+                self.assertLess(s["width"] * s["height"], 1.9e6)          # これより大きいと、アニメの絵が平らになる
                 self.assertEqual(shape, "square" if s["width"] == s["height"] else "landscape" if s["width"] > s["height"] else "portrait")
 
     def test_project_sizes_are_accepted(self):

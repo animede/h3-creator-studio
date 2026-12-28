@@ -204,7 +204,8 @@ Makes images with MiniMax-H3-Image. Choose the mode with the two buttons at the 
 
 In T2I mode, press **Plan it for me** above the prompt and write a short wish to get a plan for one image: a description, the shape, the style, and sizes with the expected time. It works like the [video plan](#video-plan-from-a-short-wish).
 
-- Sizes for a portrait image are Fast 576×1024 / Standard 768×1344 / Fine 1152×2048. **Fine** is offered only on GPUs with 14GB of VRAM or more.
+- Sizes for a portrait image are Fast 576×1024 / Standard 768×1344 / Fine 1024×1792. **Fine** is offered only on GPUs with 14GB of VRAM or more. Anime pictures made larger than this tend to come out with flat colors; to go bigger, upscale the finished image.
+- With the **Anime** style, one sentence asking for light, shadow and a detailed background ("Anime key visual …") is added at the end of the description. Delete it from the prompt box if you don't want it. It is not added for wishes such as a white background, an icon, a logo or line art.
 - The expected time is worked out from **the images made on this PC**. Until you have made one, no time is shown.
 - The description is turned into English before it goes into the prompt box. Words to be drawn in the picture (such as a shop sign) stay in their own language.
 - The button is hidden in edit mode.
@@ -305,8 +306,10 @@ Makes videos with audio using MiniMax-H3. Choose the mode with the four buttons 
 - Shape, length and style are read only from what your wish says. Anything you didn't write keeps the current setting of the tab. Occasionally it gets one wrong, such as reading "an oil painting exhibition" as the oil painting style, so check before using the plan.
 - The size is calculated so that this GPU does not run out of memory (Standard is up to 576×1024 / 1024×576 / 768×768). Longer clips get smaller. A 10-second portrait clip on an 8GB GPU is 416×704.
 - **Another plan** gives a different scene with another camera and light. The shape, length and style you changed are kept.
-- **Use this plan** fills in the prompt, resolution, length and visual style. The scene is written in **English** first, which the video engine follows better (Japanese text often shows up on the picture like subtitles; spoken lines stay in their own language). It does not start generating. **Undo** brings the previous text back. You can generate right away. For more detail in the speech and sound, press **Enhance prompt** below the text box next (it is not in the pop-up).
+- **Fill in the form** fills in the prompt, resolution, length and visual style. The scene is written in **English** first, which the video engine follows better (Japanese text often shows up on the picture like subtitles; spoken lines stay in their own language). It does not start generating. **Undo** brings the previous text back. You can generate right away. For more detail in the speech and sound, press **Enhance prompt** below the text box next (it is not in the pop-up).
+- **Generate with this plan** fills in the form and then starts generating, the same as pressing the tab's own **Generate** button. If something is missing (a reference image, for example) or this tab is already generating, it tells you why and does not start. The image, song, music video and short video plans work the same way.
 - Portrait videos of wide scenery such as a beach sometimes come out turned 90 degrees on their side (a habit of the video engine; it happens with **Enhance prompt** too). The plan writes the prompt in an order and wording that makes this much less likely. If you add to the text yourself, avoid saying where things sit in the picture ("at the bottom", "in the upper part") and sideways movement ("runs along the beach"). If it still happens, generate again (the seed changes) or try **Another plan**.
+- Press **Close** (or the × at the top right, or Esc) to back out. The form stays as it was and nothing is generated, even while the English prompt is being written. The plan is still there when you open the pop-up again.
 - You can close the pop-up while it is thinking. Open it again to see the result. While something is generating, the LLM runs on the CPU and takes longer.
 - One clip is up to 15 seconds. For longer videos, use the Short Video or Music Video tab. The button is hidden for still images.
 
@@ -408,7 +411,7 @@ Makes songs with ACE-Step. Choose one of two options under **Mode** (作り方) 
 
 In Simple mode, press **Plan it for me** below the mode switch and write something like "a ballad for a friend who is graduating, female vocal, 2 minutes". You get a theme, genre, mood, vocals, vocal language, length and the expected time.
 
-- Unlike Auto, you can look at the plan and change it before generating. **Use this plan** fills in the Simple mode fields.
+- Unlike Auto, you can look at the plan and change it before generating. **Fill in the form** puts it in the Simple mode fields. **Generate with this plan** goes straight on to make the song, and the AI writes the lyrics.
 - Phrases such as "instrumental", "in Korean" or "1 minute" are followed as written. If you don't mention the language or the length, the current setting is kept.
 - If you ask for a sound that has no chip, such as "city pop with shamisen", your words go into **✎ Write freely** as they are.
 - The length becomes the closest one available (5 minutes → 240 seconds).
@@ -499,7 +502,7 @@ Press **Plan it for me** at the top and write something like "singing in a rainy
 
 - Add the song first and the plan follows its theme, with the expected time. You can also plan without a song (the time is unknown until the song's length is known).
 - The plan does not describe the main character's face or clothes, because the character image decides them.
-- Once the song and the character image are in, press **Make music video**. **Undo** below the button restores the previous settings.
+- Once the song and the character image are in, press **Make music video**. If they are in before you plan, **Generate with this plan** starts it right away. **Undo** below the button restores the previous settings.
 
 ### Inputs
 
@@ -706,6 +709,7 @@ Makes a short video with a story from story text. It works like the Music Video 
 Press **Plan it for me** above the story and write something like "a lonely robot grows a flower, vertical, 1 minute". You get a story, aspect ratio, length, style, and quality levels with **the expected time of the whole video**.
 
 - If you ask for a narration, or tick **Also write a narration**, the AI also writes one that fits the requested length after you use the plan (up to about 2 minutes; add to it for more). Pick a voice before you start. The final length is set by the reading.
+- With a narration, **Generate with this plan** waits until it is written and then starts. It uses the voice selected in the voice field (your last choice, or the first in the list) and shows its name below the button. Press **Undo** while waiting to stop it from starting.
 - If a song or a narration is already in place, it decides the length, so the length cannot be changed.
 - The length starts at 30 seconds. For shorter clips, use the Video tab.
 

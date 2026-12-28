@@ -603,7 +603,7 @@
   // ---- 制作案(web/plan.js) ----
 
   // 案を欄に入れる。前の歌詞とキャプションは、前のテーマのものなので外す(「元に戻す」で全部戻る)
-  function applyPlan(p) {
+  function applyPlan(p, go) {
     const before = { ...getPresetValues(), caption: "" }, raw = { theme: mu("theme").value, lyrics: mu("lyrics").value, caption: mu("caption").value, note: mu("lyrics-note").textContent, edited: captionEdited };
     const put = (v) => {
       mu("theme").value = v.theme;
@@ -617,7 +617,7 @@
     put({ theme: p.theme, lyrics: "", caption: "", note: "", edited: false });
     showMsg("");
     const dropped = raw.lyrics.trim() || raw.caption.trim();
-    return { note: (p.instrumental ? t("制作案を入れました。このまま「生成」で作れます") : t("制作案を入れました。このまま「生成」で作れます(歌詞は、そのとき AI が書きます)。先に歌詞を見たいときは「作詞する」を押してください"))
+    return { note: (go ? t("制作案を入れました") : p.instrumental ? t("制作案を入れました。このまま「生成」で作れます") : t("制作案を入れました。このまま「生成」で作れます(歌詞は、そのとき AI が書きます)。先に歌詞を見たいときは「作詞する」を押してください"))
       + (dropped ? t("。前の歌詞とキャプションは外しました") : ""), undo: () => { applyPresetValues(before); put(raw); } };
   }
 
@@ -627,7 +627,8 @@
       lang: () => optionsOf(mu("lang")), dur: () => optionsOf(mu("dur")) },
     context: () => ({ prompt: "", lang: mu("lang").value, dur: mu("dur").value, inst: inst(), mood, vocal,
       model: advanced().model || "", steps: advanced().steps ?? null, count: +mu("batch").value || 1 }),
-    apply: applyPlan });
+    apply: applyPlan,
+    start: { blocked: () => (mu("go").disabled ? planBusy() : ""), run: generate } });
 
   const tracker = createTracker("music", { setBusy, showMsg, onJob });
   wirePresets({ tab: "music", box: mu("presets"), get: getPresetValues, apply: applyPresetValues });

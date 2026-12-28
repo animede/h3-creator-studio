@@ -23,6 +23,7 @@
   let refreshFinish = () => {};            // 仕上がりの欄の出し入れ(参照画像の有無で変わる。下の wireFinish で差し替える)
   let tools = { available: true, hint: null };
   let creating = false, qualityTouched = false, charFor = null;      // charFor: 人物の説明を入れた(自動で入れた)画像の ID
+  let narrSeq = 0;                         // ナレーションの頼みごとの番号(待っている間に制作案を「元に戻す」と、答えは入れない)
   let clears = 0;                          // 「入力をクリア」を押した回数(待っている自動の文が、消したあとの欄に入らないように)
   const api = apiJson;      // JSON の API(web/project.js)
 
@@ -219,20 +220,22 @@
   }
   sh("char-go").onclick = describeImage;
 
-  // seconds: 読み上げをこの長さくらいにする(制作案で「1 分、ナレーション付き」のとき)。無ければ 3〜8 文
+  // seconds: 読み上げをこの長さくらいにする(制作案で「1 分、ナレーション付き」のとき)。無ければ 3〜8 文。欄に入れたら true
   async function describeNarration(seconds = null) {
     const story = sh("story").value.trim();
-    if (!story || busy.narr) return;
-    const gen = clears;                      // 待っている間に「入力をクリア」を押されたら、答えは入れない
+    if (!story || busy.narr) return false;
+    const gen = clears, mine = ++narrSeq;     // 待っている間に「入力をクリア」や、制作案の「元に戻す」を押されたら、答えは入れない
     showMsg("");
     setNote("narr", "");
     const stop = startBusy("narr", () => t("ナレーションを考えています…"));
     try {
       const js = await api("/api/short/describe/narration", "POST", { story, song_id: song ? song.id : "", seconds });
-      if (gen !== clears || !putAuto(sh("narr"), js.text)) return;
+      if (gen !== clears || mine !== narrSeq || !putAuto(sh("narr"), js.text)) return false;
       setNote("narr", t("物語から作りました。確かめて、直してから作れます"));
+      return true;
     } catch (e) {
       showMsg(t("ナレーションを作れませんでした: {error}", { error: e.message || e }));
+      return false;
     } finally {
       stop();
     }
@@ -241,16 +244,19 @@
 
   // ---- 入力: 話者(AivisSpeech。動画タブの TTS と同じ一覧。セリフを入れたときに読み込む) ----
 
-  let speakers = null, speakersLoading = false, speakersFailed = false, pendingSpeaker = null;
+  let speakers = null, speakersLoading = null, speakersFailed = false, pendingSpeaker = null;
 
   function setSpeakerNote(text) {
     sh("speaker-note").hidden = !text;
     sh("speaker-note").textContent = text || "";
   }
 
-  async function loadSpeakers() {
-    if (speakers || speakersLoading) return;
-    speakersLoading = true;
+  // 読んでいる最中にもう一度呼ばれたら、同じ読み込みの終わりを待たせる
+  function loadSpeakers() {
+    if (speakers) return Promise.resolve();
+    return speakersLoading || (speakersLoading = readSpeakers());
+  }
+  async function readSpeakers() {
     speakersFailed = false;
     setSpeakerNote(t("話者を読み込んでいます(AivisSpeech が止まっていれば起動します)…"));
     try {
@@ -272,7 +278,7 @@
       speakersFailed = true;
       setSpeakerNote(t("話者を取得できません: {error}(話者の欄を押すと読み直します)", { error: e.message || e }));
     } finally {
-      speakersLoading = false;
+      speakersLoading = null;
     }
   }
   sh("speaker").addEventListener("focus", () => { speakersFailed = false; loadSpeakers(); });
@@ -363,17 +369,21 @@
 
   // ---- 作る ----
 
+  // シーンの長さの欄がおかしいときの案内(よければ "")
+  const badRange = () => (+sh("min").value >= 5 && +sh("max").value <= 10 && +sh("min").value <= +sh("max").value ? "" : t("シーンの長さは 5〜10 秒で、最短は最長以下にしてください"));
+
+  // 始められたら true
   async function generate() {
     const tl = timeline();
     const story = sh("story").value.trim(), narration = sh("narr").value.trim();
-    if (!story && !song && !narration) { showMsg(t("物語・映像のイメージを書いてください(曲もセリフも無いときは必須です)")); return; }
-    if (narration && !speakers) { speakersFailed = false; loadSpeakers(); showMsg(t("話者の一覧を読めていません。読み込んでから、話者を選んでください")); return; }      // 読めていなければ読み直す
-    if (narration && !sh("speaker").value) { showMsg(t("セリフを読み上げる話者を選んでください")); return; }
-    const min = +sh("min").value, max = +sh("max").value;
-    if (!(min >= 5 && max <= 10 && min <= max)) { showMsg(t("シーンの長さは 5〜10 秒で、最短は最長以下にしてください")); return; }
+    if (!story && !song && !narration) { showMsg(t("物語・映像のイメージを書いてください(曲もセリフも無いときは必須です)")); return false; }
+    if (narration && !speakers) { speakersFailed = false; loadSpeakers(); showMsg(t("話者の一覧を読めていません。読み込んでから、話者を選んでください")); return false; }      // 読めていなければ読み直す
+    if (narration && !sh("speaker").value) { showMsg(t("セリフを読み上げる話者を選んでください")); return false; }
+    const min = +sh("min").value, max = +sh("max").value, bad = badRange();
+    if (bad) { showMsg(bad); return false; }
     const length = +sh("length").value;
-    if (tl === "free" && !(length >= LENGTH_MIN && length <= LENGTH_MAX)) { showMsg(t("長さは {min}〜{max} 秒で指定してください", { min: LENGTH_MIN, max: LENGTH_MAX })); return; }
-    if (tl === "music" && !tools.available) { showMsg(tools.hint || t("曲の分析に必要な道具が見つかりません")); return; }
+    if (tl === "free" && !(length >= LENGTH_MIN && length <= LENGTH_MAX)) { showMsg(t("長さは {min}〜{max} 秒で指定してください", { min: LENGTH_MIN, max: LENGTH_MAX })); return false; }
+    if (tl === "music" && !tools.available) { showMsg(tools.hint || t("曲の分析に必要な道具が見つかりません")); return false; }
     const seed = sh("random").checked || sh("seed").value === "" ? null : parseInt(sh("seed").value, 10);
     showMsg("");
     creating = true;
@@ -386,8 +396,10 @@
         background_text: sh("bgtext").value, style: sh("style").value, finish: finishValue(), final_audio: sh("final").value, subtitles: sh("subs").checked };
       const js = await createWithFaceGate("/api/short", body);
       await select(js.id);
+      return true;
     } catch (e) {
       showMsg(t("ショート動画を始められませんでした: {error}", { error: e.message || e }));
+      return false;
     } finally {
       creating = false;
       updateGo();
@@ -398,7 +410,8 @@
   // ---- 制作案(web/plan.js) ----
 
   // 案を欄に入れる。前の物語から自動で作ったナレーションは外す(自分で書いたセリフは残す)。ナレーションも書くなら、続けて「物語から作る」を動かす
-  function applyPlan(p) {
+  // (go = 続けて生成するときは、runPlan が動かして、書き終わるのを待つ)
+  function applyPlan(p, go) {
     const before = getPresetValues(), story = sh("story").value, narr = sh("narr").value, auto = sh("narr").dataset.auto || "";
     presetSet(sh("story"), p.story);
     applyPresetValues({ aspect: p.aspect, quality: p.quality, style: p.style, length_s: p.length });
@@ -406,16 +419,36 @@
     setNote("narr", "");
     changed();
     showMsg("");
-    if (p.voice) describeNarration(p.length);
-    return { note: p.voice ? t("制作案を入れました。ナレーションができたら、話者を選んで「ショート動画を作る」を押してください(長さは読み上げで決まります)") + (p.length > NARRATION_AUTO_MAX_S ? t("。AI が書くナレーションは 2 分くらいまでなので、もっと長くするなら書き足してください") : "") : t("制作案を入れました。このまま「ショート動画を作る」で作れます"),
-      undo: () => { applyPresetValues(before); presetSet(sh("story"), story); sh("narr").value = narr; sh("narr").dataset.auto = auto; setNote("narr", ""); changed(); } };
+    if (p.voice && !go) describeNarration(p.length);
+    return { note: go ? (p.voice ? t("制作案を入れました。ナレーションができたら、続けて作り始めます") : t("制作案を入れました")) : p.voice ? t("制作案を入れました。ナレーションができたら、話者を選んで「ショート動画を作る」を押してください(長さは読み上げで決まります)") + (p.length > NARRATION_AUTO_MAX_S ? t("。AI が書くナレーションは 2 分くらいまでなので、もっと長くするなら書き足してください") : "") : t("制作案を入れました。このまま「ショート動画を作る」で作れます"),
+      undo: () => { narrSeq++; applyPresetValues(before); presetSet(sh("story"), story); sh("narr").value = narr; sh("narr").dataset.auto = auto; setNote("narr", ""); changed(); } };
+  }
+
+  // 「この案で生成する」: ナレーションも書くなら、書き終えて話者の一覧を読んでから始める。待っている間は「ショート動画を作る」を押せなくする(二重に作らない)
+  async function runPlan(p, alive) {
+    if (p.voice) {
+      creating = true;
+      updateGo();
+      let written = false;
+      try {
+        written = await describeNarration(p.length);
+        if (written && alive()) await loadSpeakers();
+      } finally {
+        creating = false;
+        updateGo();
+      }
+      if (!written || !alive()) return t("制作案を入れました。生成は始めていません");
+    }
+    if (!(await generate())) return t("制作案を入れました。生成は始めていません");
+    return p.voice ? t("制作案を入れました。話者は「{name}」です", { name: sh("speaker").selectedOptions[0].textContent }) : "";
   }
 
   const planWin = wirePlan({ kind: "short", btn: sh("plan"), styles: sh("style"),
     context: () => ({ prompt: sh("story").value.trim(), shape: planShapeOf(...videoSize(sh("aspect").value, sh("quality").value, sh("cw").value, sh("ch").value)), aspect: customSize() ? "" : sh("aspect").value,
       quality: sh("quality").value, min_s: +sh("min").value || 5, max_s: +sh("max").value || 10, mode: images.length ? "ref2va" : "t2va", images: images.length, finish: finishValue(), style: sh("style").value,
-      seconds: timeline() === "free" ? null : expectedSeconds() || null, length: +sh("length").value || 60, about: song ? String((song.params && (song.params.theme || song.params.caption)) || "") : "" }),
-    apply: applyPlan });
+      seconds: timeline() === "free" ? null : expectedSeconds() || null, length: +sh("length").value || 60, narr_max: NARRATION_AUTO_MAX_S, about: song ? String((song.params && (song.params.theme || song.params.caption)) || "") : "" }),
+    apply: applyPlan,
+    start: { blocked: () => (creating ? planBusy() : busy.narr ? t("ナレーションを書いている途中です。終わってから、もう一度押してください") : badRange()), run: runPlan } });
 
   // ---- 入力をクリア: 物語・曲・セリフ・参照画像・人物の説明を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 右側の制作は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

@@ -288,9 +288,18 @@
     vd("stop").disabled = !busy;
   }
 
+  // 作り方に要る素材が足りないときの案内(足りていれば "")
+  function lack() {
+    if (mode === "fl2va" && !frames.first && !frames.last) return t("最初のフレームか最後のフレームの画像を入れてください");
+    if (mode === "ref2va" && !refs.length) return t("参照を 1 つ以上入れてください(画像・動画・音声)");
+    return "";
+  }
+
   function generate() {
     const prompt = vd("prompt").value.trim();
     if (!prompt) { showMsg(t("プロンプトを入力してください")); vd("prompt").focus(); return; }
+    const missing = lack();
+    if (missing) { showMsg(missing); return; }
     const params = { prompt, resolution: vd("res").value, style: vd("style").value,
       seed: vd("random").checked || vd("seed").value === "" ? null : parseInt(vd("seed").value, 10) };
     let kind;
@@ -302,12 +311,10 @@
       params.seconds = +vd("secs").value;
       if (mode === "t2va") kind = "h3.t2va";
       else if (mode === "fl2va") {
-        if (!frames.first && !frames.last) { showMsg(t("最初のフレームか最後のフレームの画像を入れてください")); return; }
         kind = "h3.fl2va";
         params.first_image = frames.first ? frames.first.id : null;
         params.last_image = frames.last ? frames.last.id : null;
       } else {
-        if (!refs.length) { showMsg(t("参照を 1 つ以上入れてください(画像・動画・音声)")); return; }
         kind = "h3.ref2va";
         params.references = refs.map((r) => r.id);
         if (!vd("match-fld").hidden && vd("match").checked) params.seconds = 0;
@@ -351,15 +358,16 @@
         seconds: (audio && audio.duration_s) || +vd("secs").value, style: vd("style").value, images: ref ? count("image") : 0, videos: ref ? count("video") : 0,
         refs: ref ? count("image") + count("video") > 0 : mode === "fl2va" && !!(frames.first || frames.last), finish: vd("finish-fld").hidden ? null : vd("finish").value };
     },
-    apply: (p) => {
+    apply: (p, go) => {
       const before = vd("prompt").value;
       presetSet(vd("prompt"), p.prompt);
       pickRes(`${p.width}x${p.height}`);
       if (p.seconds) presetSet(vd("secs"), p.seconds);
       presetSet(vd("style"), p.style);
       showMsg("");
-      syncEnhance.replaced(before, t("制作案を英語の文にして入れました。このまま「生成」で作れます。セリフや音をもっと詳しくするなら、入力欄の下の「プロンプト強化」を押してください"));
-    } });
+      syncEnhance.replaced(before, go ? t("制作案を英語の文にして入れました") : t("制作案を英語の文にして入れました。このまま「生成」で作れます。セリフや音をもっと詳しくするなら、入力欄の下の「プロンプト強化」を押してください"));
+    },
+    start: { blocked: () => (vd("go").disabled ? planBusy() : lack()), run: generate } });
 
   // ---- 入力をクリア: プロンプト・フレーム・参照・読み上げの文を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 作ったもの(ギャラリー・生成中のジョブ)は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

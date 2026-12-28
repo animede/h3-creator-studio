@@ -274,6 +274,7 @@ class PlanPromptIn(BaseModel):
     shape: Literal["portrait", "landscape", "square"] = "square"
     refs: bool = False
     kind: Literal["video", "image"] = "video"
+    style: str = Field("", max_length=40)        # 画像: 画風の id(アニメのとき、仕上がりの一言を足す)
 
 
 @app.post("/api/plan/prompt")
@@ -281,7 +282,7 @@ async def api_plan_prompt(body: PlanPromptIn):
     """案の場面の文を、動画・画像の生成に渡す英語の文 {prompt} にする(日本語のまま渡すと、H3 がその文を字幕のように描くことが多い)。"""
     try:
         if body.kind == "image":
-            return {"prompt": await plankinds.image_prompt(app.state.llm.chat, body.scene)}
+            return {"prompt": await plankinds.image_prompt(app.state.llm.chat, body.scene, body.style)}
         return {"prompt": await plan_mod.to_prompt(app.state.llm.chat, body.scene, body.shape, body.refs)}
     except plan_mod.PlanError as e:
         raise HTTPException(400, str(e))

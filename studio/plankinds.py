@@ -17,10 +17,11 @@ KINDS = ("image", "music", "mv", "short")
 ABOUT_MAX = 600                             # 曲の情報(テーマ・キャプション・ジャンル)を LLM に見せる長さ
 SHORT_MIN_S, SHORT_MAX_S = 30, 3600         # ショート動画の長さ(short.py の LENGTH_MIN_S / LENGTH_MAX_S)
 
-# 画像の大きさ。標準は画像タブの一覧と同じ。きれいは VRAM 14GB 以上(12GB 級までは 1024×1024 前後が無難。docs/USAGE.md)
-IMAGE_SIZES = {"portrait": {"fast": (576, 1024), "standard": (768, 1344), "high": (1152, 2048)},
-               "landscape": {"fast": (1024, 576), "standard": (1344, 768), "high": (2048, 1152)},
-               "square": {"fast": (768, 768), "standard": (1024, 1024), "high": (1536, 1536)}}
+# 画像の大きさ。標準は画像タブの一覧と同じ。きれいは VRAM 14GB 以上(12GB 級までは 1024×1024 前後が無難。docs/USAGE.md)。
+# これより大きいと(1152×2048 など)、アニメの絵が平らな塗りになる(docs/SPEC.md)
+IMAGE_SIZES = {"portrait": {"fast": (576, 1024), "standard": (768, 1344), "high": (1024, 1792)},
+               "landscape": {"fast": (1024, 576), "standard": (1344, 768), "high": (1792, 1024)},
+               "square": {"fast": (768, 768), "standard": (1024, 1024), "high": (1344, 1344)}}
 IMAGE_HIGH_MIB = 14000
 
 # 音楽タブのチップ・欄と同じ値(web/music.js の GENRES・MOODS・VOCALS、index.html の mu-lang・mu-dur。tests/test_plankinds.py が照らし合わせる)
@@ -73,7 +74,9 @@ MUSIC_SYSTEM = HEAD.format(what="曲づくり", one="1 曲") + """- theme: 曲�
 - seconds_words: 曲の長さを言った言葉(例: 1分、90秒)。無ければ ""。
 - seconds: その秒数(1分=60、1分半=90、2分=120)。seconds_words が "" なら 0。
 {extra}
-例: 希望「卒業する友だちに贈る曲」→ {"theme":"卒業式のあと、校門で友だちに手を振る","genre":"J-POP","mood":"bittersweet and sad","vocal_words":"","vocal":"none","seconds_words":"","seconds":0}"""
+例: 希望「{example_wish}」→ {"theme":"{example_theme}","genre":"J-POP","mood":"bittersweet and sad","vocal_words":"","vocal":"none","seconds_words":"","seconds":0}"""
+# 曲の見本。英語の希望に日本語の見本を見せると、E4B はテーマを日本語で書く(2026-12-28)
+MUSIC_EXAMPLE = {True: ("卒業する友だちに贈る曲", "卒業式のあと、校門で友だちに手を振る"), False: ("a song for a friend who is graduating", "waving goodbye to a friend at the school gate")}
 
 MV_SYSTEM = HEAD.format(what="ミュージックビデオ(MV)づくり", one="1 本の MV") + SHAPE_RULE + STYLE_RULE + """- title: どんな MV かを、{lang}で 20 文字くらいで。
 - concept: MV の世界観を、{lang}で 3〜4 文。場所(2〜3 か所)、時間と光、色あい、出てくる物、始まりから終わりへの変わり方を具体的に書く。利用者が書いた物・場所・出来事は必ず入れ、変えない。主役は「主人公」と書き、顔・髪・服は書かない(画像を別に渡している)。画面の向き・使い道・画風・秒数は書かない。
@@ -153,6 +156,9 @@ async def make(chat: Chat, kind: str, wish: str, *, take: int = 0, about: str = 
     extra = (ABOUT_LINE.format(about=about) if about and kind in ("mv", "short") else "") + (
         TAKE_LINE.format(field=TEXT[kind], how=TAKES[kind][(take - 1) % len(TAKES[kind])]) if take > 0 else "")
     system = SYSTEMS[kind].replace("{lang}", plan.language(wish)).replace("{extra}", extra).replace("{genres}", "、".join(names))
+    if kind == "music":
+        for name, value in zip(("{example_wish}", "{example_theme}"), MUSIC_EXAMPLE[plan.language(wish) == "日本語"]):
+            system = system.replace(name, value)
     js = plan.parse(await chat(system, wish, 1000, 0.8 if take > 0 else 0.3, plan.sampling(kind, schema(kind, names))), TEXT[kind])
     text = str(js[TEXT[kind]]).strip()
     out = {"title": re.sub(r"\s+", " ", str(js.get("title") or (text if kind == "music" else ""))).strip()[:40], "text": text, "note": ""}
@@ -182,10 +188,23 @@ Output only the prompt: 2 to 4 plain sentences describing one still picture, no 
 """
 
 
-async def image_prompt(chat: Chat, scene: str) -> str:
-    """画像の案の本文を、生成に渡す英語の文にする。もともと英語なら、そのまま返す。"""
+# アニメの画風(平らな塗りの指示が付く)は、内容だけの短い文だと、影も背景も省いた絵になりやすい。光と背景の細かさを頼む一言を足す(2026-12-28、docs/SPEC.md)
+ANIME_FINISH = {False: "Anime key visual with rich light and shadow, glowing rim light, vivid colors and a highly detailed background.",
+                True: "Anime key visual with soft light and shadow and a highly detailed background."}      # True: 淡い色・白黒の希望
+# 背景を描かない絵には足さない(アイコンでは、顔つきまで変わった)
+_PLAIN = re.compile(r"(?:白い?|黒い?|無地の|単色の|透明な?|シンプルな|何もない)背景|背景(?:は|が|を)?(?:白|黒|無地|単色|透明|シンプル|なし|無し)|背景の(?:ない|無い)|アイコン|ロゴ|線画|塗り絵|スタンプ|ステッカー"
+                    r"|\b(?:white|black|plain|solid|simple|blank|transparent|empty)(?: \w+)? background|\bbackground is (?:plain|white|black|blank)|\b(?:icon|logo|sticker|line art|coloring page)\b", re.I)
+_PALE = re.compile(r"淡い|淡く|パステル|くすんだ|モノクロ|白黒|セピア|\b(?:pale|pastel|muted|monochrome|black.and.white|sepia)\b", re.I)
+
+
+async def image_prompt(chat: Chat, scene: str, style: str = "") -> str:
+    """画像の案の本文を、生成に渡す英語の文にする。もともと英語なら、訳さない。アニメの画風では、仕上がりの一言を足す。"""
     scene = plan.check_scene(scene)
-    return scene if scene.isascii() else await plan.to_english(chat, IMAGE_PROMPT_SYSTEM, scene)
+    text = scene if scene.isascii() else await plan.to_english(chat, IMAGE_PROMPT_SYSTEM, scene)
+    if style != "anime" or _PLAIN.search(scene) or _PLAIN.search(text):
+        return text
+    finish = ANIME_FINISH[bool(_PALE.search(scene) or _PALE.search(text))]
+    return text if finish in text else f"{text.rstrip()} {finish}"
 
 
 # ---- 大きさ ----

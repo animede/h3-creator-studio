@@ -274,7 +274,7 @@ const SELECTS = ["style", "genre", "mood", "vocal", "lang", "dur", "lipsync"];
 // ひな形を写すたびに、新しい部品の組を作る(タブごとに別の状態になる)
 const makeWin = () => {
   const win = new Node("dialog"), n = { win };
-  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "again", "use", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
+  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "again", "use", "make", "quit", "cancel", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
   n.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
   n.secs.value = "5";
   win.parts = n;
@@ -298,12 +298,16 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
 (async () => {
   let cur = { prompt: "", mode: "t2va", shape: "square", seconds: 5, locked: false, style: "none", refs: false, images: 0, videos: 0, finish: null };
   const applied = [], btn = button(), styles = { options: [{ value: "none", textContent: "なし" }, { value: "anime", textContent: "アニメ" }] };
-  const win = ctx.wire({ kind: "video", btn, styles, context: () => cur, apply: (p) => { applied.push(JSON.parse(JSON.stringify(p))); } }), nodes = wins[0];
+  let blocked = "";
+  const made = [], start = { blocked: () => blocked, run: (p) => { made.push(JSON.parse(JSON.stringify(p))); } };
+  const win = ctx.wire({ kind: "video", btn, styles, context: () => cur, start, apply: (p, go) => { applied.push(JSON.parse(JSON.stringify(p))); assert.strictEqual(!!go, nodes.going); } }), nodes = wins[0];
+  nodes.going = false;
 
   // 開くだけでは LLM を呼ばない。タブに書いた短い文は、希望の欄に写る
   cur.prompt = "雨の街、縦長10秒";
   btn.onclick();
   assert(nodes.win.open && nodes.card.hidden && nodes.wish.value === "雨の街、縦長10秒" && posts.length === 0 && nodes.style.options.length === 2);
+  assert(!nodes.quit.hidden); nodes.quit.onclick(); assert(!nodes.win.open); btn.onclick();
 
   // 案を頼む。答えが届くまで押せない
   let done = nodes.go.onclick();
@@ -375,6 +379,52 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   assert.strictEqual(applied.at(-1).seconds, null);
   cur.locked = false;
 
+  // 知らせなしに閉じたときも、欄に入れない(開き直しても、案は残っている)
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  const kept = applied.length;
+  done = nodes.use.onclick(); nodes.win.close(); await reply({ prompt: "遅い答え" }); await done;
+  assert(applied.length === kept && !nodes.make.disabled && !nodes.card.hidden);
+
+  // この案で生成する: 欄に入れてから、同じ値で生成を始める
+  const before = applied.length;
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  assert(made.length === 0 && !nodes.make.disabled);
+  // 始められないときは、理由を出すだけ。LLM も呼ばず、欄も変えない
+  blocked = "参照を入れてください";
+  let count = posts.length;
+  await nodes.make.onclick();
+  assert(nodes.win.open && nodes.msg.textContent === "参照を入れてください" && posts.length === count && applied.length === before);
+  blocked = "";
+  assert(nodes.quit.hidden, "案が出たら、下の「閉じる」だけにする");
+  nodes.going = true;
+  done = nodes.make.onclick();
+  assert(nodes.make.disabled && nodes.use.disabled && nodes.msg.hidden && made.length === 0, "英語にしている間は始めない・二度押せない");
+  await reply({ prompt: "C" }); await done;
+  assert(!nodes.win.open && made.length === 1 && applied.length === before + 1);
+  assert.deepStrictEqual(made[0], applied.at(-1));
+  assert.deepStrictEqual([made[0].prompt, made[0].width, made[0].height], ["C", 448, 768]);
+  // 英語にしている間に始められなくなったら、欄に入れるだけ
+  nodes.going = false;
+  cur.prompt = "C"; btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  done = nodes.make.onclick(); blocked = "生成中"; await reply({ prompt: "C" }); await done;
+  assert(!nodes.win.open && made.length === 1 && applied.length === before + 2);
+  blocked = "";
+  // 英語にしている間に閉じたら(閉じる・×・Esc)、やめる: 欄に入れず、生成もしない。途中で開き直しても、前の答えは使わない。案は残る
+  for (const go of ["use", "make"]) for (const shut of [() => nodes.cancel.onclick(), () => nodes.close.onclick(), () => { nodes.win.on.cancel(); nodes.win.close(); }]) {
+    btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+    done = nodes[go].onclick(); const late = waiting.pop();
+    shut();
+    assert(!nodes.win.open);
+    btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+    late.ok({ prompt: "遅い答え" }); await wait(); await done;
+    assert(nodes.win.open && made.length === 1 && applied.length === before + 2 && !nodes.make.disabled && !nodes.card.hidden && nodes.wait.hidden);
+    nodes.cancel.onclick();
+  }
+  // 英語にできなければ、始めない
+  btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });
+  done = nodes.make.onclick(); waiting.pop().ng(new Error("だめ")); await done;
+  assert(nodes.win.open && made.length === 1 && nodes.msg.textContent.includes("だめ"));
+
   // 失敗したら理由を出し、もう一度押せる
   done = nodes.go.onclick(); waiting.pop().ng(new Error("LLM を起動できません")); await done;
   assert(!nodes.msg.hidden && nodes.msg.textContent.includes("LLM を起動できません") && !nodes.go.disabled);
@@ -399,7 +449,7 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   const none = { basis: "none", loaded: true };
   await reply({ sizes: [{ key: "standard", width: 768, height: 1344, estimate: none }], note: "" });
   assert(n["size-note"].textContent.includes("一度作ると"));
-  done = n.use.onclick(); assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "image", scene: "猫がいる", shape: "portrait", refs: false });
+  done = n.use.onclick(); assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "image", scene: "猫がいる", shape: "portrait", refs: false, style: "none" });
   await reply({ prompt: "A cat." }); await done;
   assert.deepStrictEqual(got, { prompt: "A cat.", width: 768, height: 1344, style: "none" });
 
@@ -429,6 +479,30 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   // 曲長が「自動」なら、時間は出さない
   mb.onclick(); n.dur.value = "-1"; n.dur.onchange(); await wait(); assert.strictEqual(posts.at(-1).body.seconds, null);
   await reply({ sizes: [], estimate: none, note: "" }); assert(n["size-note"].textContent.includes("自動"));
+
+  // 続けて生成: 待つ仕事のあとに文を返すと、知らせが替わる。その前に「元に戻す」を押すと、始めない・知らせも出さない
+  const cb = button();
+  let hold = null, alive = null;
+  const later = { blocked: () => "", run: (p, a) => { alive = a; return new Promise((ok) => { hold = ok; }); } };
+  const third = ctx.wire({ kind: "music", btn: cb, context: () => mu, start: later, apply: (p, go) => ({ note: go ? "待っています" : "入れました", undo: () => { undone++; } }),
+    options: { genre: names(["J-POP"]), mood: names([""]), vocal: names([""]), lang: names(["Japanese"]), dur: names(["60"]) } });
+  const cn = wins.at(-1), cl = cb.parentElement.children[0];
+  wins.pop();
+  cb.onclick(); cn.wish.value = "歌";
+  done = cn.go.onclick(); await reply({ title: "歌", text: "歌", genre: "J-POP", free: false, mood: null, vocal: null, language: null, instrumental: null, seconds: 60, note: "" }); await done;
+  await reply({ sizes: [], estimate: est, note: "" });
+  await cn.make.onclick();
+  assert(!cn.win.open && cl.children[0] === "待っています" && alive());
+  hold("話者は A"); await wait();
+  assert(cl.children[0] === "話者は A" && cl.children.length === 2);
+  for (const cancel of [() => cl.children[1].onclick({ preventDefault() {} }), () => third.reset()]) {
+    await cn.make.onclick();
+    assert(alive());
+    cancel();
+    assert(!alive() && cl.children.length === 0);
+    hold("話者は B"); await wait();
+    assert.strictEqual(cl.children.length, 0);
+  }
 
   // MV: 曲の情報を LLM に渡す。向きがタブの画角と同じなら、その画角(4:5)のまま。画質はタブの値から始める
   let mv = { prompt: "", shape: "portrait", aspect: "4:5", quality: "fast", min_s: 3, max_s: 10, mode: "ref2va", images: 1, finish: "fast", style: "none", seconds: null, about: "雨の曲", lipsync: true };
@@ -487,6 +561,7 @@ class ScreenTest(unittest.TestCase):
         for kind, (file, prefix) in {"video": ("video.js", "vd"), "image": ("image.js", "im"), "music": ("music.js", "mu"), "mv": ("mv.js", "mv"), "short": ("short.js", "sh")}.items():
             src = read(file)
             self.assertIn(f'wirePlan({{ kind: "{kind}"', src)
+            self.assertRegex(src, r"start: \{ blocked: .+, run: (generate|runPlan) \}")      # 「この案で生成する」は、そのタブの生成と同じ関数
             self.assertIn("planWin.reset()", src)                                      # 「入力をクリア」で最初に戻る
             self.assertIn(f'id="{prefix}-planbar"', html)
             self.assertLess(html.index('src="plan.js"'), html.index(f'src="{file}"'))
