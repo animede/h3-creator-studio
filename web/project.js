@@ -152,7 +152,7 @@ function makeProjectPanel(cfg) {
   function schedule() {
     clearTimeout(timer);
     if (studio.tab !== cfg.tab) return;
-    if ((view && isActive(view)) || projects.some(isActive)) timer = setTimeout(async () => { await refresh(); schedule(); }, POLL_MS);
+    if ((view && (isActive(view) || (view.turn_check && view.turn_check.running))) || projects.some(isActive)) timer = setTimeout(async () => { await refresh(); schedule(); }, POLL_MS);
   }
 
   async function select(id) {
@@ -254,6 +254,9 @@ function makeProjectPanel(cfg) {
     ui.warn.hidden = true;
     ui.actionErr = el("div", "mverr");
     ui.actionErr.hidden = true;
+    ui.turn = el("div", "pcheck mvturn");      // 横倒しの確かめの様子と結果(renderTurn)
+    ui.turn.hidden = true;
+    ui.turnSig = "";
     ui.auto = el("div", "mvauto");
     ui.auto.hidden = true;
     ui.autoSig = "";
@@ -292,7 +295,7 @@ function makeProjectPanel(cfg) {
     }
     const b = ui.btns;
     btns.append(b.pause, b.resume, b.cancel, ...(ui.audio ? [ui.audio] : []), ...(ui.subs ? [ui.subs] : []), b.reassemble, b.facecheck, b.remove);
-    head.append(title, ui.msg, ui.warn, ui.bar, ui.meta, ui.err, ui.actionErr, ui.auto, btns);
+    head.append(title, ui.msg, ui.warn, ui.bar, ui.meta, ui.err, ui.actionErr, ui.auto, btns, ui.turn);
 
     ui.final = el("div", "mvfinal");
     ui.final.hidden = true;
@@ -326,7 +329,10 @@ function makeProjectPanel(cfg) {
     row.meta = el("span", "mvs-meta");
     row.face = el("span", "badge face");      // 顔照合の結果(studio/facecheck.py。無ければ隠す)
     row.face.hidden = true;
-    head.append(el("b", "", t("シーン {n}", { n: s.index })), row.time, row.kind, row.status, row.face, row.meta);
+    row.turn = el("span", "badge turned", t("横倒し?"));      // 横倒しらしいシーン(studio/scenecheck.py)
+    row.turn.title = t("このシーンは、絵が横倒しかもしれません。違えば、そのままで構いません");
+    row.turn.hidden = true;
+    head.append(el("b", "", t("シーン {n}", { n: s.index })), row.time, row.kind, row.status, row.face, row.turn, row.meta);
     const body = el("div", "mvs-body");
     row.video = el("video", "mvs-video");
     row.video.controls = true;
@@ -475,6 +481,7 @@ function makeProjectPanel(cfg) {
       row.face.title = t("顔照合: 参照人物画像との顔の類似(最大 {max}、顔のあったコマ {found}/{frames})。same = 同じ人物、different = 別人、uncertain = 判定不能",
         { max: face.sim_max == null ? "-" : (+face.sim_max).toFixed(2), found: face.found, frames: face.frames });
     }
+    row.turn.hidden = !s.turned;
     row.el.style.setProperty("--ar", `${v.params.width} / ${v.params.height}`);       // 小さい動画の縦横比(縦長の動画は縦長に)
     if (s.clip_url) {
       row.video.hidden = false;
@@ -509,6 +516,31 @@ function makeProjectPanel(cfg) {
     }));
   }
 
+  // 横倒しの確かめ(制作案から、チェックを入れて縦長で作ったとき。studio/scenecheck.py): 確かめている間の様子と、結果。
+  // 知らせるだけで、作り直すのは、そのシーンの「やり直す」を押したときだけ
+  function renderTurn(v) {
+    const c = v.state === "completed" ? v.turn_check : null, turned = v.scenes.filter((s) => s.turned), left = v.scenes.filter((s) => s.turned == null).length;
+    const d = c && c.running && lastStatus && lastStatus.llm && lastStatus.llm.download;
+    const sig = c ? JSON.stringify([c, turned.map((s) => s.index), left, d]) : "";
+    if (sig === ui.turnSig) return;      // 2 秒おきの更新で、変わっていなければ組み立て直さない
+    ui.turnSig = sig;
+    ui.turn.hidden = !c;
+    if (!c) return;
+    const rows = [];
+    if (turned.length) {
+      rows.push(el("b", "", t("シーン {list} が横倒しかもしれません", { list: turned.map((s) => s.index).join(t("・")) })),
+        el("span", "note", t("直すときは、そのシーンの「やり直す」を押してください。前の動画は「テイクを比較」に残ります")));
+    }
+    if (c.running) rows.push(el("div", "", d ? llmDownloadText(d) : t("横倒しのシーンがないか、確かめています…({n} / {total})", { n: v.scenes.length - left, total: v.scenes.length })));
+    else if (left) {
+      const line = el("div", "pcheck-redo"), again = (text, fetch) => button(text, () => act(`${cfg.base}/${v.id}/turncheck`, "POST", { fetch }));
+      if (c.missing) line.append(again(t("取得して確かめる"), true), el("span", "note", t("シーンの向きを確かめるには、LLM が絵を見るための追加のファイル(約 {gb}GB)が要ります。取得は初回だけです", { gb: c.missing })));
+      else line.append(again(t("確かめる"), false), el("span", "note", c.error ? t("シーンの向きを確かめられませんでした: {error}", { error: c.error }) : t("横倒しになっていないか、まだ確かめていないシーンがあります")));
+      rows.push(line);
+    } else if (!turned.length) rows.push(el("div", "", t("横倒しのシーンはないようです(見落とすこともあります)")));
+    ui.turn.replaceChildren(...rows);
+  }
+
   function renderProject() {
     const v = view;
     if ((v ? v.id : null) !== ui.id) buildProject(v);
@@ -530,6 +562,7 @@ function makeProjectPanel(cfg) {
       scenes: v.scenes.length ? t("{done} / {total} シーン", { done: v.scenes.filter((s) => s.status === "done").length, total: v.scenes.length }) : "", elapsed: live ? t("経過 {time}", { time: fmtElapsed(v.created_at) }) : "" };
     ui.meta.textContent = (cfg.meta ? cfg.meta(v, parts) : [parts.pct, parts.size, parts.scenes, parts.elapsed]).filter(Boolean).join("  ");
     renderAuto(v);
+    renderTurn(v);
     if (v.error) { ui.err.hidden = false; ui.err.textContent = t("失敗: {error}", { error: v.error }); }
     else if (ui.err.textContent.startsWith(t("失敗: {error}", { error: "" }))) { ui.err.hidden = true; ui.err.textContent = ""; }
     const done = v.scenes.length > 0 && v.scenes.every((s) => s.status === "done");

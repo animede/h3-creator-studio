@@ -46,6 +46,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 syst
 .badge.error { background: #3d1a18; color: var(--err); }
 .badge.face.same { background: #16382a; color: var(--ok); }                 /* 顔照合(web/project.js): 同じ人物 */
 .badge.face.different { background: #3d1a18; color: var(--err); }           /* 別人 */
+.badge.turned { background: #3a2d12; color: var(--warn); }                    /* 横倒しらしいシーン(web/project.js) */
 .badge.face.uncertain, .badge.face.no_face, .badge.face.no_reference_face { background: #3a2d12; color: var(--warn); }
 .tag { font-size: 11px; padding: 0 6px; border-radius: 3px; background: var(--accent); color: #fff; }
 .tag.ext { background: var(--bar); color: var(--muted); }
@@ -168,6 +169,7 @@ button.primary:hover:not(:disabled) { filter: brightness(1.1); }
 .plog { margin: 6px 0 0; max-height: 120px; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: var(--muted); }
 .pcheck { margin-bottom: 8px; padding: 8px 10px; border-radius: 4px; background: #0e1013; border: 1px solid var(--line); font-size: 13px; }
 .pcheck[hidden] { display: none; }
+.mvturn { margin: 8px 0 0; }
 .pcheck-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .pcheck ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .pcheck > .note { display: block; margin-top: 6px; }

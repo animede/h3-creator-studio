@@ -8,7 +8,7 @@
 
 const PLAN_SIZE = { low: () => t("小さめ"), fast: () => t("はやい"), standard: () => t("標準"), high: () => t("きれい") };
 const PLAN_WISH_MAX = 200;      // 入力欄の文がこれより長ければ、もう作り込んだ文なので、希望の欄には写さない
-const PLAN_CHECK_KEY = { image: "plan-check", video: "plan-check-video" };      // 「できあがりを確かめる」を外したら、次に開いたときも外しておく(タブごと)
+const PLAN_CHECK_KEY = { image: "plan-check", video: "plan-check-video", mv: "plan-check-mv", short: "plan-check-short" };      // 「できあがりを確かめる」を外したら、次に開いたときも外しておく(タブごと)
 const PLAN_ASPECT = { portrait: "9:16", landscape: "16:9", square: "1:1" };
 const PLAN_KIND = {
   video: () => ({ head: t("動画の制作案"), ask: t("どんな動画を作りたいですか?"), example: t("例: 雨の街を歩く人を、縦長10秒で"), text: t("動画の場面") }),
@@ -57,7 +57,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     : t("参照が動画です。その人・場面・音楽も引き継がれやすくなります。1 コマ目だけを使うなら、「1コマ目を使う」と書き足して、案を作り直してください"));
 
   // 「できあがりを確かめる」で何を見るか。中身まで見るのは 26B のときだけ(studio/llm.py の reads_details)
-  const checkNote = () => (kind === "video" ? t("縦長の動画が、横倒しになっていないかを見ます") : lastStatus && lastStatus.llm && lastStatus.llm.model === "26b-a4b"
+  const checkNote = () => (project ? t("できあがったあと、縦長のシーンが横倒しになっていないかを 1 つずつ見ます") : kind === "video" ? t("縦長の動画が、横倒しになっていないかを見ます") : lastStatus && lastStatus.llm && lastStatus.llm.model === "26b-a4b"
     ? t("絵が横倒しになっていないかと、希望した物・数・色などが合っているかを見ます") : t("縦長の絵が横倒しになっていないかを見ます(物や数などの中身は、LLM が Gemma 4 26B のときだけ見ます)"));
 
   function showMsg(text) { ui("msg").hidden = !text; ui("msg").textContent = text || ""; }
@@ -74,8 +74,8 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     ui("quit").hidden = !!plan;      // 案が出たら、下の「閉じる」を使う
     ui("use").disabled = ui("make").disabled = busy || (sized && !sizes.length);
     ui("wait").hidden = !busy;
+    if (kind === "video" || project) ui("check-fld").hidden = shape !== "portrait";      // 見るのは縦長の向きだけ
     if (kind === "video") {
-      ui("check-fld").hidden = shape !== "portrait";      // 見るのは縦長の向きだけ
       ui("ref-note").hidden = !context().videos;
       ui("ref-note").textContent = context().videos ? refNote() : "";
     }
@@ -225,11 +225,11 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
 
   // 部品の値を、タブに渡す形にする
   function values(text) {
-    const s = sizes.find((x) => x.key === picked) || {}, style = sized ? ui("style").value : "";
-    if (kind === "video") return { prompt: text, width: s.width, height: s.height, seconds: ui("secs").disabled ? null : +ui("secs").value, style, check: shape === "portrait" && ui("check").checked };
+    const s = sizes.find((x) => x.key === picked) || {}, style = sized ? ui("style").value : "", check = shape === "portrait" && !!PLAN_CHECK_KEY[kind] && ui("check").checked;
+    if (kind === "video") return { prompt: text, width: s.width, height: s.height, seconds: ui("secs").disabled ? null : +ui("secs").value, style, check };
     if (kind === "image") return { prompt: text, width: s.width, height: s.height, style, check: ui("check").checked, want: ui("scene").value.trim() === String(plan.scene || plan.text).trim() ? wished : ui("scene").value.trim() };
-    if (kind === "mv") return { concept: text, aspect: aspect(), quality: picked, style, lipsync: ui("lipsync").value !== "false" };
-    if (kind === "short") return { story: text, aspect: aspect(), quality: picked, style, length: +ui("length").value || 60, voice: ui("voice").checked };
+    if (kind === "mv") return { concept: text, aspect: aspect(), quality: picked, style, lipsync: ui("lipsync").value !== "false", check };
+    if (kind === "short") return { story: text, aspect: aspect(), quality: picked, style, length: +ui("length").value || 60, voice: ui("voice").checked, check };
     const free = ui("genre").value === "";
     return { theme: text, free, genre: free ? ui("free").value.trim() : ui("genre").value, mood: ui("mood").value, vocal: ui("vocal").value, language: ui("lang").value,
       duration: +ui("dur").value, instrumental: ui("inst").checked };

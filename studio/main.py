@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, serve, styles, upscale
 from . import plan as plan_mod
-from . import plancheck, plankinds
+from . import plancheck, plankinds, scenecheck
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -99,9 +99,11 @@ async def lifespan(app: FastAPI):
     app.state.jobs = runner = JobRunner(Ctx(sched, ledger, OUTPUTS_DIR, llm=llm, tts=app.state.tts,
                                                  free_cpu_engines=settings.free_cpu_engines), HANDLERS)
     app.state.mv = director = Director(runner, ledger, OUTPUTS_DIR)
+    director.scene_check = scenecheck.SceneCheck(llm, director)      # 縦長のシーンの横倒しの確かめ(制作案のチェックを入れて作ったとき)
     director.restore()       # 再起動で途切れた MV の制作は、一時停止にして残す
     runner.on_finished(_record_timing)       # 動画の生成にかかった時間を残す(予想時間に使う)
     app.state.short = short_director = ShortDirector(runner, ledger, OUTPUTS_DIR)
+    short_director.scene_check = scenecheck.SceneCheck(llm, short_director)
     director.completed_hooks.append(lambda pid: _auto_facecheck(director, pid))             # 完成したら顔照合して札を出す(道具があれば)
     short_director.completed_hooks.append(lambda pid: _auto_facecheck(short_director, pid))
     short_director.restore()       # ショート動画も同じ
@@ -134,6 +136,8 @@ async def lifespan(app: FastAPI):
     for inst in list(app.state.installers.values()):
         await asyncio.to_thread(inst.stop)       # 導入の途中なら、子プロセスごと止める
     await runner.stop()
+    for d in (director, short_director):
+        await d.scene_check.stop()
     await llm.stop()
     monitor.stop()
     ledger.close()
@@ -880,6 +884,7 @@ class MvIn(BaseModel):
     finish: str = "standard"       # 仕上がり: standard / fast(プレビュー向け)。標準の構成のときだけ効く(studio/h3config.py)
     lipsync: bool = True           # 歌わせる(リップシンク)か、歌わせない(イメージ MV。H3 に音声を渡さない)か
     face_check: bool = True        # 始める前に参照人物画像に顔があるか確かめる(顔照合の道具があるとき)。無ければ 409 で断る。画面は確認のうえ false で再送
+    check_turned: bool = False     # できあがったら、横倒しのシーンが無いかを LLM で確かめる(縦長のときだけ。studio/scenecheck.py)
 
 
 class MvRetryIn(BaseModel):
@@ -1343,6 +1348,35 @@ async def api_short_facecheck(pid: str, body: Optional[FaceCheckIn] = None):
     return await _facecheck(app.state.short, pid, body)
 
 
+class TurnCheckIn(BaseModel):
+    fetch: bool = False            # LLM が絵を見るためのファイルが無ければ、取得してから見る
+
+
+def _turncheck(director, pid: str, fetch: bool):
+    """できあがった縦長の制作の、まだ向きを確かめていないシーンを確かめ始める(studio/scenecheck.py)。待たずに制作を返す。様子は turn_check、結果はシーンの turned。"""
+    with _mv_errors():
+        proj = director._get(pid)
+        params = proj["params"]
+        if proj["state"] != "completed":
+            raise ValueError("できあがった制作だけ確かめられます")
+        if not (params.get("height") or 0) > (params.get("width") or 0):
+            raise ValueError("横倒しを確かめられるのは、縦長の制作だけです")
+        if not params.get("check_turned"):
+            director.ledger.update_mv_project(pid, params_patch={"check_turned": True})
+        director.scene_check.start(pid, fetch)
+        return _mv_public(director.view(pid))
+
+
+@app.post("/api/mv/{pid}/turncheck")
+async def api_mv_turncheck(pid: str, body: Optional[TurnCheckIn] = None):
+    return _turncheck(app.state.mv, pid, bool(body and body.fetch))
+
+
+@app.post("/api/short/{pid}/turncheck")
+async def api_short_turncheck(pid: str, body: Optional[TurnCheckIn] = None):
+    return _turncheck(app.state.short, pid, bool(body and body.fetch))
+
+
 @app.post("/api/mv/{pid}/scenes/{index}/takes/{take_id}/select")
 async def api_mv_select_take(pid: str, index: int, take_id: str):
     with _mv_errors():
@@ -1390,6 +1424,7 @@ class ShortIn(BaseModel):
     seed: Optional[int] = None
     background_text: str = "auto"
     face_check: bool = True        # MvIn と同じ(役割「人物」の画像)
+    check_turned: bool = False     # MvIn と同じ
     style: str = "none"            # 画風(studio/styles.py の id)
     finish: str = "standard"       # 仕上がり(MvIn と同じ)
     final_audio: str = "auto"      # auto / none(映像だけ)

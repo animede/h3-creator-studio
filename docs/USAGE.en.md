@@ -1379,6 +1379,7 @@ The supervisor exposes a JSON API at `http://127.0.0.1:8700`, which the UI also 
 | `POST /api/uploads` | Import files (form field `files`) |
 | `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | Plan from a short wish (`{"wish", "kind"}`; `kind` is `video` (default), `image`, `music`, `mv` or `short`); the scene as an English prompt for generation (`{"scene", "shape"}`; video and image); sizes this GPU can make with the expected time (video: `{"shape", "seconds"}`; music videos and short videos: `{"kind", "aspect", "seconds"}`) |
 | `POST /api/plan/check` ・ `/api/plan/fix` | Whether a finished image matches the wish, or a portrait video is lying on its side (`{"id", "wish"}` → `{"looked", "turned", "wrong": [{"want", "seen"}], "missing"}`); a prompt rewritten so that the missed points come out more reliably (`{"wish", "prompt", "points"}` → `{"prompt"}`) |
+| `POST /api/mv/{id}/turncheck` ・ `/api/short/{id}/turncheck` | Starts checking a finished portrait production for scenes lying on their side (`{"fetch": true}` downloads the file for looking at pictures if it is missing). Returns the production at once; see `turn_check` for progress and `turned` on each scene for the result. Create a production with `"check_turned": true` to have this start by itself when it is finished |
 | `POST /api/enhance` | Prompt enhancement (`{"tab", "text"}`) |
 | `GET /api/tts/speakers` ・ `POST /api/tts` | List voices / text-to-speech (`{"text", "style_id", "speed"}`) |
 | `POST /api/music/theme` ・ `lyrics` ・ `caption` | Make a theme, lyrics, or caption |

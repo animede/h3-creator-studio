@@ -183,6 +183,8 @@ EN = {
         "In use by an edit project. Remove it from the clips / song first, or delete the project",
     "{}制作{}で使っています。先に制作を削除してください": "In use by the {0} project {1}. Delete the project first",
     "その生成物は見つかりません": "That output was not found",
+    "できあがった制作だけ確かめられます": "Only finished productions can be checked",
+    "横倒しを確かめられるのは、縦長の制作だけです": "Only portrait productions can be checked for lying on their side",
     "顔照合の道具が入っていません(setup --only facecheck で入れるか、studio.local.toml の [facecheck] python を設定してください)":
         "The face-check tool is not installed (install it with setup --only facecheck, or set [facecheck] python in studio.local.toml)",
     "この制作には参照人物画像がありません": "This project has no reference person image",

@@ -274,7 +274,8 @@
     return min >= 5 && max <= 10 && min <= max ? "" : t("シーンの長さは 5〜10 秒で、最短は最長以下にしてください");
   }
 
-  async function generate() {
+  // checkTurned: できあがったら、横倒しのシーンが無いかを確かめる(制作案のチェック)
+  async function generate(checkTurned) {
     const missing = lack();
     if (missing) { showMsg(missing); return; }
     const min = +mvp("min").value, max = +mvp("max").value;
@@ -286,7 +287,7 @@
       const body = { song_id: song.id, image_id: image.id, character: mvp("char").value.trim(), concept: mvp("concept").value.trim(),
         aspect: mvp("aspect").value, quality: mvp("quality").value, width: customSize() ? +mvp("cw").value : null, height: customSize() ? +mvp("ch").value : null,
         min_s: min, max_s: max, seed, background_text: mvp("bgtext").value, style: mvp("style").value, finish: finishValue(),
-        lipsync: mvp("lipsync").value !== "false" };
+        lipsync: mvp("lipsync").value !== "false", check_turned: !!checkTurned };
       const js = await createWithFaceGate("/api/mv", body);
       await select(js.id);
     } catch (e) {
@@ -296,7 +297,7 @@
       updateGo();
     }
   }
-  mvp("go").onclick = generate;
+  mvp("go").onclick = () => generate();
 
   // ---- 制作案(web/plan.js) ----
 
@@ -313,12 +314,15 @@
       undo: () => { applyPresetValues(before); ta.value = text; ta.dataset.auto = auto; updateAuto(); } };
   }
 
+  // 「この案で生成する」: 「MV を作る」と同じように始める
+  const runPlan = (p) => generate(p.check);
+
   const planWin = wirePlan({ kind: "mv", btn: mvp("plan"), styles: mvp("style"), options: { lipsync: () => [...mvp("lipsync").options].map((o) => [o.value, o.textContent]) },
     context: () => ({ prompt: "", shape: planShapeOf(...videoSize(mvp("aspect").value, mvp("quality").value, mvp("cw").value, mvp("ch").value)), aspect: customSize() ? "" : mvp("aspect").value,
       quality: mvp("quality").value, min_s: +mvp("min").value || 5, max_s: +mvp("max").value || 10, mode: "ref2va", images: 1, finish: finishValue(), style: mvp("style").value,
       seconds: (song && song.duration_s) || null, about: song ? conceptFrom(song.params) : "", lipsync: mvp("lipsync").value !== "false" }),
     apply: applyPlan,
-    start: { blocked: () => (creating ? planBusy() : !tools.available ? tools.hint || t("MV に必要な道具が見つかりません") : refCacheHint(tools) || lack()), run: generate } });
+    start: { blocked: () => (creating ? planBusy() : !tools.available ? tools.hint || t("MV に必要な道具が見つかりません") : refCacheHint(tools) || lack()), run: runPlan } });
 
   // ---- 入力をクリア: 曲・キャラクター画像・人物の説明・曲の内容を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 右側の制作は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

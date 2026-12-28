@@ -12,7 +12,9 @@ import re
 
 from . import media, plan
 
-UPRIGHT = "Is this picture the right way up? Heads are above feet, the sky is at the top. Answer with one word: yes or no."
+# 向きの聞き方。小さい LLM に「頭は足より上、空は上」と説明を足すと、人も空も無い部屋や街の横倒しを見落とす。26B は、説明があるほうが、上下のはっきりしない絵の誤りが少ない(docs/SPEC.md)
+UPRIGHT = "Is this picture the right way up? Answer with one word: yes or no."
+UPRIGHT_26B = "Is this picture the right way up? Heads are above feet, the sky is at the top. Answer with one word: yes or no."
 VIDEO_AT = (0.5, 0.1, 0.9)            # 動画で見るところ(長さに対する割合)。途中から倒れていく動画も、倒れて始まり途中で戻る動画もあるので、初めと終わりの近くも見る
 TURN_GAP, TURN_SIDES = 1.0, 3.0       # 横倒しと見る差(is_turned)
 TURN_SIDE, LOOK_SIDE = 512, 1024      # LLM に渡す絵の長辺(向きは小さくてよい)
@@ -68,7 +70,8 @@ async def is_turned(llm, im) -> bool:
     横倒しの絵は、片方に倒すと正しく、反対に倒すと逆さまになる。だから、いまの向きより正しそう(TURN_GAP)なだけでなく、左右の差(TURN_SIDES)も見る。
     左右の差が無いのは、真上から見た料理や花の接写のような、上下のはっきりしない絵(差を見ないと、これを横倒しと言う)。"""
     parts = await asyncio.to_thread(lambda: [_part(im.rotate(a, expand=True), TURN_SIDE) for a in (0, 90, 270)])
-    now, left, right = [await llm.yes_no([p, {"type": "text", "text": UPRIGHT}]) for p in parts]
+    ask = {"type": "text", "text": UPRIGHT_26B if llm.has_detail_model() else UPRIGHT}
+    now, left, right = [await llm.yes_no([p, ask]) for p in parts]
     return max(left, right) - now > TURN_GAP and abs(left - right) > TURN_SIDES
 
 

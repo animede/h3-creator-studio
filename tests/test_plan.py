@@ -608,10 +608,14 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   const q = [{ key: "low", width: 384, height: 480, estimate: none }, { key: "fast", width: 512, height: 640, estimate: none }, { key: "standard", width: 640, height: 800, estimate: none }];
   await reply({ sizes: q, scenes: 0, note: "" });
   assert(n["size-note"].textContent.includes("曲を入れると") && n.sizes.children[1].children[0].checked);
-  n.shape.children[1].onclick(); await wait(); assert.strictEqual(posts.at(-1).body.aspect, "16:9"); await reply({ sizes: q, scenes: 0, note: "" });
+  assert(!n["check-fld"].hidden && n["check-note"].textContent.includes("縦長のシーンが"));
+  n.shape.children[1].onclick(); assert(n["check-fld"].hidden, "横長なら、チェックも出さない"); await wait(); assert.strictEqual(posts.at(-1).body.aspect, "16:9"); await reply({ sizes: q, scenes: 0, note: "" });
   n.shape.children[0].onclick(); await wait(); await reply({ sizes: q, scenes: 0, note: "" });
   await n.use.onclick();
-  assert.deepStrictEqual(got, { concept: "雨の街。", aspect: "4:5", quality: "fast", style: "none", lipsync: false });
+  assert.deepStrictEqual(got, { concept: "雨の街。", aspect: "4:5", quality: "fast", style: "none", lipsync: false, check: true });
+  // チェックを外したら、次に開いたときも外れたまま(タブごとに覚える)
+  n.check.checked = false; n.check.onchange();
+  assert.deepStrictEqual([saved["plan-check-mv"], saved["plan-check-short"]], ["0", undefined]);
 
   // ショート動画: 長さ・ナレーション。曲やセリフで長さが決まるときは、長さの欄を押せない
   let sh = { prompt: "", shape: "landscape", aspect: "16:9", quality: "standard", min_s: 5, max_s: 10, mode: "t2va", images: 0, finish: null, style: "none", seconds: null, length: 60, about: "" };
@@ -623,7 +627,7 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   assert(posts.at(-1).body.seconds === 90 && n.voice.checked && !n.length.disabled);
   await reply({ sizes: q, scenes: 12, note: "" }); assert(n["size-note"].textContent.includes("12 場面"));
   await n.use.onclick();
-  assert.deepStrictEqual(got, { story: "港町。", aspect: "16:9", quality: "standard", style: "none", length: 90, voice: true });
+  assert.deepStrictEqual(got, { story: "港町。", aspect: "16:9", quality: "standard", style: "none", length: 90, voice: true, check: false });
   sh.seconds = 42.5; sb.onclick(); done = n.go.onclick(); await reply({ title: "港", text: "港町。", shape: null, style: null, seconds: 90, voice: false, note: "" }); await done;
   assert(n.length.disabled && posts.at(-1).body.seconds === 42.5);
   assert(nodes.card.hidden && nodes.wish.value === "", "ほかのタブの案は混ざらない");

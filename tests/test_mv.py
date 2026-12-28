@@ -941,7 +941,7 @@ class ViewTest(MvBase):
         self.assertEqual(v["params"], {"song_id": self.song["id"], "image_id": self.image["id"], "character": "a girl", "concept": "dawn",
                                        "aspect": "9:16", "quality": "standard", "width": 576, "height": 1024, "min_s": 5.0, "max_s": 10.0,
                                        "seed": 5, "background_text": "auto", "lipsync": True, "style": "none",
-                                       "finish": "standard", "h3_config": "best", "h3_look": "soft"})
+                                       "finish": "standard", "h3_config": "best", "h3_look": "soft", "check_turned": False})
         self.assertEqual((v["state"], v["error"], v["title"], v["output"], v["assembled"]), ("generating", None, "夜明けの駅", None, False))
         self.assertEqual(v["analysis"], {"duration": 21.0, "bpm": 120.0, "has_vocals": True, "scenes": 3})
         self.assertEqual(v["script"], {"title": "T"})
@@ -950,7 +950,7 @@ class ViewTest(MvBase):
         self.assertGreater(v["progress"], 0.07 + 0.9 * 8 / 21)
         s1, s2, s3 = v["scenes"]
         self.assertEqual(set(s1), {"index", "start", "end", "duration", "kind", "vocal_ratio", "prompt", "direction", "emotion", "seed", "status", "elapsed_s",
-                                   "peak_vram_gb", "error", "face", "clip_url", "thumb_url", "active_take_id", "takes", "job_status"})
+                                   "peak_vram_gb", "error", "face", "turned", "clip_url", "thumb_url", "active_take_id", "takes", "job_status"})
         self.assertEqual((s1["status"], s1["kind"], s1["prompt"], s1["seed"], s1["elapsed_s"], s1["peak_vram_gb"]), ("done", "vocal", "prompt 1", 1001, 1.5, 8.0))
         self.assertTrue(s1["clip_url"].startswith(f"/outputs/mv/{pid}/scene_001.mp4?v="))
         self.assertEqual((s1["thumb_url"], s1["job_status"]), (None, None))

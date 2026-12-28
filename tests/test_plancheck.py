@@ -66,6 +66,7 @@ class FakeEyes:
     async def yes_no(self, parts):
         im = sent(parts[0])
         self.turns.append(im.size)
+        self.asked = parts[1]["text"]
         r, _, b = im.getpixel((im.width // 2, 2))
         return 3.0 if b > 150 else -3.0
 
@@ -96,6 +97,13 @@ class CheckTest(unittest.TestCase):
         eyes = FakeEyes(details=False)
         self.assertEqual(check(eyes, picture(1024, 1792)), {"looked": ["direction"], "turned": False, "wrong": []})
         self.assertEqual(len(eyes.turns), 3)
+
+    def test_the_question_fits_the_model(self):
+        """人や空の説明を足すのは 26B だけ(E4B は、説明があると、人のいない景色の横倒しを見落とした)。"""
+        for details, hint in ((True, True), (False, False)):
+            eyes = FakeEyes(details, answer=points(("りんご", "りんご", True)))
+            check(eyes, picture(300, 500))
+            self.assertEqual("Heads are above feet" in eyes.asked, hint)
 
     def test_pictures_without_up_and_down(self):
         """真上から見た料理などは、どちらに倒しても同じくらい「正しい」と言われる。横倒しは、反対に倒すと逆さまになるので、左右の差が開く。数字は E4B の実測。"""

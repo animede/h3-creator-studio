@@ -372,8 +372,8 @@
   // シーンの長さの欄がおかしいときの案内(よければ "")
   const badRange = () => (+sh("min").value >= 5 && +sh("max").value <= 10 && +sh("min").value <= +sh("max").value ? "" : t("シーンの長さは 5〜10 秒で、最短は最長以下にしてください"));
 
-  // 始められたら true
-  async function generate() {
+  // 始められたら true。checkTurned: できあがったら、横倒しのシーンが無いかを確かめる(制作案のチェック)
+  async function generate(checkTurned) {
     const tl = timeline();
     const story = sh("story").value.trim(), narration = sh("narr").value.trim();
     if (!story && !song && !narration) { showMsg(t("物語・映像のイメージを書いてください(曲もセリフも無いときは必須です)")); return false; }
@@ -393,7 +393,7 @@
         images: images.map((r) => ({ id: r.item.id, role: r.role, description: "" })), length_s: tl === "free" ? length : null,
         character: person() ? sh("char").value.trim() : "", aspect: sh("aspect").value, quality: sh("quality").value,
         width: customSize() ? +sh("cw").value : null, height: customSize() ? +sh("ch").value : null, min_s: min, max_s: max, seed,
-        background_text: sh("bgtext").value, style: sh("style").value, finish: finishValue(), final_audio: sh("final").value, subtitles: sh("subs").checked };
+        background_text: sh("bgtext").value, style: sh("style").value, finish: finishValue(), final_audio: sh("final").value, subtitles: sh("subs").checked, check_turned: !!checkTurned };
       const js = await createWithFaceGate("/api/short", body);
       await select(js.id);
       return true;
@@ -405,7 +405,7 @@
       updateGo();
     }
   }
-  sh("go").onclick = generate;
+  sh("go").onclick = () => generate();
 
   // ---- 制作案(web/plan.js) ----
 
@@ -439,7 +439,7 @@
       }
       if (!written || !alive()) return t("制作案を入れました。生成は始めていません");
     }
-    if (!(await generate())) return t("制作案を入れました。生成は始めていません");
+    if (!(await generate(p.check))) return t("制作案を入れました。生成は始めていません");
     return p.voice ? t("制作案を入れました。話者は「{name}」です", { name: sh("speaker").selectedOptions[0].textContent }) : "";
   }
 

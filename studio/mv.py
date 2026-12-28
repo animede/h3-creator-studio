@@ -63,7 +63,7 @@ RESTART_MESSAGE = "管理役の再起動で一時停止しました"
 # 全体の進みの重み(シーンの生成が、ほぼ全部)。シーンは尺に比例して分ける
 WEIGHT_ANALYZE, WEIGHT_SCRIPT, WEIGHT_SCENES, WEIGHT_ASSEMBLE = 0.04, 0.03, 0.90, 0.03
 INPUT_KEYS = ("song_id", "image_id", "character", "concept", "aspect", "quality", "width", "height", "min_s", "max_s", "seed",
-              "background_text", "lipsync", "style", "finish", "h3_config", "h3_look")
+              "background_text", "lipsync", "style", "finish", "h3_config", "h3_look", "check_turned")
 
 
 # ---- 作業フォルダ・ファイル名 ----
@@ -271,13 +271,14 @@ class Director:
             "assemble": "シーンを結合します", "done": "MV ができました"}
     PARAM_KEYS = INPUT_KEYS        # 画面(view)に出す制作の入力
     SCENE_KEYS = ("index", "start", "end", "duration", "kind", "vocal_ratio", "prompt", "direction", "emotion", "seed", "status",
-                  "elapsed_s", "peak_vram_gb", "error", "face")      # face = 顔照合の結果(studio/facecheck.py。{verdict, sim_max, ...}。無ければ None)
+                  "elapsed_s", "peak_vram_gb", "error", "face", "turned")      # face = 顔照合の結果(studio/facecheck.py。{verdict, sim_max, ...}。無ければ None)。turned = 横倒しらしいか(studio/scenecheck.py。見ていなければ None)
 
     def __init__(self, runner, ledger, outputs_dir):
         self.runner, self.ledger, self.outputs_dir = runner, ledger, Path(outputs_dir)
         self.stage_state = {f"{self.PREFIX}.{k}": v for k, v in STAGE_STATE.items()}      # ジョブの種類 -> 制作の状態
         self._active: dict = {}        # 制作の ID -> 入れてあるジョブの ID(制作ごとに高々 1 つ。ジョブが終わった通知で外す)
         self.completed_hooks: list = []   # 制作が完了したときに呼ぶ async 関数(pid)。管理役が顔照合を登録する(studio/facecheck.py)
+        self.scene_check = None        # できあがったシーンの横倒しの確かめ(studio/scenecheck.py の SceneCheck。管理役が入れる)
         runner.on_finished(self._on_finished)
 
     # ---- 種類ごとに違うところ(ShortDirector が置き換える) ----
@@ -316,6 +317,7 @@ class Director:
         note = h3config.fast_note(app_config.settings, self._total_mib(), resolved.get("finish"))              # 効かない構成で「高速」: 黙って無視せず警告に
         if note:
             resolved["h3_warning"] = note
+        resolved["check_turned"] = bool(params.get("check_turned")) and (resolved.get("height") or 0) > (resolved.get("width") or 0)      # 横倒しになるのは縦長だけ
         self._check_size(resolved)
         pid = uuid.uuid4().hex[:12]
         self.work(pid).mkdir(parents=True, exist_ok=True)
@@ -421,7 +423,7 @@ class Director:
             raise ValueError("結合しています。終わってからやり直してください")
         if stage == "scene" and job.params.get("scene") == scene["index"]:
             raise ValueError("そのシーンは生成中です")
-        patch = {"status": "pending", "error": None, "clip": None, "thumb": None, "elapsed_s": None, "peak_vram_gb": None, "face": None}
+        patch = {"status": "pending", "error": None, "clip": None, "thumb": None, "elapsed_s": None, "peak_vram_gb": None, "face": None, "turned": None}
         if prompt is not None and direction is not None:
             raise ValueError("プロンプト全文と演出は、どちらか一方だけ渡してください")
         if direction is not None:
@@ -482,7 +484,7 @@ class Director:
             return self.view(pid)
         self.ledger.update_mv_project(pid, params_patch={"assembled": False}, scene_patches={scene["index"]: {
             **{key: take.get(key) for key in TAKE_FIELDS}, "take_id": take_id, "takes": takes,
-            "status": "done", "error": None, "face": None,       # 別のテイクなので顔照合の結果は無効
+            "status": "done", "error": None, "face": None, "turned": None,       # 別のテイクなので、顔照合と向きの結果は無効
         }})
         # Selecting a take needs no new H3 job. Assemble only when all scenes are ready.
         if self._next_step(self._get(pid))[0] == "assemble":
@@ -545,7 +547,8 @@ class Director:
                 "warnings": [params[k] for k in ("h3_warning", "script_warning") if params.get(k)],
                 "assembled": bool(params.get("assembled")), "scenes": [self._scene_view(pid, s, job) for s in proj["scenes"]],
                 "job_id": job.id if job else None, "job_status": job.status if job else None,
-                "progress": self._progress(proj, job), "output": out}
+                "progress": self._progress(proj, job), "output": out,
+                "turn_check": self.scene_check.view(pid) if self.scene_check and params.get("check_turned") else None}
 
     def _summary(self, proj: dict) -> dict:
         params, job = proj["params"], self._inflight(proj["id"])
@@ -650,6 +653,8 @@ class Director:
                 self._set(pid, STAGE_STATE[step[0]], self.TEXT[step[0]])
                 self._submit(pid, step[0])
             else:
+                if self.scene_check:       # 「確かめている」を先に立てる(画面が、確かめの始まる前の「完成」を読んで、更新をやめないように)
+                    self.scene_check.start(pid)
                 self._set(pid, "completed", self.TEXT["done"])
                 self._fire_completed(pid)
         except ValueError as e:       # ジョブを受け付けられない(制作のデータが壊れている、など)
@@ -670,6 +675,13 @@ class Director:
         self._get(pid)
         self.ledger.update_mv_project(pid, scene_patches={int(i): {"face": f} for i, f in faces.items()})
         return self.view(pid)
+
+    def set_scene_turned(self, pid: str, scene: dict, turned: bool) -> None:
+        """向きの確かめの結果をシーンに持たせる。見ている間に作り直した・別のテイクにしたシーン(や、消した制作)には書かない。"""
+        proj = self.ledger.get_mv_project(pid)
+        now = next((s for s in proj["scenes"] if s["index"] == scene["index"]), None) if proj else None
+        if now and now["status"] == "done" and (scene_take_id(now), now.get("clip")) == (scene_take_id(scene), scene.get("clip")):
+            self.ledger.update_mv_project(pid, scene_patches={scene["index"]: {"turned": bool(turned)}})
 
     def _on_finished(self, job) -> None:
         """JobRunner から、ジョブが終わるたびに呼ばれる。この制作のジョブなら、結果に応じて次へ進む・止める。"""
