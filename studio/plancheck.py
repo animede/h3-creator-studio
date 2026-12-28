@@ -1,7 +1,7 @@
 # Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 # SPDX-License-Identifier: Apache-2.0
-"""「この案で生成する」で作った画像が、希望どおりにできたかを確かめる(画面は web/image.js、入り口は POST /api/plan/check と /api/plan/fix)。
-2 つを見る。どちらも知らせるだけで、作り直すかは利用者が決める(自動では作り直さない)。
+"""「この案で生成する」で作った画像と動画が、希望どおりにできたかを確かめる(画面は web/check.js、入り口は POST /api/plan/check と /api/plan/fix)。
+2 つを見る。動画は、3 コマで向きだけを見る(check_video)。どちらも知らせるだけで、作り直すかは利用者が決める(自動では作り直さない)。
 - 向き: 縦長の絵が 90 度横倒しになっていないか。どの LLM でも見る。
 - 中身: 希望した物・数・色・位置・文字などが絵にあるか。細かいところまで見分けられる LLM(26B が GPU で動いているとき。Llm.reads_details)だけ。
 測った数字と、この作りにした理由は docs/SPEC.md の「できあがりを確かめる」。"""
@@ -10,9 +10,11 @@ import base64
 import io
 import re
 
-from . import plan
+from . import media, plan
 
 UPRIGHT = "Is this picture the right way up? Heads are above feet, the sky is at the top. Answer with one word: yes or no."
+VIDEO_AT = (0.5, 0.1, 0.9)            # 動画で見るところ(長さに対する割合)。途中から倒れていく動画も、倒れて始まり途中で戻る動画もあるので、初めと終わりの近くも見る
+TURN_GAP, TURN_SIDES = 1.0, 3.0       # 横倒しと見る差(is_turned)
 TURN_SIDE, LOOK_SIDE = 512, 1024      # LLM に渡す絵の長辺(向きは小さくてよい)
 WANT_MAX, SEEN_MAX, POINTS_MAX = 50, 80, 6
 
@@ -62,10 +64,12 @@ def _part(im, side: int) -> dict:
 
 
 async def is_turned(llm, im) -> bool:
-    """90 度横倒しらしいか。「横倒しですか」と直に聞くと見落とすので、そのまま・左に倒す・右に倒すの 3 つについて「正しい向きか」を聞き、倒したほうが正しそうなら横倒しと見る。"""
+    """90 度横倒しらしいか。「横倒しですか」と直に聞くと見落とすので、そのまま・左に倒す・右に倒すの 3 つについて「正しい向きか」を聞いて比べる。
+    横倒しの絵は、片方に倒すと正しく、反対に倒すと逆さまになる。だから、いまの向きより正しそう(TURN_GAP)なだけでなく、左右の差(TURN_SIDES)も見る。
+    左右の差が無いのは、真上から見た料理や花の接写のような、上下のはっきりしない絵(差を見ないと、これを横倒しと言う)。"""
     parts = await asyncio.to_thread(lambda: [_part(im.rotate(a, expand=True), TURN_SIDE) for a in (0, 90, 270)])
-    scores = [await llm.yes_no([p, {"type": "text", "text": UPRIGHT}]) for p in parts]
-    return max(scores[1:]) > scores[0]
+    now, left, right = [await llm.yes_no([p, {"type": "text", "text": UPRIGHT}]) for p in parts]
+    return max(left, right) - now > TURN_GAP and abs(left - right) > TURN_SIDES
 
 
 async def wrong_points(llm, im, wish: str) -> list:
@@ -100,6 +104,24 @@ async def check(llm, data: bytes, wish: str, fetch: bool = False) -> dict:
         looked.append("content")
         wrong = await wrong_points(llm, im, wish)
     return {"looked": looked, "turned": False, "wrong": wrong, "missing": ""}
+
+
+async def check_video(llm, path, width: int, height: int, fetch: bool = False) -> dict:
+    """動画の向きだけを見る。答えの形は check と同じ。VIDEO_AT のどれかのコマが倒れていれば、横倒しと見る。縦長でなければ、何も見ない。"""
+    out = {"looked": [], "turned": False, "wrong": [], "missing": ""}
+    if not (width and height and height > width):
+        return out
+    if not fetch:
+        out["missing"] = await llm.missing_projector()
+        if out["missing"]:
+            return out
+    for part in VIDEO_AT:
+        data = await asyncio.to_thread(media.frame_at, path, part, TURN_SIDE)
+        if not data:
+            raise plan.PlanError("動画のコマを取り出せませんでした(ffmpeg が要ります)")
+        if await is_turned(llm, await asyncio.to_thread(_open, data)):
+            return {**out, "looked": ["direction"], "turned": True}
+    return {**out, "looked": ["direction"]}
 
 
 async def fix_prompt(chat: plan.Chat, wish: str, prompt: str, points: list) -> str:

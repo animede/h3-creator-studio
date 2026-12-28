@@ -290,7 +290,7 @@ const SELECTS = ["style", "genre", "mood", "vocal", "lang", "dur", "lipsync"];
 // ひな形を写すたびに、新しい部品の組を作る(タブごとに別の状態になる)
 const makeWin = () => {
   const win = new Node("dialog"), n = { win };
-  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "check", "check-note", "again", "use", "make", "quit", "cancel", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
+  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "check-fld", "check", "check-note", "again", "use", "make", "quit", "cancel", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
   n.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
   n.secs.value = "5";
   n.check.checked = true;
@@ -370,7 +370,8 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   assert.deepStrictEqual([posts.at(-1).url, posts.at(-1).body.scene, posts.at(-1).body.shape], ["/api/plan/prompt", "直した場面", "square"]);
   await reply({ prompt: "A scene." }); await done;
   assert(!nodes.win.open);
-  assert.deepStrictEqual(applied, [{ prompt: "A scene.", width: 384, height: 384, seconds: 10, style: "anime" }]);
+  assert.deepStrictEqual(applied, [{ prompt: "A scene.", width: 384, height: 384, seconds: 10, style: "anime", check: false }]);
+  assert(nodes["check-fld"].hidden, "動画で確かめるのは縦長の向きだけ。縦長でなければ、チェックも出さない");
   cur.prompt = "A scene.";
   btn.onclick(); await wait();
   assert(!nodes.card.hidden && nodes.wish.value === "雨の街、縦長10秒");
@@ -420,7 +421,10 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   await reply({ prompt: "C" }); await done;
   assert(!nodes.win.open && made.length === 1 && applied.length === before + 1);
   assert.deepStrictEqual(made[0], applied.at(-1));
-  assert.deepStrictEqual([made[0].prompt, made[0].width, made[0].height], ["C", 448, 768]);
+  assert.deepStrictEqual([made[0].prompt, made[0].width, made[0].height, made[0].check], ["C", 448, 768, true]);
+  assert(!nodes["check-fld"].hidden && nodes["check-note"].textContent.includes("縦長の動画が"));
+  nodes.check.checked = false; nodes.check.onchange(); assert.strictEqual(saved["plan-check-video"], "0"); assert(!("plan-check" in saved));
+  nodes.check.checked = true;
   // 英語にしている間に始められなくなったら、欄に入れるだけ
   nodes.going = false;
   cur.prompt = "C"; btn.onclick(); await wait(); await reply({ sizes: [size("standard", 448, 768)], note: "" });

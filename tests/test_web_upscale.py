@@ -151,7 +151,7 @@ function load(lang, saved) {
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
-VIEWER_IDS = ("vup", "vup-panel", "vup-scale", "vup-method", "vup-strength-box", "vup-strength", "vup-note", "vup-tools", "vup-go", "vup-stop", "vup-prog")
+VIEWER_IDS = ("vup", "vup-from", "vup-from-text", "vup-back", "vup-panel", "vup-scale", "vup-method", "vup-strength-box", "vup-strength", "vup-note", "vup-tools", "vup-go", "vup-stop", "vup-prog")
 
 
 class ViewerUpscaleTest(unittest.TestCase):
@@ -208,17 +208,64 @@ class ViewerUpscaleTest(unittest.TestCase):
     def test_a_finished_music_video_or_short_leads_to_the_upscale_panel(self):
         """完成した MV・ショート動画の「拡大」は、その動画を動画タブで開いて欄を出す(MV・ショートのタブはビューアを自前で描くので、共通の「拡大」が出ない)。"""
         project, g = (WEB / "project.js").read_text("utf-8"), self.gallery
-        self.assertIn('ui.upscale = button(t("拡大"), () => { if (ui.output) openUpscale(ui.output); }', project)
+        self.assertIn('ui.upscale = button(t("拡大"), () => { if (ui.output) openUpscale(ui.output, () => ui.final.scrollIntoView({ block: "nearest" })); }', project)
         self.assertIn("fbar.append(ui.save, ui.upscale,", project)      # 「保存」の隣
         self.assertIn(".mvfinal .btn[hidden]", (WEB / "style.css").read_text("utf-8"))      # 字幕の無い作品で、同じ並びの SRT が出たままにならない
         self.assertIn("ui.output = v.output || null;", project)          # 結合し直したら、新しい動画を拡大する
-        f = g[g.index("function openUpscale(item)"):]
+        f = g[g.index("function openUpscale(item, show"):]
         f = f[:f.index("\n}\n")]
         for step in ("studio.held = item;", "studio.viewing[item.kind] = item.id;", "vup.open = true;", "UPSCALE.load();", "setTab(item.kind);"):
             self.assertIn(step, f)
         self.assertLess(f.index("vup.open = true;"), f.index("setTab(item.kind);"))      # setTab が欄を描く
         # 一覧から外れた古い動画でも、別の動画を開かない
         self.assertIn("(id && (byId(id) || (held && held.id === id ? held : null))) || tabItems()[0] || null", g)
+
+    @unittest.skipUnless(shutil.which("node"), "node が無い")
+    def test_the_viewer_says_where_the_video_came_from_and_leads_back(self):
+        """完成した MV・ショート動画の「拡大」で動画タブに移ったら、何を開いたかと「戻る」を出す。その動画と、それを拡大したものを見ている間だけ。"""
+        g = self.gallery
+        cut = lambda a, b: g[g.index(a):g.index(b, g.index(a))]
+        code = "\n".join([cut("let upFrom = null;", "const canUpscale"), cut("function renderUpscaleFrom", "\n}\n") + "\n}",
+                          cut("async function finishUpscale", "\n}\n") + "\n}", cut("function openUpscale", "\n}\n") + "\n}",
+                          cut('$("vup-back").onclick', "\n")])
+        js = """
+const assert = require("assert");
+const nodes = {}, $ = (id) => (nodes[id] ??= { hidden: true, textContent: "", scrollIntoView() {} });
+const t = (s) => s, canUpscale = (i) => !!i && i.kind === "video", UPSCALE = { load() {} };
+const studio = { tab: "short", viewing: {}, held: null }, vup = {}, tabs = [], shown = [];
+const items = { s1: { id: "s1", kind: "video" }, up1: { id: "up1", kind: "video" }, other: { id: "other", kind: "video" } };
+const loadGallery = async () => {}, renderHistory = () => {}, renderUpscaleProgress = () => {};
+const renderViewer = () => renderUpscaleFrom(items[studio.viewing[studio.tab]]);
+const setTab = (x) => { studio.tab = x; tabs.push(x); renderViewer(); };
+""" + code + """
+const look = (id) => { studio.viewing.video = id; renderViewer(); return $("vup-from").hidden ? null : [$("vup-from-text").textContent, $("vup-back").textContent]; };
+(async () => {
+  assert.strictEqual(look("s1"), null);                       // 自分で開いた動画には出さない
+  openUpscale(items.s1, () => shown.push(studio.tab));
+  assert.deepStrictEqual([studio.tab, vup.open, studio.held.id], ["video", true, "s1"]);
+  assert.deepStrictEqual(look("s1"), ["ショート動画の完成版です。拡大した動画は、この動画タブに入ります", "ショート動画に戻る"]);
+  assert.strictEqual(look("other"), null);                    // ほかの動画を選んだら隠す
+  await finishUpscale({ tab: "video", name: "x", src: "other" }, { status: "completed", outputs: ["other"] });
+  assert.strictEqual(look("other"), null);                    // ほかの動画を拡大したものは、完成版の続きではない
+  await finishUpscale({ tab: "video", name: "x", src: "s1" }, { status: "completed", outputs: ["up1"] });
+  assert.deepStrictEqual(look("up1"), ["ショート動画の完成版を拡大した動画です", "ショート動画に戻る"]);
+  $("vup-back").onclick();
+  assert.deepStrictEqual([studio.tab, shown], ["short", ["short"]]);      // 元のタブに戻ってから、完成した動画の所を見せる
+  studio.tab = "mv";
+  openUpscale(items.s1);
+  assert.deepStrictEqual(look("s1"), ["MV の完成版です。拡大した動画は、この動画タブに入ります", "MV に戻る"]);
+  assert.strictEqual(look("up1"), null);                      // 新しく来たら、前の分は忘れる
+  studio.tab = "video";
+  openUpscale(items.other);
+  assert.strictEqual(look("other"), null);                    // 戻る先が無いときは出さない
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr)
+        self.assertIn("  renderUpscaleFrom(item);", g[g.index("function renderUpscalePanel(item)"):])
+        self.assertIn("name: item.filename || item.id, src: item.id };", g)            # 拡大した元を、終わるまで覚えておく
+        self.assertIn("name: cur.name, src: cur.src };", g)
 
     def test_the_shared_module_owns_the_tools_api_and_the_preference(self):
         self.assertIn('api("/api/upscale/tools")', self.shared)

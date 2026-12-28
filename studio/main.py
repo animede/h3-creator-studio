@@ -291,22 +291,27 @@ async def api_plan_prompt(body: PlanPromptIn):
 
 
 class PlanCheckIn(BaseModel):
-    id: str = Field(max_length=80)               # 画像の生成物の id(ジョブの id でもよい)
+    id: str = Field(max_length=80)               # 画像か動画の生成物の id
     wish: str = Field(max_length=8000)           # 確かめる希望の文
     fetch: bool = False                          # 絵を見るためのファイルが無ければ、取得してから見る(false なら missing に大きさを返すだけ)
 
 
 @app.post("/api/plan/check")
 async def api_plan_check(body: PlanCheckIn):
-    """できた画像が希望どおりかを LLM で見る {looked, turned, wrong: [{want, seen}], missing}。知らせるだけで、何も変えない(studio/plancheck.py)。"""
-    rec = app.state.ledger.resolve_output(body.id, "image")
-    if rec is None or rec["kind"] != "image":
-        raise HTTPException(404, "画像が見つかりません")
+    """できた画像・動画が希望どおりかを LLM で見る {looked, turned, wrong: [{want, seen}], missing}。知らせるだけで、何も変えない(studio/plancheck.py)。"""
+    rec = app.state.ledger.get_output(body.id)
+    if rec is None or rec["kind"] not in ("image", "video"):
+        raise HTTPException(404, "生成物が見つかりません")
+    path = app.state.ledger.abs_path(rec["path"])
     try:
-        data = await asyncio.to_thread(app.state.ledger.abs_path(rec["path"]).read_bytes)
+        if rec["kind"] == "video":
+            if not path.is_file():
+                raise HTTPException(404, "生成物が見つかりません")
+            return await plancheck.check_video(app.state.llm, path, rec["width"], rec["height"], body.fetch)
+        data = await asyncio.to_thread(path.read_bytes)
         return await plancheck.check(app.state.llm, data, body.wish, body.fetch)
     except OSError:
-        raise HTTPException(404, "画像が見つかりません")
+        raise HTTPException(404, "生成物が見つかりません")
     except plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
     except LlmError as e:

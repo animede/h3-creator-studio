@@ -304,7 +304,7 @@ function makeProjectPanel(cfg) {
     ui.finfo = el("span");
     ui.save = el("a", "btn", t("保存"));
     ui.save.download = "";
-    ui.upscale = button(t("拡大"), () => { if (ui.output) openUpscale(ui.output); }, t("動画タブで開いて、AI で拡大します(2〜4 倍)。この動画はそのまま残ります"));
+    ui.upscale = button(t("拡大"), () => { if (ui.output) openUpscale(ui.output, () => ui.final.scrollIntoView({ block: "nearest" })); }, t("動画タブで開いて、AI で拡大します(2〜4 倍)。この動画はそのまま残ります"));
     ui.srt = el("a", "btn", "SRT");
     ui.srt.title = t("テロップの SRT(投稿サイトの字幕用)");
     ui.srt.hidden = true;

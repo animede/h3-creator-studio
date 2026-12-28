@@ -8,7 +8,7 @@
 
 const PLAN_SIZE = { low: () => t("小さめ"), fast: () => t("はやい"), standard: () => t("標準"), high: () => t("きれい") };
 const PLAN_WISH_MAX = 200;      // 入力欄の文がこれより長ければ、もう作り込んだ文なので、希望の欄には写さない
-const PLAN_CHECK_KEY = "plan-check";      // 「できあがりを確かめる」を外したら、次に開いたときも外しておく
+const PLAN_CHECK_KEY = { image: "plan-check", video: "plan-check-video" };      // 「できあがりを確かめる」を外したら、次に開いたときも外しておく(タブごと)
 const PLAN_ASPECT = { portrait: "9:16", landscape: "16:9", square: "1:1" };
 const PLAN_KIND = {
   video: () => ({ head: t("動画の制作案"), ask: t("どんな動画を作りたいですか?"), example: t("例: 雨の街を歩く人を、縦長10秒で"), text: t("動画の場面") }),
@@ -23,7 +23,7 @@ const planShapeOf = (w, h) => (w === h ? "square" : w > h ? "landscape" : "portr
 
 // kind: タブの種類。btn: 開くボタン(.planbar の中)。styles: 画風の <select>(選択肢を写す)。options: ほかの選ぶ欄の選択肢 { 名前: () => [[値, 表示]…] }(開くたびに読む)。
 // context(): タブのいまの値。どの種類も prompt(希望の欄に写す文)。大きさのある種類は shape と style。
-//   画像の案には、確かめるか(check)と、確かめる希望の文(want。案の本文を書き直していれば、その文)も付ける。
+//   画像の案には、確かめるか(check)と、確かめる希望の文(want。案の本文を書き直していれば、その文)も付ける。動画の案には check だけ(向きだけを見る)。
 //   動画: mode, seconds, locked(長さは音声に合わせる), refs, images, videos, finish。画像: steps。
 //   音楽: lang, dur, inst, mood, vocal, model, steps, count。
 //   MV・ショート: aspect(手動入力なら ""), quality, min_s, max_s, mode, images, finish, seconds(曲やセリフで決まる長さ。無ければ null), about(曲の情報)。MV: lipsync。ショート: length、narr_max(AI が書くナレーションの長さの上限)。
@@ -51,7 +51,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
   btn.parentElement.append(done);
 
   // 「できあがりを確かめる」で何を見るか。中身まで見るのは 26B のときだけ(studio/llm.py の reads_details)
-  const checkNote = () => (lastStatus && lastStatus.llm && lastStatus.llm.model === "26b-a4b"
+  const checkNote = () => (kind === "video" ? t("縦長の動画が、横倒しになっていないかを見ます") : lastStatus && lastStatus.llm && lastStatus.llm.model === "26b-a4b"
     ? t("絵が横倒しになっていないかと、希望した物・数・色などが合っているかを見ます") : t("縦長の絵が横倒しになっていないかを見ます(物や数などの中身は、LLM が Gemma 4 26B のときだけ見ます)"));
 
   function showMsg(text) { ui("msg").hidden = !text; ui("msg").textContent = text || ""; }
@@ -68,6 +68,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     ui("quit").hidden = !!plan;      // 案が出たら、下の「閉じる」を使う
     ui("use").disabled = ui("make").disabled = busy || (sized && !sizes.length);
     ui("wait").hidden = !busy;
+    if (kind === "video") ui("check-fld").hidden = shape !== "portrait";      // 見るのは縦長の向きだけ
     if (kind === "video") ui("secs-val").textContent = ui("secs").disabled ? t("音声の長さ") : t("{n} 秒", { n: ui("secs").value });
     if (kind === "music") {
       ui("free").hidden = ui("genre").value !== "";
@@ -178,7 +179,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     plan = js;
     ui("name").textContent = kind === "music" ? words.text : js.title;
     ui("scene").value = js.scene || js.text;
-    if (kind === "image") ui("check-note").textContent = checkNote();
+    if (PLAN_CHECK_KEY[kind]) ui("check-note").textContent = checkNote();
     if (!again) {                    // 「別の案」では、ここで直した設定を残す
       const kept = fillSettings(js);
       ui("note").textContent = [js.note, kept.length ? t("{what}は希望に書かれていないので、いまの設定のままです。ここで変えられます", { what: kept.join(t("と")) }) : ""].filter(Boolean).join("\n");
@@ -215,7 +216,7 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
   // 部品の値を、タブに渡す形にする
   function values(text) {
     const s = sizes.find((x) => x.key === picked) || {}, style = sized ? ui("style").value : "";
-    if (kind === "video") return { prompt: text, width: s.width, height: s.height, seconds: ui("secs").disabled ? null : +ui("secs").value, style };
+    if (kind === "video") return { prompt: text, width: s.width, height: s.height, seconds: ui("secs").disabled ? null : +ui("secs").value, style, check: shape === "portrait" && ui("check").checked };
     if (kind === "image") return { prompt: text, width: s.width, height: s.height, style, check: ui("check").checked, want: ui("scene").value.trim() === String(plan.scene || plan.text).trim() ? wished : ui("scene").value.trim() };
     if (kind === "mv") return { concept: text, aspect: aspect(), quality: picked, style, lipsync: ui("lipsync").value !== "false" };
     if (kind === "short") return { story: text, aspect: aspect(), quality: picked, style, length: +ui("length").value || 60, voice: ui("voice").checked };
@@ -290,9 +291,9 @@ function wirePlan({ kind = "video", btn, styles, options = {}, context, apply, s
     render();
   }
 
-  if (kind === "image") {
-    try { if (localStorage.getItem(PLAN_CHECK_KEY) === "0") ui("check").checked = false; } catch (e) { /* 保存できなくても動く */ }
-    ui("check").onchange = () => { try { localStorage.setItem(PLAN_CHECK_KEY, ui("check").checked ? "1" : "0"); } catch (e) { /* 保存できなくても動く */ } };
+  if (PLAN_CHECK_KEY[kind]) {
+    try { if (localStorage.getItem(PLAN_CHECK_KEY[kind]) === "0") ui("check").checked = false; } catch (e) { /* 保存できなくても動く */ }
+    ui("check").onchange = () => { try { localStorage.setItem(PLAN_CHECK_KEY[kind], ui("check").checked ? "1" : "0"); } catch (e) { /* 保存できなくても動く */ } };
   }
   btn.onclick = open;
   // 英語の文にしている途中で閉じたら、やめる: あとから届いた文は、欄に入れない。

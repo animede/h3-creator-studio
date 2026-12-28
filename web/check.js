@@ -1,12 +1,13 @@
 // Copyright 2026 YUZUKI. Licensed under the Apache License, Version 2.0.
 // SPDX-License-Identifier: Apache-2.0
-// 「できあがりを確かめる」の結果の欄(生成物の絵のすぐ上)。制作案の「この案で生成する」で作った画像を、できたあとに LLM で見て、
-// 横倒しや、希望と違うところを知らせる(POST /api/plan/check)。知らせるだけで、作り直すのは「もう一度作る」を押したときだけ。
+// 「できあがりを確かめる」の結果の欄(生成物のすぐ上)。制作案の「この案で生成する」で作った画像・動画を、できたあとに LLM で見て、
+// 横倒しや、希望と違うところ(画像だけ)を知らせる(POST /api/plan/check)。知らせるだけで、作り直すのは「もう一度作る」を押したときだけ。
 // 横倒しなら、同じ文のまま別のシードで。中身が違うなら、かなえたいところを先に書いた文に直して(POST /api/plan/fix)から作る。
 
-// box: 結果を出す要素。start(params): 生成を始め、ジョブの id を返す(始められなければ null)。put(文): 直した文を入力欄に入れる。
+// tab: "image" か "video"。box: 結果を出す要素(タブごとに 1 つ)。start(params): 生成を始め、ジョブの id を返す(始められなければ null)。put(文): 直した文を入力欄に入れる。
 // blocked(): いま始められない理由の文(始められるなら "")。epoch(): 「入力をクリア」の回数(文を直している間に変わったら、入れずにやめる)
 function wireCheck({ tab, box, start, put, blocked, epoch = () => 0 }) {
+  const video = tab === "video";
   let run = null;      // {job, out, want, params, again, state, wrong, looked, error, fixing, stop}。1 つだけ覚える(次の生成で置き換わる)
 
   // 生成を始めたあとに呼ぶ。want: 確かめる希望の文、again: 作り直した絵か
@@ -67,7 +68,7 @@ function wireCheck({ tab, box, start, put, blocked, epoch = () => 0 }) {
     looking: () => { const d = lastStatus && lastStatus.llm && lastStatus.llm.download; return d ? llmDownloadText(d) : t("できあがりを確かめています…"); },
     missing: (r) => t("できあがりを確かめるには、LLM が絵を見るための追加のファイル(約 {gb}GB)が要ります", { gb: r.gb }),
     ok: (r) => (r.looked.includes("content") ? t("希望と違うところは見つかりませんでした(見落とすこともあります)") : t("横倒しにはなっていないようです")),
-    turned: () => t("絵が横倒しかもしれません"),
+    turned: () => (video ? t("動画が横倒しかもしれません") : t("絵が横倒しかもしれません")),
     wrong: () => t("希望と違うところがあるかもしれません"),
     error: (r) => t("できあがりを確かめられませんでした: {error}", { error: r.error }),
   };
@@ -95,7 +96,7 @@ function wireCheck({ tab, box, start, put, blocked, epoch = () => 0 }) {
       b.type = "button";
       b.disabled = !!r.fixing;
       b.onclick = () => again(r);
-      line.append(b, el("span", "note", r.fixing ? t("文を直しています…") : r.stop || (r.state === "turned" ? t("同じ文のまま、もう 1 枚作ります。この絵も残ります") : t("希望に合いやすいように文を直して、もう 1 枚作ります。この絵も残ります"))));
+      line.append(b, el("span", "note", r.fixing ? t("文を直しています…") : r.stop || (r.state === "turned" ? (video ? t("同じ文のまま、もう 1 本作ります。この動画も残ります") : t("同じ文のまま、もう 1 枚作ります。この絵も残ります")) : t("希望に合いやすいように文を直して、もう 1 枚作ります。この絵も残ります"))));
       rows.push(line);
     }
     if (r.state === "missing") {

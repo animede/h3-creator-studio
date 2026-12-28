@@ -203,6 +203,12 @@ function renderViewer() {
 const UP_KINDS = ["video", "image"];            // 拡大できるもの(曲は無し)
 const vup = { open: false, job: null, last: null, timer: null, blocked: true };    // open: 欄を開いている、job: 走っている拡大のジョブ({...ジョブ, tab, name})、
                                                                                    // last: 直近の失敗・中止(次の操作まで残す)、blocked: いまの選びでは拡大できない
+// 完成した MV・ショート動画から来たとき(openUpscale)に、どこから来たかと「戻る」を出す。{tab: 元のタブ, ids: [完成版, 拡大したもの…], show: 戻ったあとに呼ぶもの}
+let upFrom = null;
+const UP_FROM = {
+  mv: { source: () => t("MV の完成版です。拡大した動画は、この動画タブに入ります"), made: () => t("MV の完成版を拡大した動画です"), back: () => t("MV に戻る") },
+  short: { source: () => t("ショート動画の完成版です。拡大した動画は、この動画タブに入ります"), made: () => t("ショート動画の完成版を拡大した動画です"), back: () => t("ショート動画に戻る") },
+};
 const canUpscale = (item) => !!item && UP_KINDS.includes(item.kind);
 
 // いまの選び(方式・倍率)。倍率は 2〜4(覚えた倍率が 2 未満なら 2)。その方式に無い倍率は、近いもの(同じ近さなら小さいほう)にする
@@ -216,8 +222,19 @@ function upscaleChoice(item) {
   return { method: sel.value, scale, scales, strength: U.strengthOf(sel.value), plan: U.plan(sel.value, scale, item.width, item.height, item.kind) };
 }
 
+// 完成版と、それを拡大した動画を見ている間だけ出す(履歴でほかのものを選んだら隠す)
+function renderUpscaleFrom(item) {
+  const n = upFrom && item ? upFrom.ids.indexOf(item.id) : -1;
+  $("vup-from").hidden = n < 0;
+  if (n < 0) return;
+  const words = UP_FROM[upFrom.tab];
+  $("vup-from-text").textContent = n ? words.made() : words.source();
+  $("vup-back").textContent = words.back();
+}
+
 // 「拡大」のボタンと欄(動画・画像のときだけ)。欄の中身は、見ている生成物の寸法と、道具の様子から
 function renderUpscalePanel(item) {
+  renderUpscaleFrom(item);
   const ok = canUpscale(item), open = ok && vup.open, btn = $("vup");
   btn.hidden = !ok;
   btn.classList.toggle("active", open);
@@ -270,7 +287,7 @@ async function startUpscale() {
   if (!canUpscale(item) || vup.job) return;
   const c = upscaleChoice(item), tab = studio.tab;
   vup.last = null;
-  vup.job = { id: null, status: "queued", progress: 0, message: t("順番を待っています"), tab, name: item.filename || item.id };
+  vup.job = { id: null, status: "queued", progress: 0, message: t("順番を待っています"), tab, name: item.filename || item.id, src: item.id };
   renderUpscaleProgress();
   try {
     const r = await fetch(`/api/gallery/${encodeURIComponent(item.id)}/upscale`, { method: "POST", headers: langHeaders({ "Content-Type": "application/json" }),
@@ -298,7 +315,7 @@ async function pollUpscale() {
     if (r.ok) {
       const job = await r.json();
       if (["completed", "failed", "cancelled"].includes(job.status)) { await finishUpscale(cur, job); return; }
-      vup.job = { ...job, tab: cur.tab, name: cur.name };
+      vup.job = { ...job, tab: cur.tab, name: cur.name, src: cur.src };
       renderUpscaleProgress();
     }
   } catch (e) { /* 一時的な通信失敗は次の周で再試行 */ }
@@ -313,6 +330,7 @@ async function finishUpscale(cur, job) {
     vup.open = false;
     await loadGallery();
     if ((job.outputs || []).length) studio.viewing[cur.tab] = job.outputs[0];
+    if (upFrom && upFrom.ids.includes(cur.src)) upFrom.ids.push(...(job.outputs || []));
     renderHistory();
     renderViewer();
   } else {
@@ -321,9 +339,10 @@ async function finishUpscale(cur, job) {
   }
 }
 
-// 完成した MV・ショート動画の「拡大」(project.js): その動画を動画タブのビューアで開いて、拡大の欄を出す
-function openUpscale(item) {
+// 完成した MV・ショート動画の「拡大」(project.js): その動画を動画タブのビューアで開いて、拡大の欄を出す。show は「戻る」で元のタブに戻ったあとに呼ぶ
+function openUpscale(item, show = () => {}) {
   if (!canUpscale(item)) return;
+  upFrom = UP_FROM[studio.tab] ? { tab: studio.tab, ids: [item.id], show } : null;
   studio.held = item;
   studio.viewing[item.kind] = item.id;
   vup.open = true;
@@ -339,6 +358,7 @@ $("vup").onclick = () => {
   if (vup.open) UPSCALE.load();          // 道具の様子を読み直す(別の画面やコマンドで入れたかもしれない)
   renderUpscalePanel(currentItem());
 };
+$("vup-back").onclick = () => { if (upFrom) { setTab(upFrom.tab); upFrom.show(); } };
 $("vup-go").onclick = startUpscale;
 $("vup-stop").onclick = async () => {
   const j = vup.job;

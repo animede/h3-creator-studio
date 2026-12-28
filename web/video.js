@@ -295,11 +295,12 @@
     return "";
   }
 
-  function generate() {
+  // 戻り値は {job, kind, params}(始められなければ null)
+  async function generate() {
     const prompt = vd("prompt").value.trim();
-    if (!prompt) { showMsg(t("プロンプトを入力してください")); vd("prompt").focus(); return; }
+    if (!prompt) { showMsg(t("プロンプトを入力してください")); vd("prompt").focus(); return null; }
     const missing = lack();
-    if (missing) { showMsg(missing); return; }
+    if (missing) { showMsg(missing); return null; }
     const params = { prompt, resolution: vd("res").value, style: vd("style").value,
       seed: vd("random").checked || vd("seed").value === "" ? null : parseInt(vd("seed").value, 10) };
     let kind;
@@ -323,10 +324,11 @@
       }
     }
     showMsg("");
-    tracker.submit(kind, params);
+    const job = await tracker.submit(kind, params);
+    return job && { job, kind, params };
   }
 
-  const tracker = createTracker("video", { setBusy, showMsg });
+  const tracker = createTracker("video", { setBusy, showMsg, onJob: (job) => check.onJob(job) });
   vd("go").onclick = generate;
   vd("stop").onclick = () => { vd("stop").disabled = true; tracker.stop(); };
   vd("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !vd("go").disabled) generate(); });
@@ -350,6 +352,18 @@
     return presetSet(vd("res"), value);
   }
 
+  // 制作案から作った縦長の動画が横倒しになっていないかを、できたあとに確かめる(web/check.js)。中身は見ないので、文は直さない(put は使われない)
+  let planKind = "";                      // 確かめている動画の作り方(作り直すときも同じ)
+  const check = wireCheck({ tab: "video", box: $("pcheck-video"), put: () => {},
+    start: (params) => { showMsg(""); return tracker.submit(planKind, params); },
+    blocked: () => (vd("go").disabled ? t("いま作っているものが終わるまで、作り直せません") : "") });
+
+  // 「この案で生成する」: 生成ボタンと同じように始め、チェックが入っていれば、できあがりを確かめる
+  async function runPlan(p) {
+    const r = await generate();
+    if (r && p.check) { planKind = r.kind; check.watch(r.job, r.params, ""); }
+  }
+
   const planWin = wirePlan({ kind: "video", btn: vd("plan"), styles: vd("style"),
     context: () => {
       const [w, h] = vd("res").value.split("x").map(Number), ref = mode === "ref2va";
@@ -367,7 +381,7 @@
       showMsg("");
       syncEnhance.replaced(before, go ? t("制作案を英語の文にして入れました") : t("制作案を英語の文にして入れました。このまま「生成」で作れます。セリフや音をもっと詳しくするなら、入力欄の下の「プロンプト強化」を押してください"));
     },
-    start: { blocked: () => (vd("go").disabled ? planBusy() : lack()), run: generate } });
+    start: { blocked: () => (vd("go").disabled ? planBusy() : lack()), run: runPlan } });
 
   // ---- 入力をクリア: プロンプト・フレーム・参照・読み上げの文を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
   // 作ったもの(ギャラリー・生成中のジョブ)は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

@@ -87,6 +87,23 @@ def video_thumb(src: Path, dst: Path, width: int, at_s: float = 0.5) -> bool:
     return False
 
 
+def frame_at(path: Path, part: float, side: int) -> Optional[bytes]:
+    """動画の長さの part(0〜1)のところの 1 コマを、長辺 side の PNG で返す(ファイルは作らない)。取り出せなければ None。"""
+    exe = _tool("ffmpeg")
+    if exe is None:
+        return None
+    at = (probe(path)["duration_s"] or 0.0) * part
+    for t in dict.fromkeys((at, 0.0)):    # そこにコマが無ければ、先頭のコマ
+        try:
+            r = subprocess.run([exe, "-v", "error", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-vf", f"scale={side}:{side}:force_original_aspect_ratio=decrease",
+                                "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True, timeout=TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.stdout:
+            return r.stdout
+    return None
+
+
 def has_audio(path: Path) -> Optional[bool]:
     """動画に音声ストリームがあるか。ffprobe が無い・読めないときは None(呼び出し側は「ある」として扱う)。"""
     exe = _tool("ffprobe")

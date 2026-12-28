@@ -559,10 +559,12 @@
       <pre class="plog" id="plog" hidden></pre>
     </div>
     <div class="pcheck" id="pcheck" role="status" hidden></div>
+    <div class="pcheck" id="pcheck-video" role="status" hidden></div>
     <div class="viewer" id="viewer"><div class="placeholder" data-i18n>まだ生成物がありません</div></div>
     <div class="vmeta" id="vmeta" hidden>
       <span class="vname" id="vname"></span><span class="vinfo" id="vinfo"></span>
       <span class="vbtns"><a id="vsave" class="btn" download data-i18n>保存</a><button id="vdel" type="button" title="この生成物を削除します(ファイルも消え、元に戻せません)" data-i18n-title data-i18n>削除</button><button id="vup" type="button" title="この動画・画像を AI で拡大します(2〜4 倍)" aria-expanded="false" aria-controls="vup-panel" hidden data-i18n-title data-i18n>拡大</button><span id="vacts"></span></span>
+      <div class="vupfrom" id="vup-from" hidden><span id="vup-from-text"></span><button id="vup-back" type="button"></button></div>
       <div class="vup" id="vup-panel" hidden>
         <label><span class="fl" data-i18n>大きさ</span><select id="vup-scale">
           <option value="2" data-i18n>2 倍</option><option value="3" data-i18n>3 倍</option><option value="4" data-i18n>4 倍</option></select></label>
@@ -679,7 +681,7 @@
     <div class="fld"><span class="fl" data-p="size-head"></span>
       <div class="plan-sizes" data-p="sizes" data-only="video image mv short" role="radiogroup" aria-label="大きさと予想時間" data-i18n-aria></div>
       <span class="note plan-note" data-p="size-note"></span></div>
-    <div class="fld" data-only="image"><label class="chk"><input data-p="check" type="checkbox" checked><span data-i18n>生成のあと、できあがりを確かめる</span></label>
+    <div class="fld" data-p="check-fld" data-only="image video"><label class="chk"><input data-p="check" type="checkbox" checked><span data-i18n>生成のあと、できあがりを確かめる</span></label>
       <span class="note" data-p="check-note"></span></div>
     <div class="actions"><button data-p="cancel" type="button" data-i18n>閉じる</button><button data-p="again" type="button" data-i18n>別の案</button><button data-p="use" type="button" data-i18n>この案を欄に入れる</button><button data-p="make" class="primary" type="button" data-i18n>この案で生成する</button></div>
   </div>

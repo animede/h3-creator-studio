@@ -8,13 +8,16 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import types
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from studio import main
+from studio import main, media
 from studio import plan as P
 from studio import plancheck as C
 from studio.config import REPO_ROOT
@@ -24,6 +27,7 @@ from tests.test_estimate import Base
 from tests.test_plan import FakeChat
 
 NODE = shutil.which("node")
+FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
 JA = re.compile(r"[ぁ-んァ-ン一-鿿]")
 
 
@@ -93,6 +97,14 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(check(eyes, picture(1024, 1792)), {"looked": ["direction"], "turned": False, "wrong": []})
         self.assertEqual(len(eyes.turns), 3)
 
+    def test_pictures_without_up_and_down(self):
+        """真上から見た料理などは、どちらに倒しても同じくらい「正しい」と言われる。横倒しは、反対に倒すと逆さまになるので、左右の差が開く。数字は E4B の実測。"""
+        for scores, turned in (([5.5, 5.9, 6.2], False), ([1.2, 2.9, 0.7], False), ([3.8, 5.4, 6.5], False), ([6.0, 8.6, 0.8], True), ([-3.8, -3.2, 7.3], True), ([8.2, 4.3, 4.7], False),
+                               ([5.0, 5.0 + C.TURN_GAP, -5.0], False), ([0.0, 5.0, 5.0 - C.TURN_SIDES], False)):
+            eyes = FakeEyes(details=False)
+            eyes.yes_no = mock.AsyncMock(side_effect=scores)
+            self.assertEqual(check(eyes, picture(448, 768))["turned"], turned, scores)
+
     def test_landscape_and_square_are_not_tested_for_direction(self):
         for size in ((1792, 1024), (1024, 1024)):
             eyes = FakeEyes(details=False)
@@ -136,6 +148,60 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(len(eyes.looks[0].parts[1]["text"]), len("Wish: ") + P.WISH_MAX)
         with self.assertRaises(P.PlanError):
             check(eyes, picture(800, 600), " ")
+
+
+def check_video(eyes, im, fetch=False, frame=None, last=None):
+    """見るコマが im(最後に見るコマだけは last)の動画(ffmpeg は使わない)。"""
+    frames = [png(im) if frame is None else frame, png(im), png(last or im)]
+    with mock.patch.object(media, "frame_at", side_effect=frames) as cut:
+        return asyncio.run(C.check_video(eyes, "a.mp4", im.width, im.height, fetch)), cut
+
+
+class VideoTest(unittest.TestCase):
+    def test_direction_only(self):
+        for im, turned in ((picture(448, 768), False), (picture(768, 448).rotate(90, expand=True), True), (picture(768, 448).rotate(270, expand=True), True)):
+            eyes = FakeEyes(details=True)
+            js, cut = check_video(eyes, im)
+            self.assertEqual(js, {"looked": ["direction"], "turned": turned, "wrong": [], "missing": ""})
+            seen = 1 if turned else 3                                                   # 倒れていると分かったら、残りのコマは見ない
+            self.assertEqual([c.args for c in cut.call_args_list], [("a.mp4", at, C.TURN_SIDE) for at in C.VIDEO_AT[:seen]])
+            self.assertEqual((len(eyes.turns), eyes.looks), (3 * seen, []))             # 大きい LLM でも、中身は見ない
+
+    def test_turned_only_in_a_part(self):
+        js, cut = check_video(FakeEyes(), picture(448, 768), last=picture(768, 448).rotate(90, expand=True))
+        self.assertEqual((js["turned"], cut.call_count), (True, 3))
+
+    def test_landscape_and_missing_file(self):
+        eyes = FakeEyes(missing="0.56")
+        for size in ((768, 448), (512, 512)):
+            js, cut = check_video(eyes, picture(*size))
+            self.assertEqual(js, {"looked": [], "turned": False, "wrong": [], "missing": ""})
+            cut.assert_not_called()
+        self.assertEqual(asyncio.run(C.check_video(eyes, "a.mp4", None, None))["looked"], [])      # 大きさの分からない動画
+        self.assertEqual(check_video(eyes, picture(448, 768))[0]["missing"], "0.56")
+        self.assertEqual(eyes.turns, [])
+        self.assertEqual(check_video(eyes, picture(448, 768), fetch=True)[0]["looked"], ["direction"])
+
+    def test_no_frame(self):
+        with self.assertRaises(P.PlanError):
+            check_video(FakeEyes(), picture(448, 768), frame=b"")
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg が無い")
+    def test_frames_of_a_real_video(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "a.mp4"
+            subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=red:size=448x768:rate=24:duration=1", "-f", "lavfi", "-i", "color=blue:size=448x768:rate=24:duration=1",
+                            "-f", "lavfi", "-i", "color=red:size=448x768:rate=24:duration=1", "-filter_complex", "[0][1][2]concat=n=3", "-pix_fmt", "yuv420p", str(f)], check=True, timeout=60)
+            before = sorted(Path(d).iterdir())
+            im = Image.open(io.BytesIO(media.frame_at(f, 0.5, 512))).convert("RGB")
+            self.assertEqual(sorted(Path(d).iterdir()), before)                          # ファイルは増やさない
+            self.assertEqual(max(im.size), 512)
+            r, _, b = im.getpixel((im.width // 2, im.height // 2))
+            self.assertGreater(b, r)
+            r, _, b = Image.open(io.BytesIO(media.frame_at(f, 0.9, 512))).convert("RGB").getpixel((100, 100))
+            self.assertGreater(r, b)
+            f.write_bytes(b"not a video")
+            self.assertIsNone(media.frame_at(f, 0.5, 512))
 
 
 class FixTest(unittest.TestCase):
@@ -187,6 +253,24 @@ class ApiTest(Base):
         r = self.post("/api/plan/check", id=self.rec["id"], wish="x")
         self.assertEqual(r.status_code, 404)
         self.assertNotRegex(r.json()["detail"], JA)
+
+    def test_check_video(self):
+        f = self.root / "out" / "video" / "a.mp4"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x")
+        with mock.patch.object(media, "probe", return_value={"duration_s": 5.0, "width": 448, "height": 768, "fps": 24.0}), mock.patch.object(media, "video_thumb", return_value=False):
+            rec = self.ledger.add_output("video", f, "video")
+        lying = png(picture(768, 448).rotate(90, expand=True))
+        with mock.patch.object(media, "frame_at", return_value=lying) as cut:
+            r = self.post("/api/plan/check", id=rec["id"], wish="")
+            self.assertEqual((r.status_code, r.json()), (200, {"looked": ["direction"], "turned": True, "wrong": [], "missing": ""}))
+            self.assertEqual(cut.call_args.args[0], f)
+            cut.return_value = None
+            r = self.post("/api/plan/check", id=rec["id"], wish="")
+            self.assertEqual(r.status_code, 400)
+            self.assertNotRegex(r.json()["detail"], JA)
+        f.unlink()
+        self.assertEqual(self.post("/api/plan/check", id=rec["id"], wish="").status_code, 404)
 
     def test_fix(self):
         self.chat.replies[:] = ["Five apples.", ""]
@@ -306,6 +390,15 @@ const done = (id, out, status = "completed") => ({ id, status, outputs: out ? [o
   // 確かめられなかった
   c.watch("j1", P, "x"); c.onJob(done("j1", "o1")); waiting.pop().ng(new Error("LLM が無い")); await wait();
   assert(box.text().includes("確かめられませんでした: LLM が無い") && !box.button("もう一度作る"));
+  // 動画タブの欄: 画像の欄とは別。言葉は動画向けで、作り直すときも同じ文のまま
+  const vbox = new Node("div"), again = [];
+  const v = ctx.wire({ tab: "video", box: vbox, start: async (p) => { again.push(JSON.parse(JSON.stringify(p))); return "v2"; }, put: () => { throw new Error("文は直さない"); }, blocked: () => "" });
+  studio.tab = "video"; view("m1"); v.watch("v1", { ...P, seconds: 10 }, ""); v.onJob(done("v1", "m1"));
+  assert.deepStrictEqual(posts.at(-1).body, { id: "m1", wish: "", fetch: false });
+  await reply({ looked: ["direction"], turned: true, wrong: [], missing: "" });
+  assert(!vbox.hidden && box.hidden && vbox.text().includes("動画が横倒しかも") && vbox.text().includes("もう 1 本"));
+  await vbox.button("もう一度作る").onclick();
+  assert.deepStrictEqual(again, [{ ...P, seconds: 10, seed: null }]);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -322,6 +415,9 @@ class ScreenTest(unittest.TestCase):
         html = read("index.html")
         self.assertLess(html.index('id="progress"'), html.index('id="pcheck"'))
         self.assertLess(html.index('id="pcheck"'), html.index('id="viewer"'))
+        self.assertLess(html.index('id="pcheck-video"'), html.index('id="viewer"'))
+        self.assertIn('box: $("pcheck")', read("image.js"))
+        self.assertIn('box: $("pcheck-video")', read("video.js"))
         self.assertLess(html.index('src="jobs.js"'), html.index('src="check.js"'))
         self.assertLess(html.index('src="check.js"'), html.index('src="image.js"'))
         self.assertIn('"/check.js"', (REPO_ROOT / "studio" / "main.py").read_text(encoding="utf-8"))

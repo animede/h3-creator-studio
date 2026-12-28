@@ -577,6 +577,8 @@ fieldset.edbody:disabled { opacity: .55; }
 .uptoolrow + .uptoolrow { margin-top: 4px; }
 .edtag { margin-left: 8px; }      /* 書き出した動画の寸法の横の「×2 方式」の印(生成物ビューアの拡大したものにも) */
 /* 生成物ビューアの「拡大」の欄: 保存・削除の行の下に、大きさ・方式・拡大する を 1 行に(狭ければ折り返す)。注意書き・道具の欄・進みはその下に幅いっぱい */
+.vupfrom { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 4px; background: #16283f; }
+.vupfrom[hidden] { display: none; }
 .vup { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: #0e1013; }
 .vup[hidden] { display: none; }
 .vup label { min-width: 0; }

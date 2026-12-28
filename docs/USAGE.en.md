@@ -317,6 +317,11 @@ Makes videos with audio using MiniMax-H3. Choose the mode with the four buttons 
 - **Fill in the form** fills in the prompt, resolution, length and visual style. The scene is written in **English** first, which the video engine follows better (Japanese text often shows up on the picture like subtitles; spoken lines stay in their own language). It does not start generating. **Undo** brings the previous text back. You can generate right away. For more detail in the speech and sound, press **Enhance prompt** below the text box next (it is not in the pop-up).
 - **Generate with this plan** fills in the form and then starts generating, the same as pressing the tab's own **Generate** button. If something is missing (a reference image, for example) or this tab is already generating, it tells you why and does not start. The image, song, music video and short video plans work the same way.
 - Portrait videos of wide scenery such as a beach sometimes come out turned 90 degrees on their side (a habit of the video engine; it happens with **Enhance prompt** too). The plan writes the prompt in an order and wording that makes this much less likely. If you add to the text yourself, avoid saying where things sit in the picture ("at the bottom", "in the upper part") and sideways movement ("runs along the beach"). If it still happens, generate again (the seed changes) or try **Another plan**.
+- **Check the result after generating** (shown for portrait only, on at first): after **Generate with this plan**, the LLM looks at three frames (near the start, in the middle and near the end) and tells you right above the video whether it seems to be lying on its side. Any LLM checks this.
+  - If it seems to be, **Make it again** appears. It makes one more video with the same prompt and settings, and the first one stays. Nothing is made again on its own.
+  - Only the direction is checked, not whether the things and numbers you asked for are there. It can miss a video where only the person is sideways, or one with no clear up and down, such as only sky.
+  - If the extra file for looking at pictures isn't on the PC yet, its size is shown and it is downloaded only when you press **Download and check**, the same as for images.
+  - Clear the box if you don't want it (it stays cleared the next time, separately from the image tab).
 - Press **Close** (or the × at the top right, or Esc) to back out. The form stays as it was and nothing is generated, even while the English prompt is being written. The plan is still there when you open the pop-up again.
 - You can close the pop-up while it is thinking. Open it again to see the result. While something is generating, the LLM runs on the CPU and takes longer.
 - One clip is up to 15 seconds. For longer videos, use the Short Video or Music Video tab. The button is hidden for still images.
@@ -789,7 +794,7 @@ Same as the Music Video tab. Pause / Resume / Cancel, per-scene **Retry** and **
 - At the top: "Timeline: narration / song / set length" (時間軸: セリフ / 曲 / 指定の長さ), "Final audio", and "Captions on" (テロップあり).
 - Scene rows show the **Place** (場所), **Narration** (or **Scene** (場面)), and the **References** used (such as "1: Person"). Narration scenes have a **Narration** badge.
 - Next to **Re-assemble** there's an **Audio: Auto** / **Audio: No audio** choice and a **Captions** (テロップ) checkbox (narration projects only). Change them and re-assemble (the previous video stays in the gallery).
-- **Upscale** (拡大) under the final video makes it 2–4× larger with AI (see [Upscaling from the gallery](#upscaling-from-the-gallery)).
+- **Upscale** (拡大) under the final video makes it 2–4× larger with AI (see [Upscaling from the gallery](#upscaling-from-the-gallery)). This happens in the Video tab; **Back to Short Video** (ショート動画に戻る) there brings you back.
 - With captions, an **SRT** link appears under the final video.
 - The finished video is `outputs/video/short_<ID>.mp4` (`_2`, `_3`… after re-assembly).
 
@@ -966,7 +971,7 @@ Only at export, the resolution can be raised with AI (it doesn't apply while edi
 
 You can also upscale a finished video or image on its own, without joining anything in the Edit tab.
 
-1. Show the video or image in the output area of the Image or Video tab (click it in History, or in the **Gallery**). For a **finished music video or short video**, press **Upscale** (拡大) under it: it opens in the Video tab with the panel of step 2 already open.
+1. Show the video or image in the output area of the Image or Video tab (click it in History, or in the **Gallery**). For a **finished music video or short video**, press **Upscale** (拡大) under it: the studio moves to the Video tab and opens it there with the panel of step 2. **Back to Music Video** (MV に戻る) or **Back to Short Video** (ショート動画に戻る) above the panel returns you to the original tab (upscaling continues if you go back while it is running).
 2. Press **Upscale** (拡大) below it; a small panel opens underneath. Pick a **Size** (2× / 3× / 4×) and a **Method** (the choice is shared with the Edit tab's field above and remembered). The note shows the upscaled size ("1344×768 → 2688×1536") and the method that will be used.
 3. Press **Start upscaling** (拡大する). Progress appears in the panel as "拡大中: (source file name) …" (upscaling); **Cancel** (中止) stops it. If you open another output meanwhile, the upscaling keeps going and its progress stays visible.
 4. When it finishes, the result is added to the gallery (and that tab's history) as a **new output** and opens in the output area: videos become MP4, images PNG. **The original video or image stays as it is.** The upscaled one carries a tag such as "×2 Real-ESRGAN (anime)".
@@ -1371,7 +1376,7 @@ The supervisor exposes a JSON API at `http://127.0.0.1:8700`, which the UI also 
 | `GET /api/gallery` ・ `POST /api/gallery/delete` | List / delete outputs (`{"ids": [...]}`) |
 | `POST /api/uploads` | Import files (form field `files`) |
 | `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | Plan from a short wish (`{"wish", "kind"}`; `kind` is `video` (default), `image`, `music`, `mv` or `short`); the scene as an English prompt for generation (`{"scene", "shape"}`; video and image); sizes this GPU can make with the expected time (video: `{"shape", "seconds"}`; music videos and short videos: `{"kind", "aspect", "seconds"}`) |
-| `POST /api/plan/check` ・ `/api/plan/fix` | Whether a finished image matches the wish (`{"id", "wish"}` → `{"looked", "turned", "wrong": [{"want", "seen"}], "missing"}`); a prompt rewritten so that the missed points come out more reliably (`{"wish", "prompt", "points"}` → `{"prompt"}`) |
+| `POST /api/plan/check` ・ `/api/plan/fix` | Whether a finished image matches the wish, or a portrait video is lying on its side (`{"id", "wish"}` → `{"looked", "turned", "wrong": [{"want", "seen"}], "missing"}`); a prompt rewritten so that the missed points come out more reliably (`{"wish", "prompt", "points"}` → `{"prompt"}`) |
 | `POST /api/enhance` | Prompt enhancement (`{"tab", "text"}`) |
 | `GET /api/tts/speakers` ・ `POST /api/tts` | List voices / text-to-speech (`{"text", "style_id", "speed"}`) |
 | `POST /api/music/theme` ・ `lyrics` ・ `caption` | Make a theme, lyrics, or caption |
