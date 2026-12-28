@@ -45,7 +45,7 @@ class FakeChat:
 
 class StylesTest(unittest.TestCase):
     def test_ids_and_labels(self):
-        self.assertEqual(list(styles.STYLES), ["none", "real", "cinema", "drama", "anime", "illust", "sketch", "watercolor", "oil", "cg3d"])
+        self.assertEqual(list(styles.STYLES), ["none", "real", "cinema", "drama", "anime", "anime_flat", "illust", "sketch", "watercolor", "oil", "cg3d"])
         self.assertEqual(styles.STYLES["none"]["phrase"], "")
         self.assertTrue(all(v["phrase"] for k, v in styles.STYLES.items() if k != "none"))
         self.assertEqual(styles.public_list()[4], {"id": "anime", "ja": "アニメ", "en": "Anime"})

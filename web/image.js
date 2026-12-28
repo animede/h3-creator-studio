@@ -140,6 +140,7 @@ async function refreshCache() {
 }
 im("steps").addEventListener("change", renderStepsNote);
 
+// 始められたら {job, params} を返す(制作案の「できあがりを確かめる」が使う)
 async function generate() {
   const prompt = im("prompt").value.trim();
   const angle = mode === "edit" ? im("angle").value : "none";
@@ -147,13 +148,14 @@ async function generate() {
   showMsg("");
   const seed = im("random").checked || im("seed").value === "" ? null : parseInt(im("seed").value, 10);
   if (mode === "edit" && !refs.length) { showMsg(t("edit は参照画像が要ります。画像を参照欄に落としてください")); return; }
-  tracker.submit(mode === "edit" ? "h3image.edit" : "h3image.t2i", {
+  const params = {
     prompt, width: +im("w").value, height: +im("h").value, seed, steps: im("steps").value ? +im("steps").value : null,
     references: mode === "edit" ? refs.map((r) => r.id) : [], style: im("style").value, angle,
-  });
+  };
+  return { job: await tracker.submit(mode === "edit" ? "h3image.edit" : "h3image.t2i", params), params };
 }
 
-const tracker = createTracker("image", { setBusy, showMsg });
+const tracker = createTracker("image", { setBusy, showMsg, onJob: (job) => check.onJob(job) });
 im("go").onclick = generate;
 im("stop").onclick = () => { im("stop").disabled = true; tracker.stop(); };
 im("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !im("go").disabled) generate(); });
@@ -163,6 +165,18 @@ const syncEnhance = wireEnhance({ tab: "image", ta: im("prompt"), btn: im("enh")
   epoch: () => clears });                 // 待っている間に「入力をクリア」を押されたら、強化の答えは欄に入れない
 
 // ---- 制作案(web/plan.js)。1 枚を新しく描く案なので、edit では出さない(setMode) ----
+
+// 制作案から作った絵を、できたあとに確かめる(web/check.js)
+const check = wireCheck({ tab: "image", box: $("pcheck"), epoch: () => clears,
+  start: (params) => { showMsg(""); return tracker.submit("h3image.t2i", params); },
+  put: (text) => { const before = im("prompt").value; presetSet(im("prompt"), text); syncEnhance.replaced(before, t("希望に合いやすいように、文を直しました")); },
+  blocked: () => (im("go").disabled ? t("いま作っているものが終わるまで、作り直せません") : "") });
+
+// 「この案で生成する」: 生成ボタンと同じように始め、チェックが入っていれば、できあがりを確かめる
+async function runPlan(p) {
+  const r = await generate();
+  if (r && p.check) check.watch(r.job, r.params, p.want);
+}
 
 const planWin = wirePlan({ kind: "image", btn: im("plan"), styles: im("style"),
   context: () => ({ prompt: im("prompt").value.trim(), shape: planShapeOf(+im("w").value, +im("h").value), style: im("style").value, steps: im("steps").value ? +im("steps").value : null }),
@@ -175,7 +189,7 @@ const planWin = wirePlan({ kind: "image", btn: im("plan"), styles: im("style"),
     showMsg("");
     syncEnhance.replaced(before, go ? t("制作案を英語の文にして入れました") : t("制作案を英語の文にして入れました。このまま「生成」で作れます。もっと細かく描かせたいときは、「プロンプト強化」を押してください"));
   },
-  start: { blocked: () => (im("go").disabled ? planBusy() : ""), run: generate } });
+  start: { blocked: () => (im("go").disabled ? planBusy() : ""), run: runPlan } });
 
 // ---- 入力をクリア: プロンプト・参照画像を外し、ほかの欄も最初の値(index.html に書いた値)に戻す ----
 // 右側のギャラリー・実行中の生成は触らない。resetField で戻さない欄は CLEAR_SKIP に理由つきで書く(tests/test_web_clear.py が、タブの欄の戻し忘れを見る)

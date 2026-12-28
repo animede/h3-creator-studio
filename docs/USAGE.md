@@ -204,8 +204,16 @@ T2I のとき、プロンプトの上の **制作案を作る** に一言書く�
 
 - 大きさは はやい 576×1024 / 標準 768×1344 / きれい 1024×1792(縦長のとき)。**きれい** は VRAM 14GB 以上の GPU だけに出る。これより大きく作ると、アニメの絵は平らな塗りになりやすい。もっと大きくしたいときは、できた画像を拡大する。
 - 画風が **アニメ** のときは、光と影・背景の細かさを頼む英語の一言(Anime key visual …)が文の最後に付く。いらなければ、欄に入れたあとで消せる。白い背景・アイコン・ロゴ・線画などの希望には付かない。
+- 平らな塗りの、すっきりしたアニメにしたいときは、画風で **アニメ(シンプル)** を選ぶ。希望に「シンプルなアニメ風で」「ベタ塗りで」と書いても、これになる(ほかのタブの制作案でも同じ)。
 - 予想時間は、**この PC で作った画像の記録** から計算する。1 枚も作っていなければ出ない。
 - 内容の文は英語にしてから欄に入る。絵の中に書く文字(看板の「営業中」など)は、元の言葉のまま。
+- **生成のあと、できあがりを確かめる**(初めはオン): **この案で生成する** で作ったあと、LLM が絵を見て、気になるところを絵のすぐ上に出す。
+  - 縦長の絵が 90 度横倒しになっていないか。どの LLM でも見る。
+  - 希望した物・数・色・位置・文字などが合っているか。LLM が Gemma 4 26B で、GPU で動いているときだけ見る(小さい LLM では見落としが多いため)。横長・正方形の絵は、ほかの LLM では何も見ない。
+  - 気になるところがあれば **もう一度作る** が出る。横倒しなら同じ文のまま、中身の違いなら希望に合いやすいように文を直してから、もう 1 枚作る。前の絵は残り、直した文は欄に入る(**元に戻す** で戻せる)。自動では作り直さない。
+  - 見落としや見誤りもあるので、目安として使う。時計の時刻のように、何度作っても合いにくい希望もある。
+  - 絵を見るための追加のファイル(投影ファイル。E4B は約 0.56GB)が無い PC では、初めてのときに大きさを知らせる。**取得して確かめる** を押したときだけ取得する。
+  - いらなければチェックを外す(次に開いたときも外れたまま)。
 - edit のときはボタンが出ない。
 
 ### プロンプト
@@ -236,7 +244,7 @@ T2I のとき、プロンプトの上の **制作案を作る** に一言書く�
 
 ### 画風
 
-**画風**(なし / リアル / 映画 / ドラマ / アニメ / イラスト / スケッチ / 水彩 / 油彩 / 3DCG)を選ぶと、生成のときにプロンプトの後ろへ英語の画風の指示を足す。プロンプトの欄には入れず(欄の下に「画風: アニメ(生成時に指示を足します)」と出る)、プロンプト強化にも入らない。edit では参照画像の見た目を保ち、背景・光・質感を画風に寄せる。足す文は「[動画タブ](#動画タブ)」の表と同じ。プリセットにも入る。
+**画風**(なし / リアル / 映画 / ドラマ / アニメ / アニメ(シンプル) / イラスト / スケッチ / 水彩 / 油彩 / 3DCG)を選ぶと、生成のときにプロンプトの後ろへ英語の画風の指示を足す。プロンプトの欄には入れず(欄の下に「画風: アニメ(生成時に指示を足します)」と出る)、プロンプト強化にも入らない。edit では参照画像の見た目を保ち、背景・光・質感を画風に寄せる。足す文は「[動画タブ](#動画タブ)」の表と同じ。プリセットにも入る。
 
 ### アングル(edit だけ)
 
@@ -331,11 +339,14 @@ MiniMax-H3 で、音声つきの動画を作る。上の 4 つのボタンで作
 | 映画 | cinematic film look, anamorphic framing, shallow depth of field, graded color |
 | ドラマ | TV drama look, naturalistic lighting, handheld-feel camera, everyday locations |
 | アニメ | Japanese anime style, clean line art, flat cel shading, expressive eyes |
+| アニメ(シンプル) | simple flat Japanese anime illustration, thin clean line art, solid flat color fills, minimal shading, expressive eyes |
 | イラスト | digital illustration, clean shapes, bold colors, polished finish |
 | スケッチ | pencil sketch, hand-drawn lines, hatching, paper texture, mostly monochrome |
 | 水彩 | watercolor painting, soft bleeding edges, paper texture, muted palette |
 | 油彩 | oil painting, visible brush strokes, rich impasto texture |
 | 3DCG | 3D CG render, stylized characters, soft global illumination |
+
+**アニメ(シンプル)** は、動画と MV では人物の塗りだけが平らになり、背景は細かく描かれやすい(動画のエンジンの癖)。背景まで平らにしたいときは、画像タブで **アニメ(シンプル)** の絵を作り、**FL2VA** の最初の画像にする。
 
 参照なしは `Visual style: <指示>.`、参照あり(Ref2VA / Ref2I / FL2VA、画像タブの edit、MV、画像を使うショート動画)は `Keep the referenced subject exactly as in the reference image; render the scene, background, lighting and materials in <指示>.` をプロンプトの後ろに足す。
 
@@ -1355,6 +1366,7 @@ subtitle_font = "Meiryo"
 | `GET /api/gallery` ・ `POST /api/gallery/delete` | 生成物の一覧・削除(`{"ids": [...]}`) |
 | `POST /api/uploads` | ファイルの取り込み(フォームの `files`) |
 | `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | 一言から制作案(`{"wish", "kind"}`。`kind` は `video`(既定)/ `image` / `music` / `mv` / `short`)・場面の文を生成用の英語の文に(`{"scene", "shape"}`。動画と画像)・この GPU で作れる大きさと予想時間(動画は `{"shape", "seconds"}`、MV・ショート動画は `{"kind", "aspect", "seconds"}`) |
+| `POST /api/plan/check` ・ `/api/plan/fix` | できた画像が希望どおりか(`{"id", "wish"}` → `{"looked", "turned", "wrong": [{"want", "seen"}], "missing"}`)・合わなかったところがかないやすいように書き直した文(`{"wish", "prompt", "points"}` → `{"prompt"}`) |
 | `POST /api/enhance` | プロンプト強化(`{"tab", "text"}`) |
 | `GET /api/tts/speakers` ・ `POST /api/tts` | 話者の一覧・読み上げ(`{"text", "style_id", "speed"}`) |
 | `POST /api/music/theme` ・ `lyrics` ・ `caption` | テーマ・歌詞・キャプションを作る |

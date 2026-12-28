@@ -28,7 +28,7 @@ def obj(properties, required=()):
 S = {'type':'string','maxLength':3000}
 ID = {'type':'string','minLength':1,'maxLength':128,'pattern':'^[a-zA-Z0-9_-]+$'}
 UPSCALERS = {'rtxvsr':'RTX Video Super Resolution','realesrgan':'Real-ESRGAN','seedvr2':'SeedVR2(時間がかかります)','relayvsr':'RelayVSR(時間がかかります)'}     # studio/upscale.py の METHODS
-STYLE = {'enum':['none','real','cinema','drama','anime','illust','sketch','watercolor','oil','cg3d']}   # studio の画風(studio/styles.py)
+STYLE = {'enum':['none','real','cinema','drama','anime','anime_flat','illust','sketch','watercolor','oil','cg3d']}   # studio の画風(studio/styles.py)
 BRIEF = obj({
     'title':S, 'purpose':S, 'concept':S, 'character':S,
     'image_id':ID, 'song_id':ID,

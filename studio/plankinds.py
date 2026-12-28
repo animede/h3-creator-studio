@@ -11,7 +11,6 @@ from typing import Mapping, Optional
 
 from . import genres, mv, plan, songplan
 from .plan import NO_SHAPE, SHAPES, Chat
-from .styles import STYLES
 
 KINDS = ("image", "music", "mv", "short")
 ABOUT_MAX = 600                             # 曲の情報(テーマ・キャプション・ジャンル)を LLM に見せる長さ
@@ -111,7 +110,7 @@ def _words(n: int, least: int = 0) -> dict:
 
 
 _SHAPE = {"shape_words": _words(30), "shape": {"type": "string", "enum": [NO_SHAPE, *SHAPES]}}
-_STYLE = {"style_words": _words(30), "style": {"type": "string", "enum": list(STYLES)}}
+_STYLE = {"style_words": _words(30), "style": {"type": "string", "enum": plan.LLM_STYLES}}
 _SECONDS = {"seconds_words": _words(20), "seconds": {"type": "integer", "minimum": 0, "maximum": SHORT_MAX_S}}
 
 

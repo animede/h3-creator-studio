@@ -16,7 +16,7 @@ const studio = {
   actions: {},               // タブ -> (生成物) => [{label, run}]  生成物ビューアに出すボタン(各タブの js が入れる)
   own: {},                   // タブ -> {history(grid), open(生成物), ids(), remove(ids)}  右側の生成物ビューアと履歴を自前で描くタブ(MV・ショート動画・編集タブ)。open はギャラリーでクリックされたとき(true を返せばギャラリーは開いたまま)、ids と remove は選択モードで、履歴の ID の一覧と、選んだものの削除(消したら true)
   select: { on: false, ids: new Set() },     // 選択モード(履歴とギャラリーで共通): 選んでいる ID。MV・ショート動画・編集タブの履歴では制作(プロジェクト)の ID
-  on: { tab: [], items: [] },   // 各タブの js が入れる: タブが変わったとき / 一覧が更新されたとき
+  on: { tab: [], items: [], view: [] },   // 各タブの js が入れる: タブが変わったとき / 一覧が更新されたとき / 生成物ビューアを描き直したとき
 };
 
 const byId = (id) => studio.items.find((i) => i.id === id);
@@ -151,6 +151,7 @@ function renderViewer() {
   if (!item) {
     if (v.dataset.id !== "none") { v.dataset.id = "none"; detachVisualizers(v); v.replaceChildren(el("div", "placeholder", t("まだ生成物がありません"))); }
     renderUpscalePanel(null);
+    studio.on.view.forEach((f) => f());
     return;
   }
   if (v.dataset.id !== item.id) {       // 同じものを出し直さない(動画の再生が途切れないように)
@@ -192,6 +193,7 @@ function renderViewer() {
     acts.append(b);
   }
   renderUpscalePanel(item);
+  studio.on.view.forEach((f) => f());
 }
 
 // ---- 拡大(AI アップスケール): ビューアの動画・画像を、AI で 2〜4 倍にした新しい生成物にする(POST /api/gallery/{id}/upscale → ジョブ)。元のものは残る ----

@@ -131,7 +131,7 @@ class MakeTest(unittest.TestCase):
         self.assertEqual(ask("a rooftop", "anime"), f"a rooftop {vivid}")
         self.assertEqual(ask(f"a rooftop {vivid}", "anime"), f"a rooftop {vivid}")        # 二重に足さない
         self.assertEqual(ask("パステルカラーの部屋", "anime", "A room."), f"A room. {pale}")
-        for style in ("none", "real", "watercolor", ""):
+        for style in ("none", "real", "watercolor", "anime_flat", ""):
             self.assertEqual(ask("a rooftop", style), "a rooftop")
         for scene in ("白い背景に女の子の顔", "背景は無地で、猫", "猫のアイコン", "背景なしの剣", "a cat on a plain white background", "a cat, simple background", "a cat icon"):
             self.assertEqual(ask(scene, "anime", "A cat."), scene if scene.isascii() else "A cat.", scene)

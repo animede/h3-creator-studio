@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from studio import main
 from studio import plan as P
 from studio import plankinds as K
+from studio import styles
 from studio.config import REPO_ROOT
 from studio.handlers import h3
 from studio.ledger import Ledger
@@ -98,6 +99,21 @@ class PlanTest(unittest.TestCase):
         for wish, words in (("油絵風のひまわり", "油絵"), ("水彩画みたいな花", "水彩"), ("アニメーションで走る犬", "アニメ"), ("映画みたいに横長で", "映画"), ("リアルに、鹿", "リアル"),
                             ("アニメキャラが踊る", "アニメ"), ("watercolor style cat", "watercolor")):
             self.assertEqual(plan(wish, answer(style_words=words, style="oil"))[0]["style"], "oil", wish)
+
+    def test_simple_flat_anime(self):
+        """アニメ(シンプル)は LLM の一覧に無い。塗り方の言葉か、アニメ・絵に付いた「シンプル」で決める。"""
+        self.assertEqual([k for k in styles.STYLES if k not in P.SCHEMA["properties"]["style"]["enum"]], ["anime_flat"])
+        read = lambda wish, style="anime", words="アニメ": plan(wish, answer(style_words=words, style=style))[0]["style"]
+        for wish in ("シンプルなアニメ風の猫", "猫、アニメ風でシンプルに", "アニメ調のシンプルな絵で猫", "ベタ塗りのアニメで猫", "アニメ(シンプル)で猫", "シンプルな線のアニメ風で猫", "アニメ風、バケツ塗りで猫"):
+            self.assertEqual(read(wish), "anime_flat", wish)
+        for wish in ("ベタ塗りで猫", "猫を平塗りで", "フラットな塗りの猫", "a cat in flat colors"):          # LLM が画風を読み落としても
+            self.assertEqual(read(wish, "none", ""), "anime_flat", wish)
+        self.assertEqual(read("a cat, simple anime style", words="anime"), "anime_flat")
+        for wish in ("アニメ風の猫", "シンプルな部屋の猫、アニメ風", "アニメ風、シンプルな服の少女", "アニメ風で、簡単な料理を作る人", "平らな石に座る猫、アニメ風"):
+            self.assertEqual(read(wish), "anime", wish)
+        self.assertEqual(read("ベタ塗りのイラスト風で猫", "illust", "イラスト"), "illust")
+        self.assertIsNone(read("シンプルな部屋の猫", "none", ""))
+        self.assertIsNone(read("シンプルなアニメを見る子供"))
 
     def test_length_outside_the_range_is_told(self):
         js, _ = plan("30秒の料理動画", answer(seconds_words="30秒", seconds=30))
@@ -274,9 +290,10 @@ const SELECTS = ["style", "genre", "mood", "vocal", "lang", "dur", "lipsync"];
 // ひな形を写すたびに、新しい部品の組を作る(タブごとに別の状態になる)
 const makeWin = () => {
   const win = new Node("dialog"), n = { win };
-  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "again", "use", "make", "quit", "cancel", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
+  for (const id of ["head", "ask", "close", "wish", "go", "wait", "msg", "card", "name", "scene", "shape", "secs", "secs-val", "free", "inst", "length", "voice", "note", "size-head", "sizes", "size-note", "check", "check-note", "again", "use", "make", "quit", "cancel", ...SELECTS]) n[id] = new Node(SELECTS.includes(id) ? "select" : "div");
   n.shape.children = ["portrait", "landscape", "square"].map((s) => Object.assign(new Node("button"), { dataset: { shape: s } }));
   n.secs.value = "5";
+  n.check.checked = true;
   win.parts = n;
   return win;
 };
@@ -284,7 +301,8 @@ const wins = [], body = new Node("body");
 body.append = (w) => wins.push(w.parts);
 const button = () => Object.assign(new Node("button"), { parentElement: new Node("div") });
 const posts = [], waiting = [];
-const ctx = { console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, lastStatus: null, document: { body }, applyI18n() {},
+const saved = {}, localStorage = { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => { saved[k] = v; } };
+const ctx = { console, localStorage, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, lastStatus: null, document: { body }, applyI18n() {},
   $: (id) => { assert.strictEqual(id, "plan-tpl"); return { content: { firstElementChild: { cloneNode: makeWin } } }; },
   t: (s, v = {}) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]), langHeaders: (h) => h, el: (tag, c, text) => Object.assign(new Node(tag), { textContent: text }),
   apiJson: (url, method, body) => { posts.push({ url, body }); return new Promise((ok, ng) => waiting.push({ url, ok, ng })); } };
@@ -451,7 +469,14 @@ const P1 = { title: "題", scene: "場面", shape: "portrait", seconds: 10, styl
   assert(n["size-note"].textContent.includes("一度作ると"));
   done = n.use.onclick(); assert.deepStrictEqual(plain(posts.at(-1).body), { kind: "image", scene: "猫がいる", shape: "portrait", refs: false, style: "none" });
   await reply({ prompt: "A cat." }); await done;
-  assert.deepStrictEqual(got, { prompt: "A cat.", width: 768, height: 1344, style: "none" });
+  assert.deepStrictEqual(got, { prompt: "A cat.", width: 768, height: 1344, style: "none", check: true, want: "猫、縦長" });      // 確かめるのは、最初の希望
+  assert(n["check-note"].textContent.includes("26B のときだけ"));
+
+  // 本文を書き直したら、その文を確かめる。チェックを外すと、次に開いたときも外れている
+  ib.onclick(); n.scene.value = "犬がいる"; n.check.checked = false; n.check.onchange();
+  await wait(); await reply({ sizes: [{ key: "standard", width: 768, height: 1344, estimate: none }], note: "" });
+  done = n.use.onclick(); await reply({ prompt: "A dog." }); await done;
+  assert.deepStrictEqual([got.check, got.want, saved["plan-check"]], [false, "犬がいる", "0"]);
 
   // 音楽: 大きさは無く、案のままの言葉で入る。書かれていない項目はタブの値
   let mu = { prompt: "", lang: "Japanese", dur: "120", inst: false, mood: "", vocal: "", model: "", steps: 8, count: 2 };

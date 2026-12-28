@@ -166,6 +166,12 @@ button.primary:hover:not(:disabled) { filter: brightness(1.1); }
 .pmsg { margin-top: 6px; font-size: 13px; }
 .psteps { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
 .plog { margin: 6px 0 0; max-height: 120px; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: var(--muted); }
+.pcheck { margin-bottom: 8px; padding: 8px 10px; border-radius: 4px; background: #0e1013; border: 1px solid var(--line); font-size: 13px; }
+.pcheck[hidden] { display: none; }
+.pcheck-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pcheck ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.pcheck > .note { display: block; margin-top: 6px; }
+.pcheck-redo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
 .viewer { position: relative; flex: 1; min-height: 0; background: #0e1013; border-radius: 4px; overflow: hidden; }
 .viewer img, .viewer video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .viewer > audio { position: absolute; left: 10%; right: 10%; top: 50%; width: 80%; transform: translateY(-50%); }

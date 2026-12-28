@@ -206,8 +206,16 @@ In T2I mode, press **Plan it for me** above the prompt and write a short wish to
 
 - Sizes for a portrait image are Fast 576×1024 / Standard 768×1344 / Fine 1024×1792. **Fine** is offered only on GPUs with 14GB of VRAM or more. Anime pictures made larger than this tend to come out with flat colors; to go bigger, upscale the finished image.
 - With the **Anime** style, one sentence asking for light, shadow and a detailed background ("Anime key visual …") is added at the end of the description. Delete it from the prompt box if you don't want it. It is not added for wishes such as a white background, an icon, a logo or line art.
+- For a clean anime look with flat colors, choose the **Anime (simple)** style. Writing "simple anime style" or "flat colors" in the wish selects it too (also in the plans of the other tabs).
 - The expected time is worked out from **the images made on this PC**. Until you have made one, no time is shown.
 - The description is turned into English before it goes into the prompt box. Words to be drawn in the picture (such as a shop sign) stay in their own language.
+- **Check the result after generating** (on at first): after **Generate with this plan**, the LLM looks at the picture and shows anything that seems off right above it.
+  - Whether a portrait picture is lying on its side. Any LLM checks this.
+  - Whether the things, numbers, colors, positions and words you asked for are there. Only checked when the LLM is Gemma 4 26B running on the GPU, because smaller LLMs miss too much. With other LLMs, landscape and square pictures are not checked at all.
+  - If something seems off, **Make it again** appears. A picture lying on its side is made again with the same prompt; for other differences the prompt is first rewritten to fit your wish better. The first picture stays, and the new prompt goes into the prompt box (**Undo** brings the old one back). Nothing is made again on its own.
+  - It can miss things or be wrong, so take it as a hint. Some wishes, such as the time on a clock, rarely come out right however often you try.
+  - If the extra file for looking at pictures (the projector file, about 0.56GB for E4B) isn't on the PC yet, its size is shown the first time. It is downloaded only when you press **Download and check**.
+  - Clear the box if you don't want it (it stays cleared the next time).
 - The button is hidden in edit mode.
 
 ### Prompt
@@ -236,7 +244,7 @@ In the **Lite edition** (images by FLUX 3 Klein) the H3-Image engine is not used
 
 ### Visual style
 
-Choosing a **Visual style** (画風: None / Realistic / Cinematic / TV drama / Anime / Illustration / Sketch / Watercolor / Oil painting / 3D CG) appends an English style instruction to the prompt at generation. It is not written into the prompt box (a note such as "Visual style: Anime (an instruction is added at generation)" appears under it) and prompt enhancement does not include it. In edit mode the reference's look is kept and the background, lighting and materials follow the style. The sentences are in the table under "Video tab". Presets store it too.
+Choosing a **Visual style** (画風: None / Realistic / Cinematic / TV drama / Anime / Anime (simple) / Illustration / Sketch / Watercolor / Oil painting / 3D CG) appends an English style instruction to the prompt at generation. It is not written into the prompt box (a note such as "Visual style: Anime (an instruction is added at generation)" appears under it) and prompt enhancement does not include it. In edit mode the reference's look is kept and the background, lighting and materials follow the style. The sentences are in the table under "Video tab". Presets store it too.
 
 ### Camera angle (edit only)
 
@@ -331,11 +339,14 @@ The same **Visual style** selector as the Image tab: an English instruction is a
 | Cinematic | cinematic film look, anamorphic framing, shallow depth of field, graded color |
 | TV drama | TV drama look, naturalistic lighting, handheld-feel camera, everyday locations |
 | Anime | Japanese anime style, clean line art, flat cel shading, expressive eyes |
+| Anime (simple) | simple flat Japanese anime illustration, thin clean line art, solid flat color fills, minimal shading, expressive eyes |
 | Illustration | digital illustration, clean shapes, bold colors, polished finish |
 | Sketch | pencil sketch, hand-drawn lines, hatching, paper texture, mostly monochrome |
 | Watercolor | watercolor painting, soft bleeding edges, paper texture, muted palette |
 | Oil painting | oil painting, visible brush strokes, rich impasto texture |
 | 3D CG | 3D CG render, stylized characters, soft global illumination |
+
+In videos and music videos, **Anime (simple)** flattens the characters, but the background still tends to be drawn in detail (a habit of the video engine). To keep the background flat too, make an **Anime (simple)** picture in the Image tab and use it as the first image of **FL2VA**.
 
 Without a reference, `Visual style: <instruction>.` is appended to the prompt; with one (Ref2VA / Ref2I / FL2VA, Image tab edit, music videos, short videos with images), `Keep the referenced subject exactly as in the reference image; render the scene, background, lighting and materials in <instruction>.`
 
@@ -1360,6 +1371,7 @@ The supervisor exposes a JSON API at `http://127.0.0.1:8700`, which the UI also 
 | `GET /api/gallery` ・ `POST /api/gallery/delete` | List / delete outputs (`{"ids": [...]}`) |
 | `POST /api/uploads` | Import files (form field `files`) |
 | `POST /api/plan` ・ `/api/plan/prompt` ・ `/api/plan/sizes` | Plan from a short wish (`{"wish", "kind"}`; `kind` is `video` (default), `image`, `music`, `mv` or `short`); the scene as an English prompt for generation (`{"scene", "shape"}`; video and image); sizes this GPU can make with the expected time (video: `{"shape", "seconds"}`; music videos and short videos: `{"kind", "aspect", "seconds"}`) |
+| `POST /api/plan/check` ・ `/api/plan/fix` | Whether a finished image matches the wish (`{"id", "wish"}` → `{"looked", "turned", "wrong": [{"want", "seen"}], "missing"}`); a prompt rewritten so that the missed points come out more reliably (`{"wish", "prompt", "points"}` → `{"prompt"}`) |
 | `POST /api/enhance` | Prompt enhancement (`{"tab", "text"}`) |
 | `GET /api/tts/speakers` ・ `POST /api/tts` | List voices / text-to-speech (`{"text", "style_id", "speed"}`) |
 | `POST /api/music/theme` ・ `lyrics` ・ `caption` | Make a theme, lyrics, or caption |

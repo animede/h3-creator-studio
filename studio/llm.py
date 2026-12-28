@@ -108,6 +108,7 @@ RESIDENT_AUTO_MIB = (
 RESIDENT_DENSE_MIB = {"e4b": 5800, "12b": 8700}      # 密なモデルを全部 GPU に載せたときの VRAM(重み + 文脈 32k + 投影。E4B は UD-Q4_K_XL で実測 4.97GB + 余白)
 RESIDENT_OTHER_MIB = 1200        # 画面表示・ドライバなど、エンジンにも LLM にも渡せない分(Windows の WDDM で約 1GB)
 RESIDENT_MIN_ENGINE_MIB = 6000   # エンジンに最低これだけ残す(ライト版の動画の構成が動く下限。残り 5.5GB ではデコードが 5 倍かかった)
+DETAIL_MODEL = "26b-a4b"   # 絵の細かいところまで確かめられるモデル(reads_details)
 IMAGE_MAX_SIDE = 1024      # LLM に渡す画像は、長辺をこれまでに縮める
 FIT_TARGET_MIB = 1536      # --fit が GPU に残す余白(MiB)
 N_CTX = 32768             # 画像 edit のプロンプト強化が 1 万トークンを超えるので 8192 では足りず、制作エージェント(26B は固定部分だけで約 1 万)には 16384 でも狭かった。
@@ -449,6 +450,16 @@ def host_ram_gib() -> Optional[float]:
         return psutil.virtual_memory().total / 2**30
     except Exception:  # noqa: BLE001
         return None
+
+
+def _answer_text(choice: dict) -> str:
+    return THOUGHT_RE.sub("", choice["message"]["content"]).strip()
+
+
+def _yes_minus_no(choice: dict) -> float:
+    top = choice["logprobs"]["content"][0]["top_logprobs"]
+    p = lambda word: max((x["logprob"] for x in top if x["token"].strip().lower() == word), default=-20.0)
+    return p("yes") - p("no")
 
 
 def shrink_image(data: bytes, mime: str, max_side: int = IMAGE_MAX_SIDE) -> tuple:
@@ -944,7 +955,8 @@ class Llm:
             pass
         return payload
 
-    async def _complete(self, base: str, messages: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None) -> str:
+    async def _complete(self, base: str, messages: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None, read: Callable = _answer_text):
+        """read: 応答の choices[0] から答えを取り出す関数(既定は本文の文字列。yes_no は確率を読む)。"""
         payload = self._payload(messages, max_tokens, temperature, sampling)
         try:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_S, transport=self.transport) as c:
@@ -954,10 +966,9 @@ class Llm:
         if r.status_code != 200:
             raise LlmError(f"LLM がエラーを返しました(HTTP {r.status_code}): {r.text[:200]}")
         try:
-            content = r.json()["choices"][0]["message"]["content"]
+            return read(r.json()["choices"][0])
         except (ValueError, KeyError, IndexError, TypeError):
             raise LlmError("LLM の応答を読めませんでした")
-        return THOUGHT_RE.sub("", content).strip()
 
     async def _ensure_projector(self) -> None:
         """画像・音声を読む投影ファイルがあるようにする。無ければ 1 回だけ取得を試み、取れなければ対処つきの LlmError。
@@ -984,13 +995,39 @@ class Llm:
         (chat_image と違い、ここでは縮めない)。投影ファイルが無ければ、まず 1 回取得を試みる。画像が無い要求は chat を使う(投影ファイルは要らない)。"""
         return await self._chat_media("画像", system, parts, max_tokens, temperature, sampling)
 
+    async def yes_no(self, parts: list) -> float:
+        """画像つきの問いに yes / no の 1 語で答えさせ、yes の対数確率 − no の対数確率を返す(大きいほど yes)。言葉の答えより細かく比べられる(plancheck.py)。"""
+        return await self._chat_media("画像", "", parts, 1, 0.0, {"logprobs": True, "top_logprobs": 20, "repeat_penalty": 1.0}, read=_yes_minus_no)
+
+    async def missing_projector(self) -> str:
+        """画像を見るのに要る投影ファイルがまだ無ければ、その大きさ(GB の数の文字列)。あれば ""。頼まれずに動く機能(plancheck.py)が、黙って取得を始めないために聞く。"""
+        if await asyncio.to_thread(find_mmproj, self.cfg) is not None or (self._proc is None and await self._healthy()):
+            return ""
+        return re.sub(r"[^0-9.]", "", model_of(self.cfg)["mmproj_size"])
+
+    def has_detail_model(self) -> bool:
+        try:
+            return model_of(self.cfg)["key"] == DETAIL_MODEL
+        except LlmError:
+            return False
+
+    async def reads_details(self) -> bool:
+        """絵の細かいところ(数・色・時刻)まで任せられるか: 26B が GPU で動いているとき。E4B は見落としが多く、CPU の 26B は 1 枚に 20 秒以上かかる(2026-12-28)。
+        26B の設定なら、確かめるために起こす。"""
+        if not self.has_detail_model():
+            return False
+        async with self.session():
+            await self.ensure_running(projector=True)
+            return self._external or (self._gpu and not self._cpu_only)
+
     async def chat_audio(self, system: str, user: str, clips: list, max_tokens: int = 400, temperature: float = 0.0) -> str:
         """音声を聞いて答える(MV の曲の聞き取り)。clips は WAV(16kHz モノラル、1 つ 30 秒まで)のバイト列の並びで、OpenAI 互換の input_audio で渡す。
         投影ファイルは画像と同じもの(Gemma 4 E4B の mmproj が音声の入力も持つ。llama.cpp では実験段階)。"""
         parts = [{"type": "text", "text": user}] + [{"type": "input_audio", "input_audio": {"data": base64.b64encode(c).decode("ascii"), "format": "wav"}} for c in clips]
         return await self._chat_media("音声", system, parts, max_tokens, temperature)
 
-    async def _chat_media(self, what: str, system: str, parts: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None) -> str:
+    async def _chat_media(self, what: str, system: str, parts: list, max_tokens: int, temperature: float, sampling: Optional[dict] = None,
+                          read: Callable = _answer_text):
         """画像・音声つきの chat(what は「画像」か「音声」)。投影ファイルを用意し、投影ファイルつきの子プロセスで頼む。"""
         async with self.session():
             await self._ensure_projector()
@@ -999,7 +1036,8 @@ class Llm:
                 raise LlmError(f"この LLM は{what}を読めません(投影ファイルを読み込めなかったので、画像・音声なしで起動しています)。"
                                "logs/llm.log を確かめて、投影ファイルを取得し直す(`setup --llm`)か、[llm] mmproj を直してから、管理役を再起動してください")
             try:
-                return await self._complete(base, [{"role": "system", "content": system}, {"role": "user", "content": parts}], max_tokens, temperature, sampling)
+                messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": parts}]
+                return await self._complete(base, messages, max_tokens, temperature, sampling, read)
             except LlmError as e:
                 if any(w in e.message.lower() for w in ("mmproj", "image input", "audio input", "multimodal")):      # 投影ファイル無しで動いている llama-server
                     raise LlmError(f"この LLM は{what}を読めません(投影ファイル mmproj が読み込まれていません)。他の仕事が終わってからもう一度試すか、"

@@ -400,6 +400,7 @@ edit では **アングル**(なし / 正面 / 斜め・左向き / 斜め・右
 | 映画 | cinematic film look, anamorphic framing, shallow depth of field, graded color |
 | ドラマ | TV drama look, naturalistic lighting, handheld-feel camera, everyday locations |
 | アニメ | Japanese anime style, clean line art, flat cel shading, expressive eyes |
+| アニメ(シンプル) | simple flat Japanese anime illustration, thin clean line art, solid flat color fills, minimal shading, expressive eyes |
 | イラスト | digital illustration, clean shapes, bold colors, polished finish |
 | スケッチ | pencil sketch, hand-drawn lines, hatching, paper texture, mostly monochrome |
 | 水彩 | watercolor painting, soft bleeding edges, paper texture, muted palette |

@@ -67,12 +67,14 @@ def shrunk(shape: str, seconds: float, budget: Optional[float]) -> bool:
 
 # ---- 一言から案へ(LLM) ----
 
+LLM_STYLES = [k for k in STYLES if k != "anime_flat"]      # アニメ(シンプル)は LLM に選ばせず、希望の言葉から決める(read_style)
+
 SCHEMA = {
     "type": "object",
     "properties": {
         "shape_words": {"type": "string", "maxLength": 30}, "shape": {"type": "string", "enum": [NO_SHAPE, *SHAPES]},
         "seconds_words": {"type": "string", "maxLength": 20}, "seconds": {"type": "integer", "minimum": 0, "maximum": 600},
-        "style_words": {"type": "string", "maxLength": 30}, "style": {"type": "string", "enum": list(STYLES)},
+        "style_words": {"type": "string", "maxLength": 30}, "style": {"type": "string", "enum": LLM_STYLES},
         "title": {"type": "string", "maxLength": 40}, "scene": {"type": "string", "maxLength": 400}},
     "required": ["shape_words", "shape", "seconds_words", "seconds", "style_words", "style", "title", "scene"],
 }
@@ -178,10 +180,18 @@ def read_shape(js: dict, wish: str) -> Optional[str]:
     return js["shape"] if js.get("shape") in SHAPES and said(_NOT_SHAPE.sub(" ", wish), js.get("shape_words")) else None
 
 
+# 平らな塗りのアニメを頼む言い方(_norm した文で見る)。塗り方の言葉は、それだけで。「シンプル」は、アニメか絵そのものに付いているときだけ(「シンプルな部屋で、アニメ風」は違う)
+_FLAT_PAINT = re.compile(r"(?:ベタ|べた|バケツ|平)塗り(?=で|風|調|っぽ|に|の(?:アニメ|絵|画)|[、。,.]|$)|(?:平らな|フラットな|シンプルな)塗り|フラットな(?:アニメ|画風|絵|色)|flat-?(?:colou?rs?(?!ed)|anime|shading)")
+_FLAT_ANIME = re.compile(r"(?:シンプル|簡単|簡素)な(?:アニメ(?!ーション)(?!を)|絵|画風|線|タッチ)|アニメ[風調絵画]?[のでは、]{0,2}(?:シンプル|簡素)(?:に|な(?:絵|画風|塗り|線|タッチ|感じ)|で|[、。]|$)|アニメ[風調]?\(シンプル\)"
+                         r"|simple-?(?:flat-?)?anime|anime\(simple\)")
+
+
 def read_style(js: dict, wish: str) -> Optional[str]:
-    if js.get("style") in STYLES and js["style"] != "none" and _said_style(wish, js.get("style_words")):
-        return js["style"]
-    return "cg3d" if re.search(r"3DCG|フルCG", wish, re.I) else None
+    style = js["style"] if js.get("style") in STYLES and js["style"] != "none" and _said_style(wish, js.get("style_words")) else None
+    text = _norm(wish)
+    if (style in (None, "anime") and _FLAT_PAINT.search(text)) or (style == "anime" and _FLAT_ANIME.search(text)):
+        return "anime_flat"
+    return style or ("cg3d" if re.search(r"3DCG|フルCG", wish, re.I) else None)
 
 
 def read_seconds(js: dict, wish: str) -> int:

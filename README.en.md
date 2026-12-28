@@ -402,6 +402,7 @@ Check **Vocal Lock** to use the reference audio as the output audio as-is, with 
 | Cinematic | cinematic film look, anamorphic framing, shallow depth of field, graded color |
 | TV drama | TV drama look, naturalistic lighting, handheld-feel camera, everyday locations |
 | Anime | Japanese anime style, clean line art, flat cel shading, expressive eyes |
+| Anime (simple) | simple flat Japanese anime illustration, thin clean line art, solid flat color fills, minimal shading, expressive eyes |
 | Illustration | digital illustration, clean shapes, bold colors, polished finish |
 | Sketch | pencil sketch, hand-drawn lines, hatching, paper texture, mostly monochrome |
 | Watercolor | watercolor painting, soft bleeding edges, paper texture, muted palette |

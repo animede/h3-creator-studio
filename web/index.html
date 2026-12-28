@@ -65,7 +65,7 @@
         <span class="note stylenote" id="im-style-note" hidden></span>
         <span class="note stylenote" id="im-angle-note" hidden></span></div>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
-        <select id="im-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
+        <select id="im-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="anime_flat" data-i18n>アニメ(シンプル)</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
       <label class="fld" id="im-angle-fld" hidden><span class="fl"><span data-i18n>アングル</span> <small data-i18n>(edit だけ。参照画像を別の向きから描き直します)</small></span>
         <select id="im-angle" class="stylesel" title="左右は絵から見た向きです。見上げは全身の絵になります。プロンプトが空でも、アングルの指示だけで作れます" data-i18n-title><option value="none" data-i18n>なし</option><option value="front" data-i18n>正面</option><option value="left" data-i18n>斜め・左向き</option><option value="right" data-i18n>斜め・右向き</option><option value="side" data-i18n>真横</option><option value="back" data-i18n>後ろ姿</option><option value="high" data-i18n>見下ろし</option><option value="low" data-i18n>見上げ(全身になります)</option></select></label>
       <div class="fld"><span class="fl" data-i18n>サイズ</span>
@@ -112,7 +112,7 @@
         <a href="#" id="vd-enh-undo" hidden data-i18n>元に戻す</a><span class="note" id="vd-enh-note"></span>
         <span class="note stylenote" id="vd-style-note" hidden></span></div>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
-        <select id="vd-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
+        <select id="vd-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="anime_flat" data-i18n>アニメ(シンプル)</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
       <div class="fld"><span class="fl" data-i18n>解像度</span>
         <select id="vd-res">
           <option value="768x768">768×768</option><option value="1344x768">1344×768</option><option value="768x1344">768×1344</option>
@@ -325,7 +325,7 @@
         <span class="note" data-i18n>高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます</span></label>
       <span class="note h3line" id="mv-h3line" hidden></span>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
-        <select id="mv-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
+        <select id="mv-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="anime_flat" data-i18n>アニメ(シンプル)</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
       <label class="fld"><span class="fl"><span data-i18n>背景の文字</span> <small data-i18n>(看板・画面など。字幕・テロップはどれでも出しません)</small></span>
         <select id="mv-bgtext" title="動画は大きく短い文字なら描けますが、小さな文章は崩れがちです" data-i18n-title><option value="auto" data-i18n>おまかせ</option>
           <option value="large" data-i18n>大きな文字だけ</option><option value="none" data-i18n>文字を出さない</option></select></label>
@@ -396,7 +396,7 @@
         <span class="note" data-i18n>高速はプレビュー向けです(参照画像を小さく読むので、顔が参照から少し離れます。できた動画はギャラリーに残ります)。標準の構成のときだけ選べます</span></label>
       <span class="note h3line" id="sh-h3line" hidden></span>
       <label class="fld"><span class="fl"><span data-i18n>画風</span> <small data-i18n>(プロンプトには入れず、生成のときに指示を足します)</small></span>
-        <select id="sh-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
+        <select id="sh-style" class="stylesel" title="参照画像があるときは、人物・物の見た目は参照のまま、場面・背景・光・質感を画風に寄せます" data-i18n-title><option value="none" data-i18n>なし(参照画像に合わせる)</option><option value="real" data-i18n>リアル</option><option value="cinema" data-i18n>映画</option><option value="drama" data-i18n>ドラマ</option><option value="anime" data-i18n>アニメ</option><option value="anime_flat" data-i18n>アニメ(シンプル)</option><option value="illust" data-i18n>イラスト</option><option value="sketch" data-i18n>スケッチ</option><option value="watercolor" data-i18n>水彩</option><option value="oil" data-i18n>油彩</option><option value="cg3d" data-i18n>3DCG</option></select></label>
       <label class="fld"><span class="fl"><span data-i18n>背景の文字</span> <small data-i18n>(看板・画面など。字幕・テロップはどれでも出しません)</small></span>
         <select id="sh-bgtext" title="動画は大きく短い文字なら描けますが、小さな文章は崩れがちです" data-i18n-title><option value="auto" data-i18n>おまかせ</option>
           <option value="large" data-i18n>大きな文字だけ</option><option value="none" data-i18n>文字を出さない</option></select></label>
@@ -558,6 +558,7 @@
       <ul class="psteps" id="psteps"></ul>
       <pre class="plog" id="plog" hidden></pre>
     </div>
+    <div class="pcheck" id="pcheck" role="status" hidden></div>
     <div class="viewer" id="viewer"><div class="placeholder" data-i18n>まだ生成物がありません</div></div>
     <div class="vmeta" id="vmeta" hidden>
       <span class="vname" id="vname"></span><span class="vinfo" id="vinfo"></span>
@@ -678,6 +679,8 @@
     <div class="fld"><span class="fl" data-p="size-head"></span>
       <div class="plan-sizes" data-p="sizes" data-only="video image mv short" role="radiogroup" aria-label="大きさと予想時間" data-i18n-aria></div>
       <span class="note plan-note" data-p="size-note"></span></div>
+    <div class="fld" data-only="image"><label class="chk"><input data-p="check" type="checkbox" checked><span data-i18n>生成のあと、できあがりを確かめる</span></label>
+      <span class="note" data-p="check-note"></span></div>
     <div class="actions"><button data-p="cancel" type="button" data-i18n>閉じる</button><button data-p="again" type="button" data-i18n>別の案</button><button data-p="use" type="button" data-i18n>この案を欄に入れる</button><button data-p="make" class="primary" type="button" data-i18n>この案で生成する</button></div>
   </div>
   <div class="note plan-wait" data-p="wait" role="status" hidden></div>
@@ -702,6 +705,7 @@
 <script src="jobs.js"></script>
 <script src="eta.js"></script>
 <script src="plan.js"></script>
+<script src="check.js"></script>
 <script src="presets.js"></script>
 <script src="samples.js"></script>
 <script src="image.js"></script>

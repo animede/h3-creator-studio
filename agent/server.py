@@ -656,7 +656,7 @@ async def create_music_video(song_id: str, image_id: str, character: str = "", c
     """Start a music video from a song (gallery audio id) and one character image (gallery image id). The studio splits the song
     into 5-10 second scenes, writes the direction with its LLM and renders each scene with MiniMax-H3; with lipsync=true the
     character sings the vocals. aspect: 16:9, 9:16, 1:1, 4:5 or 5:4. quality (= the Resolution box in the UI): low (512px), fast (768px), standard (1024px), high.
-    style: none, real, cinema, drama, anime, illust, sketch, watercolor, oil, cg3d. character / concept override the
+    style: none, real, cinema, drama, anime, anime_flat (simple anime with flat colors), illust, sketch, watercolor, oil, cg3d. character / concept override the
     automatic descriptions (look of the person / world of the song). If the studio's face-check tool finds no face in the image,
     the request is refused (409) so that a non-person image is not used by mistake; ask the user, and pass ignore_face_check=true
     only when they confirm the image really is the character (anime styles may not be detected). finish: "standard" (default) or

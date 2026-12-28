@@ -773,6 +773,47 @@ class LlmTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((payload["top_k"], payload["presence_penalty"], payload["max_tokens"], payload["temperature"]), (20, 0.0, 3584, 0.0))
         self.assertEqual(llm._users, 0)
 
+    async def test_yes_no_compares_the_two_words(self):
+        seen = []
+
+        def reply(request):
+            if request.url.path == "/health":
+                return httpx.Response(200)
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "yes"}, "logprobs": {"content": [{"top_logprobs": top}]}}]})
+        llm = Llm(make_cfg(self.root), transport=httpx.MockTransport(reply), poll_s=0.01, settle_s=0)
+        parts = [{"type": "text", "text": "Up?"}]
+        top = [{"token": "yes", "logprob": -0.5}, {"token": " Yes", "logprob": -3.0}, {"token": "No", "logprob": -2.0}]
+        self.assertAlmostEqual(await llm.yes_no(parts), 1.5)
+        self.assertEqual(seen[0]["messages"], [{"role": "user", "content": parts}])                     # 空の system は送らない
+        self.assertEqual((seen[0]["max_tokens"], seen[0]["temperature"], seen[0]["logprobs"]), (1, 0.0, True))
+        top = [{"token": "yes", "logprob": -0.1}]
+        self.assertGreater(await llm.yes_no(parts), 15)                                                 # no が候補に無い
+        top = None
+        with self.assertRaises(LlmError):
+            await llm.yes_no(parts)
+        self.assertEqual(llm._users, 0)
+
+    async def test_missing_projector_tells_the_size_without_downloading(self):
+        with mock.patch.object(llm_mod, "download_mmproj") as download:
+            llm = Llm(make_cfg(self.root), transport=httpx.MockTransport(lambda r: httpx.Response(503)), poll_s=0.01, settle_s=0)
+            with mock.patch.object(llm_mod, "find_mmproj", return_value=None):
+                self.assertEqual(await llm.missing_projector(), "0.56")
+                external = Llm(make_cfg(self.root), transport=self.recorder([]), poll_s=0.01, settle_s=0)
+                self.assertEqual(await external.missing_projector(), "")                                # すでに動いている llama-server は、そちらの設定
+            with mock.patch.object(llm_mod, "find_mmproj", return_value=self.root / "mmproj.gguf"):
+                self.assertEqual(await llm.missing_projector(), "")
+        download.assert_not_called()
+
+    async def test_reads_details_only_with_the_large_model_on_the_gpu(self):
+        for key, gpu, cpu_only, external, want in (("e4b", True, False, False, False), ("12b", True, False, False, False), ("26b-a4b", True, False, False, True),
+                                                   ("26b-a4b", True, True, False, False), ("26b-a4b", False, False, False, False), ("26b-a4b", False, False, True, True)):
+            llm = Llm(make_cfg(self.root), poll_s=0.01, settle_s=0)
+            llm._gpu, llm._cpu_only, llm._external = gpu, cpu_only, external
+            with mock.patch.object(llm_mod, "model_of", return_value={"key": key}), mock.patch.object(llm, "ensure_running", mock.AsyncMock()) as ensure:
+                self.assertIs(await llm.reads_details(), want, (key, gpu, cpu_only, external))
+            self.assertEqual(ensure.await_count, int(key == "26b-a4b"))                                 # ほかのモデルでは、LLM を起こさない
+
     async def test_chat_image_shrinks_large_images_and_converts_unreadable_formats(self):
         seen = []
         llm = Llm(make_cfg(self.root), transport=self.recorder(seen), poll_s=0.01, settle_s=0)

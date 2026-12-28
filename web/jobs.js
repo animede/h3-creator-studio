@@ -9,6 +9,7 @@ function createTracker(tab, { setBusy, showMsg, onJob = () => {} }) {
   let last = null;           // 直近に終わった失敗・中止のジョブ(メッセージを残す)
   let timer = null;
 
+  // 始められたら、ジョブの id を返す(始められなければ null)
   async function submit(kind, params) {
     setBusy(true);
     try {
@@ -17,9 +18,11 @@ function createTracker(tab, { setBusy, showMsg, onJob = () => {} }) {
       if (!r.ok) throw new Error(typeof js.detail === "string" ? js.detail : t("入力を確認してください"));
       last = null;
       track({ id: js.id, status: "queued", progress: 0, message: t("順番を待っています"), wait_reason: t("順番を待っています"), steps: [], created: Date.now() / 1000 });
+      return js.id;
     } catch (e) {
       setBusy(false);
       showMsg(t("生成を始められませんでした: {error}", { error: e.message || e }));
+      return null;
     }
   }
 

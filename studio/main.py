@@ -16,7 +16,7 @@ import time
 import uuid
 import webbrowser
 from contextlib import asynccontextmanager
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from . import agent_llm, angles, edition, editclip, estimate, facecheck, genres, h3cache, h3config, h3imgcache, i18n, mv_audio, mvinstall, presets, procman, samples, serve, styles, upscale
 from . import plan as plan_mod
-from . import plankinds
+from . import plancheck, plankinds
 from . import storage as storage_mod
 from .components import ComponentNotInstalled, agent_installed, all_specs
 from . import __version__
@@ -59,7 +59,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 class _QuietPolling(logging.Filter):
     """画面が 1〜2 秒おきに取りに来る状態・進捗のアクセスログは出さない(端末が埋まって肝心の行が見えなくなる)。"""
     _QUIET = ("/api/status", "/i18n.js", "/api/jobs/", "/api/jobs?", "/api/operations/", "/api/gallery", "/api/llm/status",
-              "/api/components/", "/api/mv", "/api/short", "/api/edit", "/api/upscale", "/api/presets", "/api/samples", "/outputs/", "/samples/", "/app.js", "/style.css", "/gallery.js", "/upscale.js", "/jobs.js", "/eta.js", "/plan.js",
+              "/api/components/", "/api/mv", "/api/short", "/api/edit", "/api/upscale", "/api/presets", "/api/samples", "/outputs/", "/samples/", "/app.js", "/style.css", "/gallery.js", "/upscale.js", "/jobs.js", "/eta.js", "/plan.js", "/check.js",
               "/presets.js", "/samples.js", "/image.js", "/video.js", "/music.js", "/mv.js", "/short.js", "/edit.js", "/dnd.js", "/viz.js", "/help.js", "/api/help", "/docs/img/", "/favicon.ico")
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -284,6 +284,46 @@ async def api_plan_prompt(body: PlanPromptIn):
         if body.kind == "image":
             return {"prompt": await plankinds.image_prompt(app.state.llm.chat, body.scene, body.style)}
         return {"prompt": await plan_mod.to_prompt(app.state.llm.chat, body.scene, body.shape, body.refs)}
+    except plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+    except LlmError as e:
+        raise HTTPException(503, str(e))
+
+
+class PlanCheckIn(BaseModel):
+    id: str = Field(max_length=80)               # 画像の生成物の id(ジョブの id でもよい)
+    wish: str = Field(max_length=8000)           # 確かめる希望の文
+    fetch: bool = False                          # 絵を見るためのファイルが無ければ、取得してから見る(false なら missing に大きさを返すだけ)
+
+
+@app.post("/api/plan/check")
+async def api_plan_check(body: PlanCheckIn):
+    """できた画像が希望どおりかを LLM で見る {looked, turned, wrong: [{want, seen}], missing}。知らせるだけで、何も変えない(studio/plancheck.py)。"""
+    rec = app.state.ledger.resolve_output(body.id, "image")
+    if rec is None or rec["kind"] != "image":
+        raise HTTPException(404, "画像が見つかりません")
+    try:
+        data = await asyncio.to_thread(app.state.ledger.abs_path(rec["path"]).read_bytes)
+        return await plancheck.check(app.state.llm, data, body.wish, body.fetch)
+    except OSError:
+        raise HTTPException(404, "画像が見つかりません")
+    except plan_mod.PlanError as e:
+        raise HTTPException(400, str(e))
+    except LlmError as e:
+        raise HTTPException(503, str(e))
+
+
+class PlanFixIn(BaseModel):
+    wish: str = Field(max_length=8000)
+    prompt: str = Field(max_length=8000)         # 生成に使った文
+    points: list[Annotated[str, Field(max_length=200)]] = Field(min_length=1, max_length=plancheck.POINTS_MAX)      # かなえたいところ(check の wrong の want)
+
+
+@app.post("/api/plan/fix")
+async def api_plan_fix(body: PlanFixIn):
+    """外れたところがかないやすいように書き直した、生成用の文 {prompt}。"""
+    try:
+        return {"prompt": await plancheck.fix_prompt(app.state.llm.chat, body.wish, body.prompt, body.points)}
     except plan_mod.PlanError as e:
         raise HTTPException(400, str(e))
     except LlmError as e:

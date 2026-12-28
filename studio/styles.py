@@ -15,6 +15,7 @@ STYLES = {
     "cinema": {"ja": "映画", "en": "Cinematic", "phrase": "cinematic film look, anamorphic framing, shallow depth of field, graded color"},
     "drama": {"ja": "ドラマ", "en": "TV drama", "phrase": "TV drama look, naturalistic lighting, handheld-feel camera, everyday locations"},
     "anime": {"ja": "アニメ", "en": "Anime", "phrase": "Japanese anime style, clean line art, flat cel shading, expressive eyes"},
+    "anime_flat": {"ja": "アニメ(シンプル)", "en": "Anime (simple)", "phrase": "simple flat Japanese anime illustration, thin clean line art, solid flat color fills, minimal shading, expressive eyes"},
     "illust": {"ja": "イラスト", "en": "Illustration", "phrase": "digital illustration, clean shapes, bold colors, polished finish"},
     "sketch": {"ja": "スケッチ", "en": "Sketch", "phrase": "pencil sketch, hand-drawn lines, hatching, paper texture, mostly monochrome"},
     "watercolor": {"ja": "水彩", "en": "Watercolor", "phrase": "watercolor painting, soft bleeding edges, paper texture, muted palette"},
