@@ -167,5 +167,14 @@ class VizPageTest(unittest.TestCase):
         self.assertLess(order.index("viz.js"), order.index("gallery.js"))      # gallery.js の audioCard が vizBox を使う
 
 
+class PlayerLayoutTest(unittest.TestCase):
+    def test_player_does_not_shrink_away(self):
+        """低い画面で歌詞を開くと、曲のプレーヤーの高さが 0 になって消えていた(2026-12-29)。縮めない。"""
+        css = (REPO_ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        rule = css.split(".audiocard audio {", 1)[1].split("}", 1)[0]
+        self.assertIn("flex: none", rule)
+        self.assertIn("position: sticky", rule)
+
+
 if __name__ == "__main__":
     unittest.main()

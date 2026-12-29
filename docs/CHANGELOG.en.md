@@ -5,6 +5,16 @@
 What each version added (moved here from the top of the README). "Now", "default" and "not yet confirmed" describe the time of that release.
 Detailed records such as measurement conditions are in [release-notes/](release-notes/) (Japanese), which is also the only place for versions before v3.0.0.
 
+## v3.9.1 (2026-12-29)
+
+[Release notes](release-notes/v3.9.1.md) (Japanese)
+
+Fixes the song player sometimes missing from the result in the music tab.
+
+- **Song player**: in a low browser window the player shrank to a height of 0 and disappeared, most often with the lyrics open. It no longer shrinks, and stays visible at the bottom edge when space is short. The song files were fine; nothing needs to be made again.
+- **Not checked**: the Windows PC where this was reported.
+- Upgrade with `update.bat` (`./update.sh` on Linux).
+
 ## v3.9.0 (2026-12-28)
 
 [Release notes](release-notes/v3.9.0.md) (Japanese)

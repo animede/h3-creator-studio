@@ -182,7 +182,8 @@ button.primary:hover:not(:disabled) { filter: brightness(1.1); }
 .audiocard .aicon { font-size: 28px; line-height: 1; }
 .audiocard .atitle { font-size: 18px; font-weight: 600; }
 .audiocard .acap { color: var(--muted); font-size: 12px; max-width: 640px; }
-.audiocard audio { width: 100%; max-width: 640px; margin-top: 6px; }
+/* ビューアが低いとき、flex の縮みでプレーヤーの高さが 0 になり、消えていた。縮めず、はみ出すときも下の端に留める(歌詞などは後ろをスクロールする) */
+.audiocard audio { flex: none; position: sticky; bottom: 0; z-index: 1; width: 100%; max-width: 640px; margin-top: 6px; }
 .alyrics { width: 100%; max-width: 640px; text-align: left; color: var(--muted); font-size: 12px; }
 .alyrics summary { cursor: pointer; text-align: center; }
 .alyrics pre { margin: 6px 0 0; max-height: 120px; overflow: auto; white-space: pre-wrap; font: inherit; }
